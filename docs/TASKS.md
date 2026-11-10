@@ -28,7 +28,7 @@
 | T-06 | שרת: API ניהול + כניסת מנהל עם 2FA (TOTP) והרשאות לפי תפקיד | T-04 | internal/server/httpapi | גמור |
 | T-07 | שרת: לוח ניהול בדפדפן (מוטמע ב-EXE), תצוגה חיה, משתמשים, מדיניות, עמדות, פקודות | T-06 | internal/server/web | גמור |
 | T-08 | שרת: EXE `cmd/kiosk-server` (קונפיג, הפעלה, שירות Windows) | T-06 | cmd/kiosk-server | גמור |
-| T-09 | שרת: ייבוא חד-פעמי מהגיליון הקיים (משתמשים, פרופילים) | T-01 | cmd/kiosk-import | פתוח |
+| T-09 | שרת: ייבוא חד-פעמי מהגיליון הקיים (משתמשים, פרופילים) | T-01 | cmd/kiosk-import | בעבודה — Claude (10/11) |
 | T-10 | עמדה: שירות Windows, רישום, חיבור לשרת, מטמון מדיניות עם `valid_until`, LOCK/GRACE | T-04 | cmd/kiosk-service, internal/service/core | גמור |
 | T-11 | עמדה: חומת אש לכל משתמש (default-deny), פרוקסי רשימה-לבנה, חסימת QUIC/DoH, שומר הגדרות | T-10 | internal/service/netguard | גמור (חומת האש לא נבדקה על מכונה אמיתית — לבדוק ב-VM ב-T-17) |
 | T-12 | עמדה: Named Pipe מוגן, `CreateProcessAsUser`, Watchdog (הפעלה מחדש → אתחול → הסגר) | T-10 | internal/service/proc, internal/service/pipe | גמור (Pipe + רשימת תהליכים נבדקו על Windows; הריגה/הפעלה כמשתמש/Watchdog — לבדוק ב-VM) |
