@@ -12,6 +12,7 @@ package policy
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -200,6 +201,12 @@ func Issue(t *store.Tx, signer *pki.Signer, stationID string, userID int64) (pro
 		StationID: stationID, Version: v, IssuedAt: t.Now(), ValidUntil: t.Now() + validity,
 		FailMode: e.FailMode, Apps: e.Apps, AllowURLs: e.AllowURLs, BlockURLs: e.BlockURLs,
 		Features: e.Features, UserID: userID, Schedule: e.Schedule, Timezone: tz,
+	}
+	switch ep, err := t.ExitPasswordFor(stationID); {
+	case err == nil:
+		p.ExitPassword = &protocol.ExitPassword{Hash: ep.Hash, SetAt: ep.SetAt}
+	case !errors.Is(err, store.ErrNotFound):
+		return protocol.Signed{}, protocol.Policy{}, err
 	}
 	s, err := signer.Sign(protocol.TagPolicy, p)
 	return s, p, err

@@ -348,3 +348,107 @@ func TestNoClientCertRejected(t *testing.T) {
 		t.Fatal("bad token", resp.StatusCode)
 	}
 }
+
+func TestExitPassword(t *testing.T) {
+	weak := passwd.Params{MemoryKiB: 1024, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}
+	ExitHashMin, ExitHashParams = weak, weak
+	defer func() { ExitHashMin, ExitHashParams = passwd.Strong, passwd.Strong }()
+
+	r := newRig(t)
+	ctx := context.Background()
+	cert, enr := r.enrollHTTP("LAB-01")
+	ring, _ := pki.KeyringFrom(enr.SigningKeys...)
+	s, err := r.dial(cert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.next(protocol.MsgWelcome)
+	var signed protocol.Signed
+	last := int64(0)
+	policy := func() protocol.Policy {
+		t.Helper()
+		json.Unmarshal(s.next(protocol.MsgPolicy).Body, &signed)
+		p, err := protocol.VerifyPolicy(ring, signed, "LAB-01", last)
+		if err != nil {
+			t.Fatal(err)
+		}
+		last = p.Version
+		return p
+	}
+	// on connect (= every boot): no password set yet -> exit disabled
+	if p := policy(); p.ExitPassword != nil {
+		t.Fatal("exit should be disabled by default")
+	}
+	if err := r.h.SetExitPassword(ctx, store.ExitScopeAll, "123", "1", ""); err != ErrExitPasswordTooShort {
+		t.Fatalf("short: %v", err)
+	}
+	// 1. admin sets a global password -> pushed at once
+	if err := r.h.SetExitPassword(ctx, store.ExitScopeAll, "גלובלי1", "1", ""); err != nil {
+		t.Fatal(err)
+	}
+	p := policy()
+	if p.ExitPassword == nil || !passwd.Verify("גלובלי1", p.ExitPassword.Hash) {
+		t.Fatalf("global not delivered: %+v", p.ExitPassword)
+	}
+	// 3. changed locally on the station (only the hash is sent)
+	r.st.Now = func() time.Time { return time.Now().Add(10 * time.Second) }
+	h, _ := passwd.Hash("מקומי22", weak)
+	id := s.send(protocol.MsgExitPassword, protocol.ExitPasswordBody{Hash: h, SetAt: time.Now().Add(5 * time.Second).Unix(), SetBy: "אחראי חדר"})
+	if m := s.reply(id); m.Type != protocol.MsgReply {
+		t.Fatalf("local change refused: %s", m.Body)
+	}
+	p = policy()
+	if !passwd.Verify("מקומי22", p.ExitPassword.Hash) {
+		t.Fatal("local change not adopted")
+	}
+	// a stale local report (older than what the server has) is refused
+	old, _ := passwd.Hash("ישן333", weak)
+	id = s.send(protocol.MsgExitPassword, protocol.ExitPasswordBody{Hash: old, SetAt: time.Now().Add(-time.Hour).Unix()})
+	var eb protocol.ErrorBody
+	json.Unmarshal(s.reply(id).Body, &eb)
+	if eb.Code != "stale" {
+		t.Fatalf("stale: %+v", eb)
+	}
+	id = s.send(protocol.MsgExitPassword, protocol.ExitPasswordBody{Hash: "plaintext", SetAt: time.Now().Unix()})
+	json.Unmarshal(s.reply(id).Body, &eb)
+	if eb.Code != "weak_hash" {
+		t.Fatalf("garbage hash: %+v", eb)
+	}
+	// 2. reconnect (reboot) delivers the current password again
+	s.ws.Close(websocket.StatusNormalClosure, "")
+	s, _ = r.dial(cert)
+	s.next(protocol.MsgWelcome)
+	if p := policy(); !passwd.Verify("מקומי22", p.ExitPassword.Hash) {
+		t.Fatal("not delivered on reconnect")
+	}
+	// a newer global change by the admin wins over the older local one
+	r.st.Now = func() time.Time { return time.Now().Add(20 * time.Second) }
+	r.h.SetExitPassword(ctx, store.ExitScopeAll, "חדש4444", "1", "")
+	if p := policy(); !passwd.Verify("חדש4444", p.ExitPassword.Hash) {
+		t.Fatal("newer global must win")
+	}
+	// per-station password from the panel, then cleared back to global
+	r.st.Now = func() time.Time { return time.Now().Add(30 * time.Second) }
+	r.h.SetExitPassword(ctx, "LAB-01", "רקלעמדה", "1", "")
+	if p := policy(); !passwd.Verify("רקלעמדה", p.ExitPassword.Hash) {
+		t.Fatal("station password")
+	}
+	r.h.ClearStationExitPassword(ctx, "LAB-01", "1", "")
+	if p := policy(); !passwd.Verify("חדש4444", p.ExitPassword.Hash) {
+		t.Fatal("back to global")
+	}
+	r.st.WithTx(ctx, func(x *store.Tx) error {
+		ev, _ := x.RecentSecurityEvents(false, 10)
+		if len(ev) == 0 || ev[0].Kind != "exit_password_changed_locally" {
+			t.Fatalf("no alert: %+v", ev)
+		}
+		return nil
+	})
+}
+
+func TestNewerExit(t *testing.T) {
+	a, b := &protocol.ExitPassword{SetAt: 1}, &protocol.ExitPassword{SetAt: 2}
+	if protocol.NewerExit(a, b) != b || protocol.NewerExit(b, a) != b || protocol.NewerExit(nil, a) != a || protocol.NewerExit(nil, nil) != nil {
+		t.Fatal("NewerExit")
+	}
+}

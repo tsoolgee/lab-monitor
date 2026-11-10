@@ -22,6 +22,15 @@ type Policy struct {
 	UserID     int64              `json:"user_id,omitempty"` // 0 = lock screen / no user
 	Schedule   []Window           `json:"schedule,omitempty"` // empty = any time
 	Timezone   string             `json:"timezone,omitempty"`
+	// ExitPassword unlocks the kiosk to the Windows desktop (break-glass). nil = exit disabled.
+	ExitPassword *ExitPassword `json:"exit_password,omitempty"`
+}
+
+// ExitPassword is the argon2id hash of the kiosk exit password and when it was set.
+// The station keeps whichever is newer: this one or a local change not yet synced.
+type ExitPassword struct {
+	Hash  string `json:"hash"`
+	SetAt int64  `json:"set_at"`
 }
 
 // Window is a weekly time range when using the station is allowed.
@@ -29,6 +38,21 @@ type Window struct {
 	Days []int  `json:"days"` // 0 = Sunday
 	From string `json:"from"` // "HH:MM"
 	To   string `json:"to"`   // "HH:MM", exclusive; "24:00" allowed
+}
+
+// NewerExit returns whichever exit password was set later (either may be nil).
+// The station uses it to choose between the policy's password and a local
+// change it has not been able to sync yet.
+func NewerExit(a, b *ExitPassword) *ExitPassword {
+	switch {
+	case a == nil:
+		return b
+	case b == nil:
+		return a
+	case b.SetAt > a.SetAt:
+		return b
+	}
+	return a
 }
 
 // Allowed reports whether t falls inside any window (no windows = always).

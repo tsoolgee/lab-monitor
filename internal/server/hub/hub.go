@@ -365,6 +365,22 @@ func (h *Hub) handle(c *conn, m protocol.Msg) error {
 		}
 		c.reply(m.ID, protocol.MsgReply, e)
 		return nil
+	case protocol.MsgExitPassword:
+		var b protocol.ExitPasswordBody
+		if decode(m, &b) != nil {
+			c.fail(m.ID, "bad_request")
+			return nil
+		}
+		code, err := h.stationExitPassword(c, b)
+		if err != nil {
+			return err
+		}
+		if code != "" {
+			c.fail(m.ID, code)
+			return nil
+		}
+		c.reply(m.ID, protocol.MsgReply, map[string]bool{"ok": true})
+		return h.sendPolicy(c)
 	case protocol.MsgEvent:
 		var b protocol.EventBody
 		if decode(m, &b) != nil {

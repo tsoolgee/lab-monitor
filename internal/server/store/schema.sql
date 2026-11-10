@@ -104,6 +104,16 @@ CREATE TABLE IF NOT EXISTS usage_log (
 );
 CREATE INDEX IF NOT EXISTS usage_user_ts ON usage_log(user_id, ts);
 
+-- kiosk exit password (break-glass to the Windows desktop). scope '*' = all stations,
+-- otherwise a station_id override. Only argon2id hashes are stored or sent.
+CREATE TABLE IF NOT EXISTS exit_passwords (
+  scope   TEXT PRIMARY KEY,
+  hash    TEXT NOT NULL,
+  set_at  INTEGER NOT NULL,
+  set_by  TEXT NOT NULL,
+  source  TEXT NOT NULL                  -- admin | station
+);
+
 CREATE TABLE IF NOT EXISTS policies (
   id          INTEGER PRIMARY KEY,
   name        TEXT UNIQUE NOT NULL,

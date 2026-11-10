@@ -31,6 +31,10 @@ type Params struct {
 
 var Default = Params{MemoryKiB: 19 * 1024, Time: 2, Threads: 1, SaltLen: 16, KeyLen: 32}
 
+// Strong is used for hashes that leave the server (the kiosk exit password is
+// sent to stations inside the signed policy, so it must resist offline guessing).
+var Strong = Params{MemoryKiB: 64 * 1024, Time: 3, Threads: 1, SaltLen: 16, KeyLen: 32}
+
 var ErrMalformed = errors.New("malformed password hash")
 
 var b64 = base64.RawStdEncoding
@@ -93,4 +97,16 @@ func Verify(password, encoded string) bool {
 func NeedsRehash(encoded string, want Params) bool {
 	p, _, _, err := parse(encoded)
 	return err != nil || p.MemoryKiB < want.MemoryKiB || p.Time < want.Time || p.KeyLen < want.KeyLen
+}
+
+// CheckHash validates an argon2id PHC string and that it is at least as strong as min.
+func CheckHash(encoded string, min Params) error {
+	p, _, _, err := parse(encoded)
+	if err != nil {
+		return err
+	}
+	if p.MemoryKiB < min.MemoryKiB || p.Time < min.Time || p.KeyLen < min.KeyLen || p.SaltLen < 16 {
+		return errors.New("password hash parameters too weak")
+	}
+	return nil
 }

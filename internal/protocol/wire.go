@@ -21,6 +21,7 @@ const (
 	MsgOfflineUsage = "offline_usage"
 	MsgRenew        = "renew"
 	MsgEvent        = "event" // app/proxy/security events reported by the service
+	MsgExitPassword = "exit_password" // exit password changed locally on the station
 )
 
 // Server -> station.
@@ -165,4 +166,12 @@ type TickBody struct {
 type ErrorBody struct {
 	Code    string `json:"code"`
 	Message string `json:"message,omitempty"`
+}
+
+// ExitPasswordBody reports a local change of the exit password. Only the hash
+// travels; the local tool verified the old password before allowing the change.
+type ExitPasswordBody struct {
+	Hash   string `json:"hash"`
+	SetAt  int64  `json:"set_at"`
+	SetBy  string `json:"set_by"` // free text from the local tool (who changed it)
 }
