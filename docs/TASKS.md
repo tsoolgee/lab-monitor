@@ -34,7 +34,7 @@
 | T-12 | עמדה: Named Pipe מוגן, `CreateProcessAsUser`, Watchdog (הפעלה מחדש → אתחול → הסגר) | T-10 | internal/service/proc, internal/service/pipe | גמור (Pipe + רשימת תהליכים נבדקו על Windows; הריגה/הפעלה כמשתמש/Watchdog — לבדוק ב-VM) |
 | T-13 | Shell בפייתון: נעילה, אזור אישי, שעון, משגר, יציאה בסיסמה — רק מבקש דרך ה-Pipe | T-12 | kiosk/shell | גמור (נבדק בחלון מול שירות ושרת אמיתיים; מסך מלא + F8 גלובלי — לבדוק ב-VM) |
 | T-14 | תוכנת ניהול מקומית בעמדה (שינוי סיסמת יציאה, מצב תחזוקה, אבחון) | T-05, T-12 | kiosk/localadmin | גמור (סטטוס + החלפת סיסמת יציאה; אבחון — בהמשך) |
-| T-15 | שליטה מרחוק מובנית + צילומי מסך דרך שרת הניהול | T-07, T-10 | internal/service/remote, internal/server/remote | פתוח |
+| T-15 | שליטה מרחוק מובנית + צילומי מסך דרך שרת הניהול | T-07, T-10 | internal/service/screen, internal/server/hub | בעבודה — Claude (10/11) |
 | T-16 | התקנה: Inno Setup לעמדה ולשרת, נעילת מערכת, CI ו-Release ב-Actions | T-08, T-13 | installer, .github | בעבודה — Claude (10/11) |
 | T-17 | מטריצת העקיפות (אפיון §12) כבדיקות חוזרות + תיעוד | T-16 | tests/bypass | פתוח |
 
