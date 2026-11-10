@@ -72,7 +72,14 @@ jobs:
           @{ version = $env:VERSION; files = $files } | ConvertTo-Json | Set-Content -Encoding ascii upd/manifest.json
           Compress-Archive -Path upd/* -DestinationPath "out/kiosk-station-update-$env:VERSION.zip" -Force
           Copy-Item dist/kiosk-server.exe out/kiosk-server.exe
-          Get-ChildItem out
+          # server-only package (separate release): server + import + instructions
+          New-Item -ItemType Directory -Force srv | Out-Null
+          Copy-Item dist/kiosk-server.exe, dist/kiosk-import.exe srv/
+          Copy-Item server-readme.txt "srv/קרא אותי - שרת.txt"
+          New-Item -ItemType Directory -Force srvout | Out-Null
+          Compress-Archive -Path srv/* -DestinationPath "srvout/KioskServer-Portable-$env:VERSION.zip" -Force
+          Copy-Item "out/KioskServer-Setup-$env:VERSION.exe", server-readme.txt srvout/
+          Get-ChildItem out, srvout
       - uses: actions/upload-artifact@v4
         continue-on-error: true   # the account's artifact quota may be full; tags still get a release
         with:
@@ -86,3 +93,11 @@ jobs:
           $notes = "Kiosk ${{ github.ref_name }} - KioskServer-Setup for the server, KioskStation-Setup for stations. kiosk-station-update and kiosk-server.exe are pulled by the server's update page."
           gh release create ${{ github.ref_name }} (Get-ChildItem installer/out/*).FullName --title ${{ github.ref_name }} --notes $notes
         shell: pwsh
+      - name: Server release (separate)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $notes = "Server files only (same version as ${{ github.ref_name }}): KioskServer-Setup to install, KioskServer-Portable without installing (kiosk-server + kiosk-import + instructions)."
+          gh release create "server-${{ github.ref_name }}" (Get-ChildItem installer/srvout/*).FullName --target ${{ github.sha }} --latest=false --title "Kiosk server ${{ env.VERSION }}" --notes $notes
