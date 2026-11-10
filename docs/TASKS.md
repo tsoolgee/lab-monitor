@@ -33,7 +33,7 @@
 | T-11 | עמדה: חומת אש לכל משתמש (default-deny), פרוקסי רשימה-לבנה, חסימת QUIC/DoH, שומר הגדרות | T-10 | internal/service/netguard | גמור (חומת האש לא נבדקה על מכונה אמיתית — לבדוק ב-VM ב-T-17) |
 | T-12 | עמדה: Named Pipe מוגן, `CreateProcessAsUser`, Watchdog (הפעלה מחדש → אתחול → הסגר) | T-10 | internal/service/proc, internal/service/pipe | גמור (Pipe + רשימת תהליכים נבדקו על Windows; הריגה/הפעלה כמשתמש/Watchdog — לבדוק ב-VM) |
 | T-13 | Shell בפייתון: נעילה, אזור אישי, שעון, משגר, יציאה בסיסמה — רק מבקש דרך ה-Pipe | T-12 | kiosk/shell | גמור (נבדק בחלון מול שירות ושרת אמיתיים; מסך מלא + F8 גלובלי — לבדוק ב-VM) |
-| T-14 | תוכנת ניהול מקומית בעמדה (שינוי סיסמת יציאה, מצב תחזוקה, אבחון) | T-05, T-12 | kiosk/localadmin | בעבודה — Claude (10/11) |
+| T-14 | תוכנת ניהול מקומית בעמדה (שינוי סיסמת יציאה, מצב תחזוקה, אבחון) | T-05, T-12 | kiosk/localadmin | גמור (סטטוס + החלפת סיסמת יציאה; אבחון — בהמשך) |
 | T-15 | שליטה מרחוק מובנית + צילומי מסך דרך שרת הניהול | T-07, T-10 | internal/service/remote, internal/server/remote | פתוח |
 | T-16 | התקנה: Inno Setup לעמדה ולשרת, נעילת מערכת, CI ו-Release ב-Actions | T-08, T-13 | installer, .github | פתוח |
 | T-17 | מטריצת העקיפות (אפיון §12) כבדיקות חוזרות + תיעוד | T-16 | tests/bypass | פתוח |
@@ -68,3 +68,5 @@
 - **כניסה אוטומטית למשתמש הקיוסק בעליית המחשב:** ההתקנה מגדירה AutoAdminLogon. את הסיסמה שומרים ב-LSA secret, לא ב-DefaultPassword הגלוי ברישום. השירות בודק שההגדרה קיימת ומחזיר אותה אם שונתה (T-16).
 
 **Shell (T-13).** `kiosk/shell`: ‏`client.py` (לקוח ה-Pipe), ‏`texts.py` (טקסטים ופורמט, נבדק ב-pytest), ‏`app.py` (tkinter), ‏`hotkey.py` (F8 גלובלי דרך RegisterHotKey). הרצה: `python -m kiosk.shell`. לפיתוח: `KIOSK_SHELL_WINDOWED=1` (לא מכסה את המסך) מול `kiosk-service run -dev-pipe`. המסכים: כניסה, אזור אישי, סרגל עליון עם זמן נותר/תוכנות/יציאה, נעילה, הסתרה בזמן תחזוקה. אין כפתור יציאה מהקיוסק — רק F8. חסימת מקשי Windows/Ctrl+Alt+Del נעשית במדיניות ובהחלפת ה-Shell (T-16), לא כאן. בנייה ל-`kiosk-shell.exe` ב-PyInstaller (T-16) — השם חייב להתאים, השירות מזהה את ה-Shell לפי הנתיב.
+
+**כלי ניהול מקומי (T-14).** `python -m kiosk.localadmin`, ונבנה ל-`kiosk-local-admin.exe` ב-T-16 עם manifest של requireAdministrator. הכלי מציג מצב ומחליף את סיסמת היציאה: צריך את הסיסמה הנוכחית, והשירות דוחה קריאה שלא מגיעה ממנהל במצב מוגבה (נבדק מול השירות האמיתי, והחזיר `forbidden` כצפוי). איסוף אבחון (OPS) עדיין לא נכתב.
