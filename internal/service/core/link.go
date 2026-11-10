@@ -205,6 +205,7 @@ func (s *Station) connectOnce(ctx context.Context) error {
 	s.changed()
 	s.Log.Printf("connected to %s as %s", s.cfg.Server, s.cfg.StationID)
 	s.confirmUpdate()
+	s.netConnected()
 
 	if sess != nil && sess.OfflineFrom > 0 {
 		s.mu.Lock()

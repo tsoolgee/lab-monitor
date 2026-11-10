@@ -495,3 +495,66 @@ func TestInstallFromConfigFile(t *testing.T) {
 		t.Fatal("wrong CA fingerprint accepted")
 	}
 }
+
+type powerSpy struct {
+	NopActions
+	reboots int
+}
+
+func (p *powerSpy) Power(reboot bool) error { p.reboots++; return nil }
+
+func TestRebootAfterNetworkLossWithoutLoop(t *testing.T) {
+	s, f, _ := setup(t)
+	enrollStation(t, s, f)
+	st, err := Open(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Log = log.New(io.Discard, "", 0)
+	spy := &powerSpy{}
+	st.Actions = spy
+	base := time.Now()
+	now := base
+	st.Now = func() time.Time { return now }
+	st.lostAt = base // service just started, server not reachable
+
+	now = base.Add(179 * time.Second)
+	st.Tick()
+	if spy.reboots != 0 {
+		t.Fatal("rebooted before 3 minutes")
+	}
+	now = base.Add(181 * time.Second)
+	st.Tick()
+	if spy.reboots != 1 {
+		t.Fatal("no reboot after 3 minutes without the server")
+	}
+	// after "rebooting" the server is still down: no reboot loop
+	st2, _ := Open(f)
+	st2.Log, st2.Actions, st2.Now = st.Log, spy, func() time.Time { return now }
+	now = now.Add(5 * time.Minute)
+	st2.lostAt = now.Add(-4 * time.Minute)
+	st2.Tick()
+	if spy.reboots != 1 {
+		t.Fatal("reboot loop while the server is down")
+	}
+	// an hour later it may try once more; never more than 3 a day
+	for i := 0; i < 5; i++ {
+		now = now.Add(61 * time.Minute)
+		st2.lostAt = now.Add(-4 * time.Minute)
+		st2.Tick()
+	}
+	if spy.reboots != MaxNetReboots {
+		t.Fatalf("reboots %d, want max %d", spy.reboots, MaxNetReboots)
+	}
+	// maintenance: never
+	st3, _ := Open(f)
+	st3.Log, st3.Actions = st.Log, spy
+	later := now.Add(48 * time.Hour)
+	st3.Now = func() time.Time { return later }
+	st3.p.MaintUntil = later.Unix() + 600
+	st3.lostAt = later.Add(-10 * time.Minute)
+	st3.Tick()
+	if spy.reboots != MaxNetReboots {
+		t.Fatal("rebooted in maintenance")
+	}
+}

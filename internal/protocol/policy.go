@@ -27,6 +27,8 @@ type Policy struct {
 	// LocalExitPassword is the station's own exit password (set at install, by the
 	// local admin tool, or for this station from the panel). Both passwords work.
 	LocalExitPassword *ExitPassword `json:"local_exit_password,omitempty"`
+	// NetLossRebootSec: reboot after this long without the server (0 = never; nil-safe default 180)
+	NetLossRebootSec *int64 `json:"net_loss_reboot_sec,omitempty"`
 }
 
 // ExitPassword is the argon2id hash of the kiosk exit password and when it was set.

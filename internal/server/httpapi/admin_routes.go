@@ -45,6 +45,7 @@ func (a *Admin) AdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+p+"stations/{id}/token", a.authed(PermStations, a.stationToken))
 	mux.HandleFunc("POST "+p+"stations/{id}/revoke", a.authed(PermStations, a.revokeStation))
 	mux.HandleFunc("POST "+p+"stations/{id}/quarantine", a.authed(PermPower, a.quarantineStation))
+	mux.HandleFunc("GET "+p+"stations/{id}/history", a.authed(PermView, a.stationHistory))
 
 	mux.HandleFunc("POST "+p+"commands", a.authed(PermCommands, a.sendCommands))
 	mux.HandleFunc("GET "+p+"commands", a.authed(PermView, a.listCommands))
@@ -321,6 +322,10 @@ func (a *Admin) stationToken(w http.ResponseWriter, r *http.Request, s *Session)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"token": tok, "station_id": id, "expires_in_sec": 24 * 3600,
 		"ca_fingerprint": pki.Fingerprint(a.ID.CA.DER)})
+}
+
+func (a *Admin) stationHistory(w http.ResponseWriter, r *http.Request, s *Session) {
+	a.tx(w, r, func(t *store.Tx) (any, error) { return t.StationHistory(r.PathValue("id"), 200) })
 }
 
 func (a *Admin) revokeStation(w http.ResponseWriter, r *http.Request, s *Session) {

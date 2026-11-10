@@ -53,6 +53,7 @@ const (
 	SetDegradedAfterSec     = "degraded_after_sec"  // no heartbeat for this long = Degraded (FR-T3)
 	SetOfflineAfterSec      = "offline_after_sec"   // no heartbeat for this long = Offline
 	SetSessionGraceSec      = "session_grace_sec"   // extra billable seconds after the last heartbeat when a station drops (FR-ACC2)
+	SetNetLossRebootSec     = "net_loss_reboot_sec" // station reboots after this long without the server (0 = never)
 	SetLobbyMaxSec          = "lobby_max_sec"       // personal-area limit for everyone (0 = none); users may override
 	SetConcurrentPolicy     = "concurrent_policy"   // ask | reject | takeover: login while already logged in elsewhere (FR-ACC3)
 	SetPolicyValiditySec    = "policy_validity_sec" // valid_until of signed policies
@@ -72,6 +73,7 @@ var DefaultSettings = map[string]string{
 	SetOfflineAfterSec:      "30",
 	SetSessionGraceSec:      "0",
 	SetLobbyMaxSec:          "0",
+	SetNetLossRebootSec:     "180",
 	SetConcurrentPolicy:     "ask",
 	SetPolicyValiditySec:    "86400",
 	SetUserMaxFails:         "5",

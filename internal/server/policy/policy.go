@@ -224,6 +224,9 @@ func Issue(t *store.Tx, signer *pki.Signer, stationID string, userID int64) (pro
 	case !errors.Is(err, store.ErrNotFound):
 		return protocol.Signed{}, protocol.Policy{}, err
 	}
+	if v, err := t.SettingInt(store.SetNetLossRebootSec); err == nil {
+		p.NetLossRebootSec = &v
+	}
 	switch ep, err := t.LocalExitPasswordFor(stationID); {
 	case err == nil:
 		p.LocalExitPassword = &protocol.ExitPassword{Hash: ep.Hash, SetAt: ep.SetAt}

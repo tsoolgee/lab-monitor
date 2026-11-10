@@ -129,3 +129,25 @@ func (t *Tx) AuditPage(beforeID int64, limit int) ([]AuditEntry, error) {
 	}
 	return out, rows.Err()
 }
+
+// StationHistory returns a station's connection / session / alert entries, newest first.
+func (t *Tx) StationHistory(stationID string, limit int) ([]AuditEntry, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	rows, err := t.query(`SELECT id, ts, actor_type, actor_id, action, target, details, source_ip, prev_hash, hash
+		FROM audit_log WHERE target=? ORDER BY id DESC LIMIT ?`, "station:"+stationID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AuditEntry{}
+	for rows.Next() {
+		var e AuditEntry
+		if err := rows.Scan(&e.ID, &e.TS, &e.ActorType, &e.ActorID, &e.Action, &e.Target, &e.Details, &e.SourceIP, &e.PrevHash, &e.Hash); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}

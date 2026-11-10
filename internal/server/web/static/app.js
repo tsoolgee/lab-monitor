@@ -208,7 +208,7 @@ const CMD = { LockStation: "נעילה", UnlockStation: "שחרור נעילה",
   SendMessage: "הודעה", CollectDiagnostics: "איסוף אבחון", RevokeCredentials: "ביטול הרשאות", StartRemoteSession: "שליטה מרחוק", StopRemoteSession: "סיום שליטה" };
 const CMD_STATUS = { queued: "בתור", sent: "נשלח", ack: "התקבל", running: "בביצוע", success: "הצליח", failed: "נכשל", expired: "פג תוקף" };
 const END = { logout: "יציאה", time_expired: "נגמר הזמן", admin_forced: "נותק ע\"י מנהל", station_offline: "העמדה התנתקה", crash: "קריסה", policy_violation: "הפרת מדיניות", replaced: "התחבר בעמדה אחרת" };
-const ALERT = { secure_boot_off: "Secure Boot כבוי — אפשר לאתחל מערכת אחרת", secure_boot_unknown: "לא ידוע אם Secure Boot פעיל", boot_hardening_failed: "חסימת סביבת השחזור נכשלה",
+const ALERT = { network_loss_reboot: "העמדה אותחלה כי לא היה חיבור לשרת", station_reenrolled: "העמדה הותקנה מחדש", secure_boot_off: "Secure Boot כבוי — אפשר לאתחל מערכת אחרת", secure_boot_unknown: "לא ידוע אם Secure Boot פעיל", boot_hardening_failed: "חסימת סביבת השחזור נכשלה",
   kiosk_exit: "יציאה מהקיוסק (F8)", exit_failed: "ניסיון יציאה עם סיסמה שגויה", shell_down: "ה-Shell נסגר", quarantine: "העמדה הועברה להסגר",
   policy_rejected: "מדיניות נדחתה", command_rejected: "פקודה נדחתה", update_hash_mismatch: "עדכון עם hash שגוי", integrity: "בדיקת שלמות נכשלה", heartbeat_replay: "דופק כפול/ישן", clock_drift: "שעון לא מסונכרן", exit_password_changed_locally: "סיסמת יציאה שונתה בעמדה",
   ack_unknown_command: "אישור לפקודה לא מוכרת" };
@@ -236,6 +236,7 @@ const SETTING = {
   session_grace_sec: ["תוספת חיוב בניתוק (שניות)", ""],
   concurrent_policy: ["משתמש שכבר מחובר בעמדה אחרת", ""],
   lobby_max_sec: ["זמן מרבי באזור האישי (שניות)", "0 = ללא הגבלה. אפשר לקבוע אחרת לכל משתמש"],
+  net_loss_reboot_sec: ["אתחול עמדה שאין לה חיבור לשרת אחרי (שניות)", "180 = שלוש דקות. 0 = לא לאתחל. מוגן מלולאה: לכל היותר 3 ביממה, ולא שוב עד שהחיבור חזר או עברה שעה"],
   policy_validity_sec: ["תוקף מדיניות בעמדה ללא שרת (שניות)", ""],
   user_max_fails: ["ניסיונות סיסמה עד נעילה", ""],
   user_lock_sec: ["משך נעילת משתמש (שניות)", ""],
@@ -263,12 +264,13 @@ loaders.overview = async () => {
       <input type="checkbox" ${state.selected.has(st.StationID) ? "checked" : ""} aria-label="בחירה">
       <div class="id">${esc(st.StationID)}</div>
       <div class="meta">${esc(st.DisplayName && st.DisplayName !== st.StationID ? st.DisplayName : "")} ${st.GroupName ? "· " + esc(st.GroupName) : ""}</div>
-      <div><span class="pill ${esc(st.Status)}">${STATUS[st.Status] || esc(st.Status)}</span> <span class="meta">${ago(st.LastHeartbeat)}</span></div>
+      <div><span class="pill ${esc(st.Status)}">${STATUS[st.Status] || esc(st.Status)}</span> <span class="meta" data-hb="${st.LastHeartbeat || 0}">${ago(st.LastHeartbeat)}</span></div>
       <div class="user">${s ? `👤 ${esc(userName(s.UserID))} <span class="meta">${s.State === "lobby" ? "באזור האישי" : fmtDur(s.SecondsUsed)}</span>` : `<span class="meta">פנויה</span>`}</div>
-      <div class="st-actions"><button class="link" data-shots>צילומים</button>${can("remote_view") && st.connected ? `<button class="link" data-remote>מסך חי</button>` : ""}</div>
+      <div class="st-actions"><button class="link" data-hist>חיבורים</button><button class="link" data-shots>צילומים</button>${can("remote_view") && st.connected ? `<button class="link" data-remote>מסך חי</button>` : ""}</div>
     </div>`);
     el.onclick = () => { toggleSel(st.StationID); loaders.overview(); };
     const sb = $("[data-shots]", el); if (sb) sb.onclick = e => { e.stopPropagation(); showShots(st.StationID); };
+    $("[data-hist]", el).onclick = e => { e.stopPropagation(); showStationHistory(st.StationID); };
     const rb = $("[data-remote]", el); if (rb) rb.onclick = e => { e.stopPropagation(); openRemote(st.StationID); };
     grid.append(el);
   }
@@ -306,6 +308,19 @@ $$("[data-cmd]").forEach(b => b.onclick = () => {
   if (danger) return dialog(`${CMD[type]} — ${ids.length} עמדות`, [{ html: `<p>לבצע "${CMD[type]}" ב: ${esc(ids.join(", "))}?</p>` }], () => send(), CMD[type]);
   run(() => send());
 });
+
+// the "last heartbeat" text on every card ticks every second (stations report every 5 s)
+setInterval(() => $$("[data-hb]").forEach(el => { el.textContent = ago(+el.dataset.hb || 0); }), 1000);
+// and the cards refresh every 10 s even without events (status changes, sessions)
+setInterval(() => { if ((location.hash.slice(1) || "overview") === "overview" && !$("#app").classList.contains("hidden") && !document.querySelector("dialog[open]")) loaders.overview().catch(() => { }); }, 10000);
+
+const HIST = { "station.connected": "התחברה לשרת", "station.disconnected": "התנתקה מהשרת", "station.enrolled": "נרשמה", "station.cert_renewed": "תעודה חודשה",
+  "station.revoked": "בוטלה", "session.start": "כניסת משתמש", "session.end": "סיום סשן", "station.quarantine": "הסגר", "remote.start": "שליטה מרחוק התחילה", "remote.stop": "שליטה מרחוק הסתיימה" };
+async function showStationHistory(station) {
+  const rows = await run(() => api("GET", `stations/${encodeURIComponent(station)}/history`));
+  const fmtD = d => { try { const o = JSON.parse(d); return o.reason ? (END[o.reason] || o.reason) : ""; } catch { return ""; } };
+  dialog(`היסטוריה — ${station}`, [{ html: table([["זמן", e => fmtTime(e.TS)], ["אירוע", e => HIST[e.Action] || `<span class="ltr">${esc(e.Action)}</span>`], ["פרטים", e => esc(fmtD(e.Details))], ["IP", e => `<span class="ltr">${esc(e.SourceIP)}</span>`]], (rows || []).slice(0, 100), "אין היסטוריה") }], async () => { }, "סגירה");
+}
 
 // ---------- screenshots & remote (T-15) ----------
 async function showShots(station) {
