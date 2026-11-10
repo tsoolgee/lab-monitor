@@ -82,5 +82,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create ${{ github.ref_name }} (Get-ChildItem installer/out/*).FullName --title ${{ github.ref_name }} --notes "Kiosk ${{ github.ref_name }}: KioskServer-Setup (server), KioskStation-Setup (stations), kiosk-station-update + kiosk-server.exe are pulled by the server's update page."
+        run: |
+          $notes = "Kiosk ${{ github.ref_name }} - KioskServer-Setup for the server, KioskStation-Setup for stations. kiosk-station-update and kiosk-server.exe are pulled by the server's update page."
+          gh release create ${{ github.ref_name }} (Get-ChildItem installer/out/*).FullName --title ${{ github.ref_name }} --notes $notes
         shell: pwsh
