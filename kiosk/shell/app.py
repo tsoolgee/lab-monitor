@@ -264,6 +264,8 @@ class Shell:
                      f"קרדיט: {texts.fmt_money(p.get('credit_agorot'))}",
                      f"אפשר להשתמש עכשיו: {texts.fmt_duration(p.get('allowed_sec'))}"]
             lines += texts.quota_lines(p.get("quotas"))
+            if p.get("lobby_left_sec"):
+                lines.append(f"המסך הזה ייסגר בעוד {texts.fmt_duration(p['lobby_left_sec'])} אם לא תיכנסו")
             info.config(text="\n".join(lines))
             ss = [s for s in (p.get("sessions") or []) if s.get("State") == "closed"][:5]
             if ss:

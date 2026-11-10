@@ -233,6 +233,7 @@ const SETTING = {
   offline_after_sec: ["מנותק אחרי (שניות בלי דופק)", "גם הסשן נסגר אז, לפי הדופק האחרון"],
   session_grace_sec: ["תוספת חיוב בניתוק (שניות)", ""],
   concurrent_policy: ["משתמש שכבר מחובר בעמדה אחרת", ""],
+  lobby_max_sec: ["זמן מרבי באזור האישי (שניות)", "0 = ללא הגבלה. אפשר לקבוע אחרת לכל משתמש"],
   policy_validity_sec: ["תוקף מדיניות בעמדה ללא שרת (שניות)", ""],
   user_max_fails: ["ניסיונות סיסמה עד נעילה", ""],
   user_lock_sec: ["משך נעילת משתמש (שניות)", ""],
@@ -387,13 +388,14 @@ function userFields(u = {}) {
     { name: "qm", label: "מכסה חודשית (דקות)", type: "number", min: 0, value: toMin(u.quota_monthly_sec), placeholder: "ללא" },
     { name: "qt", label: "מכסה כוללת (דקות)", type: "number", min: 0, value: toMin(u.quota_total_sec), placeholder: "ללא" },
     { html: `</div>` },
+    { name: "lm", label: "זמן מרבי באזור האישי (דקות)", type: "number", min: 0, value: toMin(u.lobby_max_sec), placeholder: "לפי ההגדרה הכללית", hint: "ריק = לפי ההגדרה הכללית · 0 = ללא הגבלה למשתמש הזה" },
     { name: "active", label: "פעיל", type: "checkbox", value: u.id ? u.active : true },
   ];
 }
 function userBody(v) {
   return { display_name: v.display_name, national_id: v.national_id, password: v.password,
     role_group_id: v.role_group_id === "" ? null : +v.role_group_id, max_concurrent: +v.max_concurrent || 1, active: v.active,
-    quota_daily_sec: minOrNull(v.qd), quota_weekly_sec: minOrNull(v.qw), quota_monthly_sec: minOrNull(v.qm), quota_total_sec: minOrNull(v.qt) };
+    quota_daily_sec: minOrNull(v.qd), quota_weekly_sec: minOrNull(v.qw), quota_monthly_sec: minOrNull(v.qm), quota_total_sec: minOrNull(v.qt), lobby_max_sec: minOrNull(v.lm) };
 }
 $("#btn-add-user").onclick = () => dialog("משתמש חדש", userFields(), async v => {
   await api("POST", "users", userBody(v)); toast("המשתמש נוסף"); loaders.users();
@@ -554,7 +556,7 @@ loaders.settings = async () => {
   const days = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
   $("#setting-list").innerHTML = Object.keys(SETTING).filter(k => k in s.settings).map(k => {
     let input;
-    if (k === "concurrent_policy") input = `<select data-set="${k}"><option value="reject" ${s.settings[k] === "reject" ? "selected" : ""}>לדחות את הכניסה השנייה</option><option value="takeover" ${s.settings[k] === "takeover" ? "selected" : ""}>לנתק את העמדה הקודמת</option></select>`;
+    if (k === "concurrent_policy") input = `<select data-set="${k}">${[["ask", "לשאול את המשתמש אם לנתק את העמדה האחרת"], ["reject", "לדחות את הכניסה השנייה"], ["takeover", "לנתק את העמדה האחרת בלי לשאול"]].map(o => `<option value="${o[0]}" ${s.settings[k] === o[0] ? "selected" : ""}>${o[1]}</option>`).join("")}</select>`;
     else if (k === "week_starts_on") input = `<select data-set="${k}">${days.map((d, i) => `<option value="${i}" ${+s.settings[k] === i ? "selected" : ""}>${d}</option>`).join("")}</select>`;
     else input = `<input data-set="${k}" value="${esc(s.settings[k])}" ${k === "timezone" ? 'dir="ltr"' : 'type="number" min="0"'}>`;
     return `<label>${esc(SETTING[k][0])}${input}${SETTING[k][1] ? `<span class="muted small">${esc(SETTING[k][1])}</span>` : ""}</label>`;

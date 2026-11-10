@@ -463,6 +463,7 @@ type userView struct {
 	QuotaWeekly   *int64 `json:"quota_weekly_sec"`
 	QuotaMonthly  *int64 `json:"quota_monthly_sec"`
 	QuotaTotal    *int64 `json:"quota_total_sec"`
+	LobbyMaxSec   *int64 `json:"lobby_max_sec"`
 	Locked        bool   `json:"locked"`
 }
 
@@ -470,7 +471,7 @@ func view(u store.User, now int64) userView {
 	return userView{ID: u.ID, NationalID: u.NationalID, DisplayName: u.DisplayName, RoleGroupID: u.RoleGroupID,
 		TimeSec: u.RemainingTimeSec, CreditAgorot: u.CreditAgorot, Active: u.Active, ValidFrom: u.ValidFrom,
 		ValidUntil: u.ValidUntil, MaxConcurrent: u.MaxConcurrent, QuotaDaily: u.QuotaDaily, QuotaWeekly: u.QuotaWeekly,
-		QuotaMonthly: u.QuotaMonthly, QuotaTotal: u.QuotaTotal, Locked: u.LockedUntil != nil && *u.LockedUntil > now}
+		QuotaMonthly: u.QuotaMonthly, QuotaTotal: u.QuotaTotal, LobbyMaxSec: u.LobbyMaxSec, Locked: u.LockedUntil != nil && *u.LockedUntil > now}
 }
 
 func (a *Admin) listUsers(w http.ResponseWriter, r *http.Request, s *Session) {
@@ -497,13 +498,14 @@ type userReq struct {
 	QuotaWeekly   *int64 `json:"quota_weekly_sec"`
 	QuotaMonthly  *int64 `json:"quota_monthly_sec"`
 	QuotaTotal    *int64 `json:"quota_total_sec"`
+	LobbyMaxSec   *int64 `json:"lobby_max_sec"` // nil = global setting, 0 = no limit
 }
 
 func (u userReq) fields() store.UserFields {
 	active := u.Active == nil || *u.Active
 	return store.UserFields{DisplayName: clip(u.DisplayName, 100), RoleGroupID: u.RoleGroupID, Active: active,
 		ValidFrom: u.ValidFrom, ValidUntil: u.ValidUntil, MaxConcurrent: u.MaxConcurrent, QuotaDaily: u.QuotaDaily,
-		QuotaWeekly: u.QuotaWeekly, QuotaMonthly: u.QuotaMonthly, QuotaTotal: u.QuotaTotal}
+		QuotaWeekly: u.QuotaWeekly, QuotaMonthly: u.QuotaMonthly, QuotaTotal: u.QuotaTotal, LobbyMaxSec: u.LobbyMaxSec}
 }
 
 func (a *Admin) createUser(w http.ResponseWriter, r *http.Request, s *Session) {
