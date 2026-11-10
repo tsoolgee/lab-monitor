@@ -1,0 +1,78 @@
+package proc
+
+import (
+	"testing"
+
+	"lab-monitor/internal/matcher"
+)
+
+const kiosk = "S-1-5-21-1-2-3-1001"
+
+func TestScan(t *testing.T) {
+	procs := []Proc{
+		{PID: 1, UserSID: "S-1-5-18", Path: `C:\Windows\System32\csrss.exe`},               // SYSTEM: never touched
+		{PID: 2, UserSID: kiosk, Path: `C:\Windows\System32\RuntimeBroker.exe`},            // OS helper: allowed
+		{PID: 3, UserSID: kiosk, Path: `C:\Windows\System32\cmd.exe`},                      // LOLBin: killed
+		{PID: 4, UserSID: kiosk, Path: `C:\Program Files\Mozilla Firefox\firefox.exe`},     // in policy
+		{PID: 5, UserSID: kiosk, Path: `C:\Program Files\Games\game.exe`},                  // not in policy
+		{PID: 6, UserSID: kiosk, Path: `C:\Users\kiosk\Downloads\tool.exe`},                // user-writable
+		{PID: 7, UserSID: kiosk, Path: `C:\Program Files\TSOOL GEE\Kiosk\kiosk-shell.exe`}, // our Shell
+	}
+	prof := matcher.AppProfile{EnforceBlock: true, Apps: []matcher.AppRule{{Kind: matcher.KindPath, Value: `c:\program files\mozilla firefox\firefox.exe`}}}
+	got := map[uint32]string{}
+	for _, v := range Scan(ScanInput{Procs: procs, KioskSID: kiosk, Profile: prof, InstallDir: `C:\Program Files\TSOOL GEE\Kiosk`}) {
+		got[v.Proc.PID] = v.Reason
+	}
+	want := map[uint32]string{3: "always_block", 5: "default_deny", 6: "blocked_location"}
+	if len(got) != len(want) {
+		t.Fatalf("got %v", got)
+	}
+	for pid, r := range want {
+		if got[pid] != r {
+			t.Errorf("pid %d: %q want %q", pid, got[pid], r)
+		}
+	}
+	// audit-only profile still kills shells and user-writable executables
+	prof.EnforceBlock = false
+	got = map[uint32]string{}
+	for _, v := range Scan(ScanInput{Procs: procs, KioskSID: kiosk, Profile: prof}) {
+		got[v.Proc.PID] = v.Reason
+	}
+	if _, ok := got[5]; ok || got[3] == "" || got[6] == "" {
+		t.Fatalf("audit-only: %v", got)
+	}
+	if len(Scan(ScanInput{Procs: procs, KioskSID: kiosk, Profile: prof, Paused: true})) != 0 {
+		t.Fatal("paused must not kill")
+	}
+}
+
+func TestWatchdog(t *testing.T) {
+	var w WatchdogState
+	now := int64(1000)
+	var acts []string
+	for i := 0; i < 4; i++ {
+		acts = append(acts, w.Decide(now+int64(i)))
+	}
+	if acts[0] != ActRestart || acts[2] != ActRestart || acts[3] != ActReboot {
+		t.Fatalf("%v", acts)
+	}
+	// after reboots: three more crash cycles -> quarantine, never an endless reboot loop
+	for i := 0; i < 2; i++ {
+		for j := 0; j < 3; j++ {
+			w.Decide(now + 10)
+		}
+		if a := w.Decide(now + 10); a != ActReboot {
+			t.Fatalf("cycle %d: %s", i, a)
+		}
+	}
+	for j := 0; j < 3; j++ {
+		w.Decide(now + 20)
+	}
+	if a := w.Decide(now + 20); a != ActQuarantine {
+		t.Fatalf("want quarantine, got %s", a)
+	}
+	// an hour later the counters have expired
+	if a := w.Decide(now + 3*3600); a != ActRestart {
+		t.Fatalf("after an hour: %s", a)
+	}
+}

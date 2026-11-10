@@ -285,3 +285,34 @@ func TestTamperedCacheRejected(t *testing.T) {
 		t.Fatal("tampered cached policy accepted")
 	}
 }
+
+func TestInstallExitPasswordAndF8Exit(t *testing.T) {
+	s, f, db := setup(t)
+	enrollStation(t, s, f)
+	st, err := Open(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Log = log.New(io.Discard, "", 0)
+	if err := st.SetLocalExitPassword("123"); err == nil {
+		t.Fatal("short password accepted")
+	}
+	if err := st.SetLocalExitPassword("install-pw"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ExitKiosk("wrong"); !errors.Is(err, ErrBadExitPassword) {
+		t.Fatal(err)
+	}
+	if err := st.ExitKiosk("install-pw"); err != nil || !st.Snapshot().Maintenance {
+		t.Fatalf("exit: %v %+v", err, st.Snapshot())
+	}
+	// first connection pushes the install-time password (hash only) to the server
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go st.Run(ctx)
+	eventually(t, "install password synced", func() bool {
+		var e store.ExitPassword
+		db.WithTx(context.Background(), func(x *store.Tx) error { e, _ = x.ExitPasswordScope("LAB-01"); return nil })
+		return e.Source == store.ExitSourceStation && passwd.Verify("install-pw", e.Hash)
+	})
+}

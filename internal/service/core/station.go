@@ -124,6 +124,8 @@ type Station struct {
 	lostAt    time.Time
 	link      *link
 	message   string
+	version   int64
+	notify    chan struct{}
 }
 
 // Open loads the identity and the persisted state. A cached policy is re-verified.
@@ -198,6 +200,7 @@ func (s *Station) Snapshot() Snapshot {
 }
 
 func (s *Station) changed() {
+	s.bump()
 	if s.OnChange != nil {
 		s.OnChange(s.Snapshot())
 	}
@@ -274,6 +277,13 @@ func (s *Station) ExitKiosk(pw string) error {
 		return err
 	}
 	s.event("security", "warning", map[string]any{"kind": "kiosk_exit"})
+	// local maintenance: app enforcement pauses and no one can log in meanwhile
+	s.mu.Lock()
+	s.p.MaintUntil = s.Now().Unix() + ExitMaintenanceMinutes*60
+	s.saveLocked()
+	s.mu.Unlock()
+	s.endSession("kiosk_exit")
+	s.changed()
 	return s.Actions.ExitKiosk()
 }
 

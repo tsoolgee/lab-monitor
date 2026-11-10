@@ -1,0 +1,169 @@
+// Package pipe is the protected channel between the SYSTEM service and the
+// Shell / local admin tool (task T-12, spec SEC-IPC1..4).
+//
+// Wire format: one JSON object per line, request -> response, strictly in
+// order on each connection (synchronous pipe handles can't read and write at
+// once, so there are no unsolicited pushes). The Shell keeps a second
+// connection blocked in "watch" to learn about changes immediately.
+//
+//	-> {"id":1,"method":"login","params":{"national_id":"...","password":"..."}}
+//	<- {"id":1,"result":{...}}            or {"id":1,"error":"bad_credentials"}
+//
+// The Shell only asks; every decision is made in the service.
+package pipe
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+	"time"
+)
+
+// Name of the pipe.
+const Name = `\\.\pipe\KioskService`
+
+// ClientInfo identifies the process on the other end (from the OS, not from the client).
+type ClientInfo struct {
+	PID       uint32
+	Image     string // full path of the client executable
+	SessionID uint32
+	Admin     bool // elevated member of Administrators (or SYSTEM)
+	Shell     bool // image is the installed Shell
+}
+
+// Request / Response on the wire.
+type Request struct {
+	ID     int64           `json:"id"`
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params,omitempty"`
+}
+
+type Response struct {
+	ID     int64  `json:"id"`
+	Result any    `json:"result,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+// Backend is implemented by the service (adapter over core.Station + process control).
+type Backend interface {
+	Snapshot() (any, int64) // state + version
+	Watch(ctx context.Context, version int64) (any, int64)
+	Login(ctx context.Context, nationalID, password string) (any, error)
+	Enter(ctx context.Context) error
+	Personal(ctx context.Context) (any, error)
+	Logout(ctx context.Context) error
+	ExitKiosk(pw string) error
+	ChangeExitPassword(old, newPw, by string) error
+	Apps() any
+	Launch(appID string, client ClientInfo) error
+}
+
+var errForbidden = errors.New("forbidden")
+
+// shellOnly methods drive the kiosk session; only the installed Shell may call them.
+var shellOnly = map[string]bool{"login": true, "enter": true, "personal": true, "logout": true, "launch": true, "exit_kiosk": true}
+
+// adminOnly methods belong to the local admin tool (T-14).
+var adminOnly = map[string]bool{"change_exit_password": true}
+
+// Policy for who may call what. RequireShellImage=false only in development.
+type Policy struct {
+	RequireShellImage bool
+}
+
+// Serve handles one connection until EOF or ctx ends.
+func Serve(ctx context.Context, rw io.ReadWriter, b Backend, c ClientInfo, pol Policy) error {
+	r := bufio.NewReaderSize(rw, 8<<10)
+	enc := json.NewEncoder(rw)
+	for {
+		line, err := r.ReadSlice('\n')
+		if err != nil {
+			if errors.Is(err, bufio.ErrBufferFull) {
+				return errors.New("request too large")
+			}
+			return err
+		}
+		var req Request
+		if err := json.Unmarshal(line, &req); err != nil {
+			if err := enc.Encode(Response{Error: "bad_request"}); err != nil {
+				return err
+			}
+			continue
+		}
+		res, err := dispatch(ctx, b, c, pol, req)
+		resp := Response{ID: req.ID, Result: res}
+		if err != nil {
+			resp.Result, resp.Error = nil, errCode(err)
+		}
+		if err := enc.Encode(resp); err != nil {
+			return err
+		}
+	}
+}
+
+// errCode keeps stable codes ("bad_credentials") and hides internal error text.
+func errCode(err error) string {
+	s := err.Error()
+	if strings.ContainsAny(s, " :") {
+		return "internal"
+	}
+	return s
+}
+
+func dispatch(ctx context.Context, b Backend, c ClientInfo, pol Policy, req Request) (any, error) {
+	if pol.RequireShellImage && shellOnly[req.Method] && !c.Shell {
+		return nil, errForbidden
+	}
+	if adminOnly[req.Method] && !c.Admin {
+		return nil, errForbidden
+	}
+	var p struct {
+		NationalID string `json:"national_id"`
+		Password   string `json:"password"`
+		Old        string `json:"old"`
+		New        string `json:"new"`
+		By         string `json:"by"`
+		Version    int64  `json:"version"`
+		App        string `json:"app"`
+	}
+	if len(req.Params) > 0 {
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return nil, errors.New("bad_request")
+		}
+	}
+	type snap struct {
+		State   any   `json:"state"`
+		Version int64 `json:"version"`
+	}
+	switch req.Method {
+	case "snapshot":
+		s, v := b.Snapshot()
+		return snap{s, v}, nil
+	case "watch":
+		wctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+		defer cancel()
+		s, v := b.Watch(wctx, p.Version)
+		return snap{s, v}, nil
+	case "login":
+		return b.Login(ctx, p.NationalID, p.Password)
+	case "enter":
+		return nil, b.Enter(ctx)
+	case "personal":
+		return b.Personal(ctx)
+	case "logout":
+		return nil, b.Logout(ctx)
+	case "exit_kiosk":
+		return nil, b.ExitKiosk(p.Password)
+	case "change_exit_password":
+		return nil, b.ChangeExitPassword(p.Old, p.New, p.By)
+	case "apps":
+		return b.Apps(), nil
+	case "launch":
+		return nil, b.Launch(p.App, c)
+	default:
+		return nil, errors.New("unknown_method")
+	}
+}

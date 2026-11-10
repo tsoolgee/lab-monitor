@@ -1,0 +1,190 @@
+//go:build windows
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"lab-monitor/internal/matcher"
+	"lab-monitor/internal/service/core"
+	"lab-monitor/internal/service/netguard"
+	"lab-monitor/internal/service/pipe"
+	"lab-monitor/internal/service/proc"
+)
+
+// winActions are the real effects on the machine (T-12). Lock, message and
+// maintenance are shown by the Shell from the snapshot, so they need no action here.
+type winActions struct {
+	kioskSID, shellPath string
+}
+
+func (a winActions) Lock(bool) error        { return nil }
+func (a winActions) Message(string) error   { return nil }
+func (a winActions) Maintenance(bool) error { return nil }
+func (a winActions) Screenshot() (string, error) {
+	return "", core.ErrNotImplemented // T-15
+}
+
+// Logoff closes every program of the kiosk user except the Shell and Windows' own helpers.
+func (a winActions) Logoff(string) error {
+	ps, err := proc.List(false)
+	if err != nil {
+		return err
+	}
+	for _, p := range ps {
+		if p.UserSID != a.kioskSID || strings.EqualFold(p.Path, a.shellPath) || systemPath(p.Path) {
+			continue
+		}
+		proc.Kill(p.PID)
+	}
+	return nil
+}
+
+func systemPath(p string) bool {
+	n := matcher.NormalizePath(p)
+	for _, r := range proc.SystemAllow {
+		if strings.HasPrefix(n, r.Value) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a winActions) Power(reboot bool) error {
+	arg := "/s"
+	if reboot {
+		arg = "/r"
+	}
+	c := exec.Command("shutdown.exe", arg, "/t", "10", "/c", "Kiosk: requested by the administrator")
+	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	return c.Run()
+}
+
+// ExitKiosk (F8 + exit password): open a normal desktop for the kiosk user.
+func (a winActions) ExitKiosk() error {
+	return proc.WinLauncher{}.Launch(filepath.Join(os.Getenv("SystemRoot"), "explorer.exe"), proc.KioskSession(a.kioskSID))
+}
+
+// startHost runs process control, the watchdog and the Shell pipe (service mode only).
+func startHost(ctx context.Context, st *core.Station, cfg core.Config) error {
+	exe, _ := os.Executable()
+	installDir := filepath.Dir(exe)
+	shellPath := filepath.Join(installDir, "kiosk-shell.exe")
+	var sid string
+	if cfg.KioskUser != "" {
+		var err error
+		if sid, err = netguard.LookupUserSID(cfg.KioskUser); err != nil {
+			return fmt.Errorf("kiosk user: %w", err)
+		}
+	}
+	st.Actions = winActions{kioskSID: sid, shellPath: shellPath}
+
+	l := &pipe.Listener{KioskSID: sid, ShellPath: shellPath, Policy: pipe.Policy{RequireShellImage: true},
+		Backend: core.PipeBackend{S: st, Launcher: proc.WinLauncher{}},
+		OnError: func(err error) { st.Log.Printf("pipe: %v", err) }}
+	go func() {
+		if err := l.Serve(ctx); err != nil {
+			st.Log.Printf("pipe listener: %v", err)
+		}
+	}()
+	if sid == "" {
+		return nil
+	}
+	go enforceLoop(ctx, st, sid, installDir)
+	go watchdogLoop(ctx, st, sid, shellPath)
+	return nil
+}
+
+func enforceLoop(ctx context.Context, st *core.Station, sid, installDir string) {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		sn := st.Snapshot()
+		profile := matcher.AppProfile{EnforceBlock: true} // fail-closed: no usable policy = only Windows + our Shell
+		on := true
+		if p := st.Policy(); p != nil && st.PolicyUsable() {
+			profile = p.Apps
+			on = p.Features["app_control"]
+		}
+		if !on {
+			continue
+		}
+		wantHash := false
+		for _, r := range profile.Apps {
+			if r.Kind == matcher.KindHash {
+				wantHash = true
+			}
+		}
+		ps, err := proc.List(wantHash)
+		if err != nil {
+			continue
+		}
+		for _, v := range proc.Scan(proc.ScanInput{Procs: ps, KioskSID: sid, Profile: profile, InstallDir: installDir, Paused: sn.Maintenance}) {
+			if proc.Kill(v.Proc.PID) == nil {
+				st.ReportEvent("app", "info", map[string]any{"app_name": filepath.Base(v.Proc.Path), "path": v.Proc.Path, "decision": "blocked", "reason": v.Reason})
+			}
+		}
+	}
+}
+
+func watchdogLoop(ctx context.Context, st *core.Station, sid, shellPath string) {
+	var w proc.WatchdogState
+	st.Files().LoadJSON("watchdog.json", &w)
+	t := time.NewTicker(3 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		if st.Snapshot().Maintenance {
+			continue
+		}
+		sess := proc.KioskSession(sid)
+		if sess == 0 {
+			continue // kiosk user not logged on yet (auto-logon in progress)
+		}
+		ps, err := proc.List(false)
+		if err != nil {
+			continue
+		}
+		alive := false
+		for _, p := range ps {
+			if p.UserSID == sid && strings.EqualFold(p.Path, shellPath) {
+				alive = true
+				break
+			}
+		}
+		if alive {
+			continue
+		}
+		act := w.Decide(time.Now().Unix())
+		st.Files().SaveJSON("watchdog.json", w)
+		st.ReportEvent("security", "warning", map[string]any{"kind": "shell_down", "action": act})
+		switch act {
+		case proc.ActRestart:
+			if err := (proc.WinLauncher{}).Launch(shellPath, sess); err != nil {
+				st.Log.Printf("watchdog restart: %v", err)
+			}
+		case proc.ActReboot:
+			winActions{}.Power(true)
+		case proc.ActQuarantine:
+			st.LockLocal("העמדה בהסגר — פנו לאחראי")
+			st.ReportEvent("security", "critical", map[string]any{"kind": "quarantine", "reason": "shell keeps crashing"})
+			return
+		}
+	}
+}

@@ -36,6 +36,7 @@ func dataDir() string {
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
   kiosk-service enroll -server HOST:8443 -station ID -token TOKEN -ca-fingerprint SHA256 [-server-name NAME]
+  kiosk-service set-exit-password -password PW
   kiosk-service run
   kiosk-service status
 common flag: -data DIR (default `+dataDir()+`)`)
@@ -90,6 +91,23 @@ func main() {
 			fail(err)
 		}
 		st.Run(ctx)
+	case "set-exit-password":
+		// run by the installer: the local exit password (F8 on the station). Stored
+		// as a hash only and synced to the server; the newest change (here or in
+		// the admin panel) wins.
+		pw := fs.String("password", "", "exit password (or env KIOSK_EXIT_PASSWORD)")
+		fs.Parse(os.Args[2:])
+		if *pw == "" {
+			*pw = os.Getenv("KIOSK_EXIT_PASSWORD")
+		}
+		st, err := open(*dir, log.New(io.Discard, "", 0))
+		if err != nil {
+			fail(err)
+		}
+		if err := st.SetLocalExitPassword(*pw); err != nil {
+			fail(err)
+		}
+		fmt.Println("exit password set")
 	case "status":
 		fs.Parse(os.Args[2:])
 		st, err := open(*dir, log.New(io.Discard, "", 0))

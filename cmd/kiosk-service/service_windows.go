@@ -49,6 +49,9 @@ func (h handler) Execute(_ []string, req <-chan svc.ChangeRequest, status chan<-
 			if err := startEnforcement(ctx, st, cfg, true); err != nil {
 				lg.Printf("enforcement: %v", err) // the heartbeat reports firewall/proxy as failed
 			}
+			if err := startHost(ctx, st, cfg); err != nil {
+				lg.Printf("host: %v", err)
+			}
 			st.Run(ctx)
 		} else {
 			<-ctx.Done()
