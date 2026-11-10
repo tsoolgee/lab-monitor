@@ -24,6 +24,7 @@ import (
 	"lab-monitor/internal/server/identity"
 	"lab-monitor/internal/server/policy"
 	"lab-monitor/internal/server/store"
+	"lab-monitor/internal/server/updates"
 )
 
 // Hub owns the live station connections.
@@ -41,6 +42,8 @@ type Hub struct {
 
 	// DataDir is where screenshots are stored ("" = not stored).
 	DataDir string
+	// Updates: downloaded releases (automatic station updates). nil = off.
+	Updates *updates.Store
 	remOnce sync.Once
 	remotes *remotes
 }
@@ -569,6 +572,9 @@ func (h *Hub) heartbeat(c *conn, b protocol.HeartbeatBody) error {
 			return err
 		}
 		h.publish(Event{Kind: "alert", StationID: c.stationID, Detail: "integrity"})
+	}
+	if b.Seq == 1 {
+		h.autoUpdate(c, b.ServiceVersion)
 	}
 	if b.Session != nil && b.Session.SessionID != "" {
 		r, err := h.acct.Tick(c.ctx, b.Session.SessionID, c.stationID)

@@ -126,6 +126,21 @@ func Run(ctx context.Context, cfg Config) error {
 	h.DataDir = cfg.DataDir
 	adm := httpapi.NewAdmin(st, id, h, acct)
 	us := updates.Store{Dir: filepath.Join(cfg.DataDir, "updates")}
+	h.Updates = &us
+	// automatic update of the server itself happens here, at start
+	autoOn := false
+	st.WithTx(ctx, func(t *store.Tx) error { var err error; autoOn, err = t.Feature(store.FeatAutoUpdate); return err })
+	if v, exe := us.SelfUpdateDue(Version); autoOn && v != "" {
+		us.MarkSelfUpdateTried(v)
+		st.WithTx(ctx, func(t *store.Tx) error {
+			_, err := t.Audit(store.ActorSystem, "", "updates.server_auto", "version:"+v, map[string]string{"from": Version}, "")
+			return err
+		})
+		lg.Printf("auto-update: replacing the server with %s", v)
+		if err := SelfUpdate(exe); err != nil {
+			lg.Printf("auto-update failed: %v", err)
+		}
+	}
 	adm.Updates, adm.ServerVersion, adm.SelfUpdate = us, Version, SelfUpdate
 
 	mux := http.NewServeMux()
@@ -159,6 +174,7 @@ func Run(ctx context.Context, cfg Config) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go h.Run(runCtx, 2*time.Second)
+	go autoDownload(runCtx, st, us, lg)
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(tln) }()
@@ -232,4 +248,46 @@ func SelfUpdate(newExe string) error {
 	}
 	os.Exit(3) // non-zero: the SCM recovery policy starts the new version
 	return nil
+}
+
+// autoDownload checks GitHub a minute after start and then every 6 hours, and
+// downloads a newer release (feature auto_update, GitHub token set in the panel).
+// Stations take it at their next restart; the server at its own next restart.
+func autoDownload(ctx context.Context, st *store.Store, us updates.Store, lg *log.Logger) {
+	wait := time.Minute
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		wait = 6 * time.Hour
+		var on bool
+		var tok string
+		st.WithTx(ctx, func(t *store.Tx) error {
+			var err error
+			if on, err = t.Feature(store.FeatAutoUpdate); err != nil {
+				return err
+			}
+			tok, _, err = t.Secret("github_token")
+			return err
+		})
+		if !on || tok == "" {
+			continue
+		}
+		dctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
+		v, err := us.CheckAndDownload(dctx, &updates.Client{Repo: updates.DefaultRepo, Token: tok})
+		cancel()
+		if err != nil {
+			lg.Printf("auto-update check: %v", err)
+			continue
+		}
+		if v != "" {
+			lg.Printf("auto-update: downloaded %s", v)
+			st.WithTx(ctx, func(t *store.Tx) error {
+				_, err := t.Audit(store.ActorSystem, "", "updates.auto_downloaded", "version:"+v, nil, "")
+				return err
+			})
+		}
+	}
 }

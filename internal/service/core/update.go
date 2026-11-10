@@ -25,6 +25,9 @@ import (
 // MaxTrialStarts: starts without a successful connection before rolling back.
 const MaxTrialStarts = 3
 
+// AutoUpdateWindow: automatic updates are applied only this soon after the service started.
+const AutoUpdateWindow = 10 * time.Minute
+
 var updFileRe = regexp.MustCompile(`^[A-Za-z0-9._-]+\.exe$`)
 
 type updateState struct {
@@ -55,6 +58,14 @@ func (s *Station) applyUpdate(p protocol.UpdateParams) (bool, string) {
 	}
 	if p.Version == s.Version {
 		return true, "already " + p.Version
+	}
+	if p.AtRestart {
+		s.mu.Lock()
+		busy := s.p.Session != nil
+		s.mu.Unlock()
+		if busy || s.Now().Sub(s.started) > AutoUpdateWindow {
+			return true, "deferred until restart"
+		}
 	}
 	for name, h := range p.Files {
 		if !updFileRe.MatchString(name) || len(h) != 64 {

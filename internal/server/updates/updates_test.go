@@ -95,3 +95,41 @@ func TestTamperedPackageRejected(t *testing.T) {
 		t.Fatal("bad package stored")
 	}
 }
+
+func TestVersionsAndAuto(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		cmp  int
+		ok   bool
+	}{{"0.0.10", "0.0.9", 1, true}, {"1.0.0", "0.9.9", 1, true}, {"0.0.4", "0.0.4", 0, true}, {"v0.0.3", "0.0.4", -1, true}, {"dev", "0.0.4", 0, false}, {"0.0.0-dev.5", "0.0.4", 0, false}} {
+		if cmp, ok := CompareVersions(c.a, c.b); cmp != c.cmp || ok != c.ok {
+			t.Errorf("%s vs %s: %d %v", c.a, c.b, cmp, ok)
+		}
+	}
+	files := map[string][]byte{"kiosk-service.exe": []byte("MZsvc")}
+	gh := fakeGitHub(t, pkg(t, "0.0.2", files, false))
+	defer gh.Close()
+	c := &Client{Repo: "o/r", Token: "tok", BaseURL: gh.URL}
+	s := Store{Dir: t.TempDir()}
+	v, err := s.CheckAndDownload(context.Background(), c)
+	if err != nil || v != "0.0.2" || s.Latest() != "0.0.2" {
+		t.Fatalf("auto download: %q %v", v, err)
+	}
+	if v, _ := s.CheckAndDownload(context.Background(), c); v != "" {
+		t.Fatal("downloaded the same version twice")
+	}
+	// self-update at start: only when newer, and only once per version
+	if v, exe := s.SelfUpdateDue("0.0.1"); v != "0.0.2" || exe == "" {
+		t.Fatalf("due: %q %q", v, exe)
+	}
+	if v, _ := s.SelfUpdateDue("0.0.2"); v != "" {
+		t.Fatal("same version")
+	}
+	if v, _ := s.SelfUpdateDue("dev"); v != "" {
+		t.Fatal("dev build must not self-update")
+	}
+	s.MarkSelfUpdateTried("0.0.2")
+	if v, _ := s.SelfUpdateDue("0.0.1"); v != "" {
+		t.Fatal("restart loop: tried again")
+	}
+}

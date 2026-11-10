@@ -49,6 +49,7 @@ func startServer(t *testing.T, st *store.Store, addr string) *srv {
 	h := hub.New(st, id, accounting.New(st))
 	h.Log = log.New(io.Discard, "", 0)
 	h.DataDir = t.TempDir()
+	h.Updates = &updates.Store{Dir: filepath.Join(h.DataDir, "updates")}
 	mux := http.NewServeMux()
 	httpapi.StationRoutes(mux, id, h.ServeStation)
 	mux.HandleFunc("GET /api/v1/station/update/{ver}/{file}", httpapi.UpdateFileHandler(id, updates.Store{Dir: filepath.Join(h.DataDir, "updates")}))
@@ -556,5 +557,65 @@ func TestRebootAfterNetworkLossWithoutLoop(t *testing.T) {
 	st3.Tick()
 	if spy.reboots != MaxNetReboots {
 		t.Fatal("rebooted in maintenance")
+	}
+}
+
+
+func TestAutoUpdateOnlyRightAfterStart(t *testing.T) {
+	for _, fresh := range []bool{true, false} {
+		t.Run(map[bool]string{true: "just started", false: "running for long"}[fresh], func(t *testing.T) {
+			s, f, db := setup(t)
+			ctx := context.Background()
+			newExe := []byte("MZ v9")
+			vdir := filepath.Join(s.h.DataDir, "updates", "9.9.9")
+			os.MkdirAll(vdir, 0o700)
+			os.WriteFile(filepath.Join(vdir, "kiosk-service.exe"), newExe, 0o600)
+			sum := sha256.Sum256(newExe)
+			mb, _ := json.Marshal(updates.Manifest{Version: "9.9.9", Files: map[string]string{"kiosk-service.exe": hex.EncodeToString(sum[:])}})
+			os.WriteFile(filepath.Join(vdir, "manifest.json"), mb, 0o600)
+			enrollStation(t, s, f)
+			install := t.TempDir()
+			os.WriteFile(filepath.Join(install, "kiosk-service.exe"), []byte("MZ v1"), 0o755)
+
+			st, err := Open(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st.Log, st.Version, st.InstallDir = log.New(io.Discard, "", 0), "1.0.0", install
+			if !fresh {
+				st.started = time.Now().Add(-time.Hour)
+			}
+			restarted := make(chan bool, 1)
+			st.Restart = func() { restarted <- true }
+			rctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			go st.Run(rctx)
+			var cmd store.CommandRow
+			eventually(t, "auto update offered and answered", func() bool {
+				db.WithTx(ctx, func(x *store.Tx) error {
+					l, _ := x.RecentCommands("LAB-01", 5)
+					for _, c := range l {
+						if c.Type == protocol.CmdUpdateAgent {
+							cmd = c
+						}
+					}
+					return nil
+				})
+				return cmd.Status == store.CmdSuccess
+			})
+			b, _ := os.ReadFile(filepath.Join(install, "kiosk-service.exe"))
+			if fresh {
+				select {
+				case <-restarted:
+				case <-time.After(5 * time.Second):
+					t.Fatal("no restart")
+				}
+				if string(b) != "MZ v9" {
+					t.Fatal("not updated right after start")
+				}
+			} else if string(b) != "MZ v1" || cmd.Result != "deferred until restart" {
+				t.Fatalf("a long-running station must wait for its restart: %q %q", b, cmd.Result)
+			}
+		})
 	}
 }

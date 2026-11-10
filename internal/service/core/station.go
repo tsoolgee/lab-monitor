@@ -138,6 +138,7 @@ type Station struct {
 	InstallDir string
 	// Restart ends the process after an update so the service manager starts the new exe.
 	Restart func()
+	started time.Time
 }
 
 // Open loads the identity and the persisted state. A cached policy is re-verified.
@@ -171,6 +172,7 @@ func Open(files Files) (*Station, error) {
 		}
 	}
 	s.lostAt = s.Now() // not connected yet
+	s.started = s.Now()
 	return s, nil
 }
 

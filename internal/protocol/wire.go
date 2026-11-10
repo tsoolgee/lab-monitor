@@ -182,6 +182,9 @@ type RemoteInputBody struct {
 type UpdateParams struct {
 	Version string            `json:"version"`
 	Files   map[string]string `json:"files"` // name -> sha256 hex
+	// AtRestart: automatic update; the station applies it only right after it
+	// started (and with nobody logged in), otherwise at its next restart.
+	AtRestart bool `json:"at_restart,omitempty"`
 }
 
 // RemoteParams are the params of StartRemoteSession / StopRemoteSession.
