@@ -1,0 +1,101 @@
+"""Hebrew texts and formatting for the Shell (pure functions, unit-tested)."""
+from __future__ import annotations
+
+ERRORS = {
+    "bad_credentials": "תעודת זהות או סיסמה שגויים",
+    "locked": "החשבון נעול זמנית אחרי כמה ניסיונות שגויים. נסו שוב בעוד כמה דקות",
+    "inactive": "החשבון אינו פעיל. פנו לאחראי",
+    "not_yet_valid": "החשבון עוד לא פעיל",
+    "expired": "תוקף החשבון פג. פנו לאחראי",
+    "no_time": "לא נשאר זמן בחשבון. פנו לאחראי לטעינה",
+    "quota_exceeded": "ניצלתם את המכסה לתקופה הזו",
+    "already_logged_in": "אתם כבר מחוברים בעמדה אחרת",
+    "station_unavailable": "העמדה לא זמינה כרגע",
+    "outside_hours": "השימוש בעמדות אינו אפשרי בשעה זו",
+    "offline": "אין חיבור לשרת — לא ניתן להיכנס כרגע",
+    "station_locked": "העמדה נעולה",
+    "station_busy": "העמדה תפוסה",
+    "rate_limited": "יותר מדי ניסיונות. המתינו דקה",
+    "service_unavailable": "שירות העמדה לא זמין. פנו לאחראי",
+    "bad_exit_password": "סיסמה שגויה",
+    "exit_disabled": "לא הוגדרה סיסמת יציאה",
+    "app_not_allowed": "התוכנה אינה מורשית",
+    "launch_failed": "הפעלת התוכנה נכשלה",
+    "no_session": "אין סשן פעיל",
+    "forbidden": "הפעולה אינה מורשית",
+}
+
+END_REASONS = {
+    "time_expired": "הזמן נגמר",
+    "admin_forced": "הסשן נסגר על ידי האחראי",
+    "station_offline": "החיבור לשרת אבד והסשן נסגר",
+    "logout": "",
+}
+
+
+def error_text(code: str) -> str:
+    return ERRORS.get(code, "שגיאה (" + code + ")")
+
+
+def fmt_remaining(sec: int | None) -> str:
+    """'1:05:09' or '12:30' (minutes:seconds under an hour)."""
+    if sec is None:
+        return "—"
+    sec = max(0, int(sec))
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def fmt_duration(sec: int | None) -> str:
+    """Human Hebrew without trailing punctuation (Tk's bidi moves it): '1 שעות ו-20 דקות'."""
+    if sec is None:
+        return "—"
+    sec = max(0, int(sec))
+    h, m = sec // 3600, (sec % 3600) // 60
+    hs = "שעה אחת" if h == 1 else f"{h} שעות"
+    ms = "דקה אחת" if m == 1 else f"{m} דקות"
+    if h and m:
+        return f"{hs} ו-{ms}"
+    if h:
+        return hs
+    return ms
+
+
+def fmt_money(agorot: int | None) -> str:
+    return "—" if agorot is None else f"{agorot / 100:.2f} ₪"
+
+
+QUOTA_NAMES = {"daily": "היום", "weekly": "השבוע", "monthly": "החודש", "total": "סך הכול"}
+
+
+def quota_lines(quotas: list[dict] | None) -> list[str]:
+    out = []
+    for q in quotas or []:
+        name = QUOTA_NAMES.get(q.get("kind", ""), q.get("kind", ""))
+        out.append(f"{name}: נוצלו {fmt_duration(q.get('used_sec'))} מתוך {fmt_duration(q.get('limit_sec'))}")
+    return out
+
+
+def screen_for(state: dict | None) -> str:
+    """Which screen the Shell shows for a service snapshot."""
+    if state is None:
+        return "unavailable"
+    if state.get("maintenance"):
+        return "hidden"  # F8 exit or admin maintenance: the desktop is available
+    if state.get("locked"):
+        return "locked"
+    sess = state.get("session")
+    if not sess:
+        return "login"
+    if sess.get("lobby"):
+        return "lobby"
+    return "bar"
+
+
+def warning_for(remaining: int, already: set[int]) -> int | None:
+    """Return a threshold (300/60 seconds) to warn about once, else None."""
+    for t in (60, 300):
+        if remaining <= t and t not in already:
+            return t
+    return None

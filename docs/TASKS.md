@@ -32,7 +32,7 @@
 | T-10 | עמדה: שירות Windows, רישום, חיבור לשרת, מטמון מדיניות עם `valid_until`, LOCK/GRACE | T-04 | cmd/kiosk-service, internal/service/core | גמור |
 | T-11 | עמדה: חומת אש לכל משתמש (default-deny), פרוקסי רשימה-לבנה, חסימת QUIC/DoH, שומר הגדרות | T-10 | internal/service/netguard | גמור (חומת האש לא נבדקה על מכונה אמיתית — לבדוק ב-VM ב-T-17) |
 | T-12 | עמדה: Named Pipe מוגן, `CreateProcessAsUser`, Watchdog (הפעלה מחדש → אתחול → הסגר) | T-10 | internal/service/proc, internal/service/pipe | גמור (Pipe + רשימת תהליכים נבדקו על Windows; הריגה/הפעלה כמשתמש/Watchdog — לבדוק ב-VM) |
-| T-13 | Shell בפייתון: נעילה, אזור אישי, שעון, משגר, יציאה בסיסמה — רק מבקש דרך ה-Pipe | T-12 | kiosk/shell | בעבודה — Claude (10/11) |
+| T-13 | Shell בפייתון: נעילה, אזור אישי, שעון, משגר, יציאה בסיסמה — רק מבקש דרך ה-Pipe | T-12 | kiosk/shell | גמור (נבדק בחלון מול שירות ושרת אמיתיים; מסך מלא + F8 גלובלי — לבדוק ב-VM) |
 | T-14 | תוכנת ניהול מקומית בעמדה (שינוי סיסמת יציאה, מצב תחזוקה, אבחון) | T-05, T-12 | cmd/kiosk-local-admin | פתוח |
 | T-15 | שליטה מרחוק מובנית + צילומי מסך דרך שרת הניהול | T-07, T-10 | internal/service/remote, internal/server/remote | פתוח |
 | T-16 | התקנה: Inno Setup לעמדה ולשרת, נעילת מערכת, CI ו-Release ב-Actions | T-08, T-13 | installer, .github | פתוח |
@@ -66,3 +66,5 @@
 - **סיסמת היציאה נקבעת בהתקנה:** ההתקנה מריצה `kiosk-service set-exit-password -password ...` (או משתנה הסביבה `KIOSK_EXIT_PASSWORD`). נשמר מקומית רק hash, והוא מסונכרן לשרת בחיבור הראשון. מאז אפשר לשנות מהשרת או מכלי הניהול המקומי, והשינוי האחרון קובע (T-16, T-14).
 - **מהשרת מגיע רק hash** (argon2id בתוך המדיניות החתומה), כך שיירוט התעבורה לא חושף את הסיסמה. כבר מיושם.
 - **כניסה אוטומטית למשתמש הקיוסק בעליית המחשב:** ההתקנה מגדירה AutoAdminLogon. את הסיסמה שומרים ב-LSA secret, לא ב-DefaultPassword הגלוי ברישום. השירות בודק שההגדרה קיימת ומחזיר אותה אם שונתה (T-16).
+
+**Shell (T-13).** `kiosk/shell`: ‏`client.py` (לקוח ה-Pipe), ‏`texts.py` (טקסטים ופורמט, נבדק ב-pytest), ‏`app.py` (tkinter), ‏`hotkey.py` (F8 גלובלי דרך RegisterHotKey). הרצה: `python -m kiosk.shell`. לפיתוח: `KIOSK_SHELL_WINDOWED=1` (לא מכסה את המסך) מול `kiosk-service run -dev-pipe`. המסכים: כניסה, אזור אישי, סרגל עליון עם זמן נותר/תוכנות/יציאה, נעילה, הסתרה בזמן תחזוקה. אין כפתור יציאה מהקיוסק — רק F8. חסימת מקשי Windows/Ctrl+Alt+Del נעשית במדיניות ובהחלפת ה-Shell (T-16), לא כאן. בנייה ל-`kiosk-shell.exe` ב-PyInstaller (T-16) — השם חייב להתאים, השירות מזהה את ה-Shell לפי הנתיב.

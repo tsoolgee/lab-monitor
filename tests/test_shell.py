@@ -1,0 +1,107 @@
+"""Shell logic without a GUI: pipe client protocol and screen/text decisions."""
+import io
+import json
+import threading
+
+import pytest
+
+from kiosk.shell import texts
+from kiosk.shell.client import PipeClient, ServiceError
+
+
+class FakePipe(io.RawIOBase):
+    """Answers each request line with a scripted response."""
+
+    def __init__(self, handler):
+        self.handler = handler
+        self.out = b""
+        self.requests = []
+
+    def readable(self):
+        return True
+
+    def writable(self):
+        return True
+
+    def write(self, b):
+        for line in bytes(b).splitlines():
+            req = json.loads(line)
+            self.requests.append(req)
+            resp = self.handler(req)
+            resp["id"] = req["id"]
+            self.out += json.dumps(resp).encode() + b"\n"
+        return len(b)
+
+    def read(self, n=-1):
+        chunk, self.out = self.out[:n], self.out[n:]
+        return chunk
+
+
+def test_call_result_and_error():
+    def h(req):
+        if req["method"] == "login" and req["params"]["password"] == "pw":
+            return {"result": {"session_id": "s1"}}
+        return {"error": "bad_credentials"}
+    pipe = FakePipe(h)
+    c = PipeClient(opener=lambda: pipe)
+    assert c.call("login", national_id="1", password="pw") == {"session_id": "s1"}
+    with pytest.raises(ServiceError) as e:
+        c.call("login", national_id="1", password="x")
+    assert e.value.code == "bad_credentials"
+    assert pipe.requests[0]["params"]["national_id"] == "1"
+
+
+def test_reconnect_then_unavailable():
+    opened = []
+
+    def opener():
+        opened.append(1)
+        raise OSError("no pipe")
+    c = PipeClient(opener=opener)
+    with pytest.raises(ServiceError) as e:
+        c.call("snapshot")
+    assert e.value.code == "service_unavailable" and len(opened) == 2
+
+
+def test_concurrent_calls_stay_ordered():
+    pipe = FakePipe(lambda req: {"result": req["params"]["n"]})
+    c = PipeClient(opener=lambda: pipe)
+    got = []
+
+    def worker(i):
+        got.append((i, c.call("echo", n=i)))
+    ts = [threading.Thread(target=worker, args=(i,)) for i in range(20)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert all(i == r for i, r in got) and len(got) == 20
+
+
+def test_screen_for():
+    assert texts.screen_for(None) == "unavailable"
+    assert texts.screen_for({"maintenance": True, "locked": True}) == "hidden"
+    assert texts.screen_for({"locked": True}) == "locked"
+    assert texts.screen_for({}) == "login"
+    assert texts.screen_for({"session": {"lobby": True}}) == "lobby"
+    assert texts.screen_for({"session": {"lobby": False}}) == "bar"
+
+
+def test_formatting():
+    assert texts.fmt_remaining(3909) == "1:05:09"
+    assert texts.fmt_remaining(750) == "12:30"
+    assert texts.fmt_remaining(-5) == "0:00"
+    assert texts.fmt_duration(4800) == "שעה אחת ו-20 דקות"
+    assert texts.fmt_duration(7260) == "2 שעות ו-דקה אחת"
+    assert texts.fmt_duration(2700) == "45 דקות"
+    assert texts.fmt_money(1250) == "12.50 ₪"
+    assert texts.error_text("bad_credentials").startswith("תעודת זהות")
+    assert "weird" in texts.error_text("weird")
+    assert texts.quota_lines([{"kind": "daily", "used_sec": 1800, "limit_sec": 3600}]) == ["היום: נוצלו 30 דקות מתוך שעה אחת"]
+
+
+def test_warnings_once():
+    seen = set()
+    assert texts.warning_for(400, seen) is None
+    assert texts.warning_for(290, seen) == 300
+    seen.add(300)
+    assert texts.warning_for(200, seen) is None
+    assert texts.warning_for(59, seen) == 60

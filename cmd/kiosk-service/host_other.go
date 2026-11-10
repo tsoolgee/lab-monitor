@@ -9,3 +9,5 @@ import (
 )
 
 func startHost(context.Context, *core.Station, core.Config) error { return nil }
+
+func startDevPipe(context.Context, *core.Station) {}

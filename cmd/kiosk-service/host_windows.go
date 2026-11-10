@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/windows"
+
 	"lab-monitor/internal/matcher"
 	"lab-monitor/internal/service/core"
 	"lab-monitor/internal/service/netguard"
@@ -187,4 +189,17 @@ func watchdogLoop(ctx context.Context, st *core.Station, sid, shellPath string) 
 			return
 		}
 	}
+}
+
+// startDevPipe serves the Shell pipe in a console run (development): the
+// current user plays the kiosk user and any client image may call.
+func startDevPipe(ctx context.Context, st *core.Station) {
+	tu, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return
+	}
+	l := &pipe.Listener{KioskSID: tu.User.Sid.String(), Policy: pipe.Policy{RequireShellImage: false},
+		Backend: core.PipeBackend{S: st}, OnError: func(err error) { st.Log.Printf("pipe: %v", err) }}
+	go l.Serve(ctx)
+	st.Log.Printf("DEV: shell pipe open for the current user")
 }

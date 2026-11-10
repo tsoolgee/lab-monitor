@@ -79,6 +79,7 @@ func main() {
 		}
 		fmt.Println("enrolled as", *station)
 	case "run":
+		devPipe := fs.Bool("dev-pipe", false, "development: open the Shell pipe to the current user")
 		fs.Parse(os.Args[2:])
 		st, err := open(*dir, log.New(os.Stderr, "", log.LstdFlags))
 		if err != nil {
@@ -89,6 +90,9 @@ func main() {
 		cfg, _ := core.Files{Dir: *dir}.LoadConfig()
 		if err := startEnforcement(ctx, st, cfg, false); err != nil { // console: never touch the firewall
 			fail(err)
+		}
+		if *devPipe {
+			startDevPipe(ctx, st)
 		}
 		st.Run(ctx)
 	case "set-exit-password":

@@ -1,0 +1,341 @@
+"""KioskShell — the user-facing screen that replaces explorer (task T-13).
+
+Screens (chosen from the service snapshot, see texts.screen_for):
+  login    full screen: station ID, ת.ז. + password
+  lobby    full screen personal area: balances, quotas, history, "enter" / "exit"
+  bar      a small always-on-top bar: time left, programs, logout
+  locked   full screen: locked by the administrator (+ message)
+  hidden   nothing (maintenance / after the F8 exit)
+  unavailable  the service can't be reached
+
+F8 — always, in every screen and inside programs — opens the exit-password
+prompt. There is no exit button anywhere. The password is checked by the
+service, never here.
+"""
+from __future__ import annotations
+
+import os
+import queue
+import threading
+import time
+import tkinter as tk
+from tkinter import ttk
+
+from . import texts
+from .client import PipeClient, ServiceError, Watcher
+from .hotkey import F8Hotkey
+
+# development only: never cover the screen (KIOSK_SHELL_WINDOWED=1)
+WINDOWED = os.environ.get("KIOSK_SHELL_WINDOWED") == "1"
+
+BG = "#0E2A47"
+FG = "white"
+SUB = "#9DB8D6"
+ERR = "#FF9B9B"
+FONT = "Segoe UI"
+
+
+class Shell:
+    def __init__(self, client: PipeClient | None = None, watch_client: PipeClient | None = None):
+        self.client = client or PipeClient()
+        self.watch_client = watch_client or PipeClient()
+        self.events: queue.Queue = queue.Queue()
+        self.state: dict | None = None
+        self.screen = ""
+        self.warned: set[int] = set()
+        self.last_message = ""
+        self.exit_dialog: tk.Toplevel | None = None
+
+        self.root = tk.Tk()
+        self.root.title("עמדה")
+        self.root.configure(bg=BG)
+        self.root.protocol("WM_DELETE_WINDOW", lambda: None)
+        for seq in ("<Alt-F4>", "<Escape>", "<Control-w>"):
+            self.root.bind_all(seq, lambda e: "break")
+        self.root.bind_all("<F8>", lambda e: self.ask_exit())
+        self.body = tk.Frame(self.root, bg=BG)
+        self.body.pack(fill="both", expand=True)
+
+    # ---------- plumbing ----------
+    def run(self) -> None:
+        Watcher(self.watch_client, lambda s: self.events.put(("state", s))).start()
+        F8Hotkey(lambda: self.events.put(("f8", None))).start()
+        self.root.after(100, self._pump)
+        self.root.after(1000, self._tick)
+        self.root.mainloop()
+
+    def _pump(self) -> None:
+        try:
+            while True:
+                kind, data = self.events.get_nowait()
+                if kind == "state":
+                    self.apply(data)
+                elif kind == "f8":
+                    self.ask_exit()
+                elif kind == "call":
+                    data()
+        except queue.Empty:
+            pass
+        self.root.after(100, self._pump)
+
+    def background(self, fn, done) -> None:
+        """Run a blocking service call off the UI thread; done(result, error_code) on the UI thread."""
+        def work():
+            try:
+                r, err = fn(), None
+            except ServiceError as e:
+                r, err = None, e.code
+            self.events.put(("call", lambda: done(r, err)))
+        threading.Thread(target=work, daemon=True).start()
+
+    def clear(self) -> None:
+        for w in self.body.winfo_children():
+            w.destroy()
+
+    def fullscreen(self, on: bool) -> None:
+        self.root.deiconify()
+        if WINDOWED:
+            self.root.geometry("900x600+40+40" if on else "520x46+40+40")
+            return
+        self.root.attributes("-topmost", True)
+        if on:
+            self.root.overrideredirect(False)
+            self.root.attributes("-fullscreen", True)
+        else:
+            self.root.attributes("-fullscreen", False)
+            self.root.overrideredirect(True)
+            w = 520
+            self.root.geometry(f"{w}x46+{(self.root.winfo_screenwidth() - w) // 2}+0")
+
+    # ---------- state ----------
+    def apply(self, state: dict | None) -> None:
+        self.state = state
+        if state and state.get("message") and state["message"] != self.last_message:
+            self.last_message = state["message"]
+            self.popup(state["message"])
+        screen = texts.screen_for(state)
+        if screen != self.screen:
+            self.screen = screen
+            self.warned.clear()
+            getattr(self, "show_" + screen)()
+        elif screen == "login":
+            self.update_login_hint()
+
+    def _tick(self) -> None:
+        if self.screen == "bar" and self.state and self.state.get("session"):
+            # local countdown between service updates; the service enforces the real end
+            s = self.state["session"]
+            rem = max(0, s.get("allowed_sec", 0) - (int(time.time()) - s.get("allowed_at", int(time.time()))))
+            self.time_var.set(texts.fmt_remaining(rem))
+            t = texts.warning_for(rem, self.warned)
+            if t:
+                self.warned.update(x for x in (60, 300) if rem <= x)
+                self.popup(f"נשארו פחות מ-{t // 60} דקות")
+        self.root.after(1000, self._tick)
+
+    # ---------- screens ----------
+    def title(self, parent, text, size=26):
+        return tk.Label(parent, text=text, font=(FONT, size, "bold"), fg=FG, bg=BG)
+
+    def station_label(self, parent):
+        if self.state and self.state.get("show_station_id", True):
+            tk.Label(parent, text=f"עמדה {self.state.get('station_id', '')}", font=(FONT, 14), fg=SUB, bg=BG).pack(pady=(0, 20))
+
+    def show_unavailable(self) -> None:
+        self.fullscreen(True)
+        self.clear()
+        wrap = tk.Frame(self.body, bg=BG)
+        wrap.place(relx=0.5, rely=0.45, anchor="center")
+        self.title(wrap, "העמדה לא זמינה").pack(pady=8)
+        tk.Label(wrap, text=texts.error_text("service_unavailable"), font=(FONT, 14), fg=SUB, bg=BG).pack()
+
+    def show_hidden(self) -> None:
+        self.clear()
+        if not WINDOWED:
+            self.root.attributes("-fullscreen", False)
+        self.root.withdraw()
+
+    def show_locked(self) -> None:
+        self.fullscreen(True)
+        self.clear()
+        wrap = tk.Frame(self.body, bg=BG)
+        wrap.place(relx=0.5, rely=0.45, anchor="center")
+        self.title(wrap, "העמדה נעולה").pack(pady=8)
+        self.station_label(wrap)
+        msg = (self.state or {}).get("message") or "פנו לאחראי"
+        tk.Label(wrap, text=msg, font=(FONT, 15), fg=SUB, bg=BG, wraplength=700).pack()
+
+    def show_login(self) -> None:
+        self.fullscreen(True)
+        self.clear()
+        wrap = tk.Frame(self.body, bg=BG)
+        wrap.place(relx=0.5, rely=0.45, anchor="center")
+        self.title(wrap, "חדר מחשבים — כניסה").pack(pady=(0, 6))
+        self.station_label(wrap)
+        tk.Label(wrap, text="תעודת זהות", fg="#CBD9EA", bg=BG, font=(FONT, 12)).pack(anchor="e")
+        self.e_id = tk.Entry(wrap, font=(FONT, 16), justify="center", width=22)
+        self.e_id.pack(pady=(0, 12))
+        tk.Label(wrap, text="סיסמה", fg="#CBD9EA", bg=BG, font=(FONT, 12)).pack(anchor="e")
+        self.e_pw = tk.Entry(wrap, font=(FONT, 16), justify="center", width=22, show="●")
+        self.e_pw.pack(pady=(0, 8))
+        self.login_msg = tk.Label(wrap, text="", fg=ERR, bg=BG, font=(FONT, 12), wraplength=420)
+        self.login_msg.pack(pady=(2, 10))
+        self.login_btn = tk.Button(wrap, text="כניסה", font=(FONT, 15, "bold"), width=16, command=self.do_login)
+        self.login_btn.pack()
+        self.e_id.bind("<Return>", lambda e: self.e_pw.focus_set())
+        self.e_pw.bind("<Return>", lambda e: self.do_login())
+        self.e_id.focus_set()
+        self.update_login_hint()
+
+    def update_login_hint(self) -> None:
+        if not self.state or not hasattr(self, "login_btn") or not self.login_btn.winfo_exists():
+            return
+        can = self.state.get("can_login", False)
+        self.login_btn.config(state="normal" if can else "disabled")
+        if not can and self.state.get("mode") == "offline":
+            self.login_msg.config(text=texts.error_text("offline"))
+        elif can and self.login_msg.cget("text") == texts.error_text("offline"):
+            self.login_msg.config(text="")
+
+    def do_login(self) -> None:
+        nid, pw = self.e_id.get().strip(), self.e_pw.get()
+        if not nid or not pw:
+            return
+        self.login_btn.config(state="disabled")
+        self.login_msg.config(text="בודק…", fg=SUB)
+
+        def done(r, err):
+            if not self.login_btn.winfo_exists():
+                return
+            self.login_btn.config(state="normal")
+            if err:
+                self.login_msg.config(text=texts.error_text(err), fg=ERR)
+                self.e_pw.delete(0, "end")
+            # success: the watcher switches the screen
+        self.background(lambda: self.client.call("login", national_id=nid, password=pw), done)
+
+    def show_lobby(self) -> None:
+        self.fullscreen(True)
+        self.clear()
+        wrap = tk.Frame(self.body, bg=BG)
+        wrap.place(relx=0.5, rely=0.42, anchor="center")
+        sess = (self.state or {}).get("session") or {}
+        self.title(wrap, f"שלום {sess.get('display_name', '')}").pack(pady=(0, 4))
+        self.station_label(wrap)
+        info = tk.Label(wrap, text="טוען נתונים…", font=(FONT, 15), fg=FG, bg=BG, justify="right")
+        info.pack(pady=8)
+        hist = tk.Label(wrap, text="", font=(FONT, 12), fg=SUB, bg=BG, justify="right")
+        hist.pack(pady=(4, 18))
+        row = tk.Frame(wrap, bg=BG)
+        row.pack()
+        tk.Button(row, text="כניסה למחשב", font=(FONT, 15, "bold"), width=14,
+                  command=lambda: self.background(lambda: self.client.call("enter"), self.on_result)).pack(side="right", padx=6)
+        tk.Button(row, text="יציאה", font=(FONT, 15), width=10, command=self.do_logout).pack(side="right", padx=6)
+
+        def done(p, err):
+            if not info.winfo_exists():
+                return
+            if err:
+                info.config(text=texts.error_text(err))
+                return
+            lines = [f"זמן בחשבון: {texts.fmt_duration(p.get('time_sec'))}",
+                     f"קרדיט: {texts.fmt_money(p.get('credit_agorot'))}",
+                     f"אפשר להשתמש עכשיו: {texts.fmt_duration(p.get('allowed_sec'))}"]
+            lines += texts.quota_lines(p.get("quotas"))
+            info.config(text="\n".join(lines))
+            ss = [s for s in (p.get("sessions") or []) if s.get("State") == "closed"][:5]
+            if ss:
+                hist.config(text="שימושים אחרונים\n" + "\n".join(
+                    f"{time.strftime('%d/%m %H:%M', time.localtime(s['StartedAt']))} · עמדה {s['StationID']} · {texts.fmt_duration(s['SecondsUsed'])}"
+                    for s in ss))
+        self.background(lambda: self.client.call("personal"), done)
+
+    def show_bar(self) -> None:
+        self.fullscreen(False)
+        self.clear()
+        bar = tk.Frame(self.body, bg=BG)
+        bar.pack(fill="both", expand=True, padx=8, pady=6)
+        self.time_var = tk.StringVar(value="")
+        tk.Label(bar, text="זמן נותר", fg=SUB, bg=BG, font=(FONT, 11)).pack(side="right")
+        tk.Label(bar, textvariable=self.time_var, fg=FG, bg=BG, font=(FONT, 14, "bold"), width=8).pack(side="right")
+        tk.Button(bar, text="יציאה", command=self.do_logout).pack(side="left", padx=4)
+        self.apps_btn = tk.Menubutton(bar, text="תוכנות ▾", relief="raised")
+        self.apps_btn.pack(side="left", padx=4)
+        menu = tk.Menu(self.apps_btn, tearoff=0)
+        self.apps_btn["menu"] = menu
+
+        def got(apps, err):
+            if err or not self.apps_btn.winfo_exists():
+                return
+            for a in apps or []:
+                menu.add_command(label=a["name"], command=lambda i=a["id"]: self.background(
+                    lambda: self.client.call("launch", app=i), self.on_result))
+            if not apps:
+                menu.add_command(label="(אין תוכנות מורשות)", state="disabled")
+        self.background(lambda: self.client.call("apps"), got)
+
+    def do_logout(self) -> None:
+        self.background(lambda: self.client.call("logout"), self.on_result)
+
+    def on_result(self, _r, err) -> None:
+        if err:
+            self.popup(texts.error_text(err))
+
+    # ---------- dialogs ----------
+    def popup(self, text: str) -> None:
+        top = tk.Toplevel(self.root, bg=BG)
+        top.attributes("-topmost", True)
+        top.overrideredirect(True)
+        tk.Label(top, text=text, fg=FG, bg=BG, font=(FONT, 14), wraplength=520, padx=24, pady=18).pack()
+        tk.Button(top, text="אישור", command=top.destroy).pack(pady=(0, 14))
+        top.update_idletasks()
+        x = (top.winfo_screenwidth() - top.winfo_width()) // 2
+        y = (top.winfo_screenheight() - top.winfo_height()) // 3
+        top.geometry(f"+{x}+{y}")
+        top.after(20000, lambda: top.winfo_exists() and top.destroy())
+
+    def ask_exit(self) -> None:
+        """F8: the only way out of the kiosk (exit password, checked by the service)."""
+        if self.exit_dialog is not None and self.exit_dialog.winfo_exists():
+            self.exit_dialog.lift()
+            return
+        top = self.exit_dialog = tk.Toplevel(self.root, bg="#222")
+        top.attributes("-topmost", True)
+        top.overrideredirect(True)
+        tk.Label(top, text="סיסמת יציאה", fg=FG, bg="#222", font=(FONT, 13)).pack(padx=24, pady=(16, 6))
+        e = tk.Entry(top, show="●", font=(FONT, 14), justify="center", width=18)
+        e.pack(padx=24)
+        msg = tk.Label(top, text="", fg=ERR, bg="#222", font=(FONT, 11))
+        msg.pack(pady=4)
+        row = tk.Frame(top, bg="#222")
+        row.pack(pady=(0, 14))
+
+        def submit(*_):
+            pw = e.get()
+            e.delete(0, "end")
+
+            def done(_r, err):
+                if not top.winfo_exists():
+                    return
+                if err:
+                    msg.config(text=texts.error_text(err))
+                else:
+                    top.destroy()  # the service enters maintenance; the watcher hides the Shell
+            self.background(lambda: self.client.call("exit_kiosk", password=pw), done)
+        tk.Button(row, text="אישור", command=submit).pack(side="right", padx=4)
+        tk.Button(row, text="ביטול", command=top.destroy).pack(side="right", padx=4)
+        e.bind("<Return>", submit)
+        e.bind("<Escape>", lambda ev: top.destroy())
+        top.update_idletasks()
+        top.geometry(f"+{(top.winfo_screenwidth() - top.winfo_width()) // 2}+{(top.winfo_screenheight() - top.winfo_height()) // 3}")
+        top.after(60000, lambda: top.winfo_exists() and top.destroy())
+        top.grab_set()
+        e.focus_force()
+
+
+def main() -> None:
+    Shell().run()
+
+
+if __name__ == "__main__":
+    main()
