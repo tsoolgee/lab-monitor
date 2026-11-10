@@ -1,0 +1,179 @@
+// Package app wires the server together: store, identity, accounting, hub,
+// station + admin APIs and the web panel, behind one HTTPS listener.
+package app
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"lab-monitor/internal/pki"
+	"lab-monitor/internal/server/accounting"
+	"lab-monitor/internal/server/httpapi"
+	"lab-monitor/internal/server/hub"
+	"lab-monitor/internal/server/identity"
+	"lab-monitor/internal/server/store"
+)
+
+// Version is set at build time (-ldflags "-X lab-monitor/internal/server/app.Version=...").
+var Version = "dev"
+
+// Config is the server configuration.
+type Config struct {
+	DataDir string   // database, CA copy, logs
+	Listen  string   // e.g. ":8443"
+	Hosts   []string // names/IPs in the server certificate; empty = auto
+	// Panel is the web admin panel (static files). nil = API only.
+	Panel fs.FS
+	// Listener overrides Listen (tests).
+	Listener net.Listener
+	// Ready is called with the bound address once serving.
+	Ready func(addr string)
+	Log   *log.Logger
+}
+
+// DefaultDataDir follows the convention ProgramData\TSOOL GEE\<name>.
+func DefaultDataDir() string {
+	pd := os.Getenv("ProgramData")
+	if pd == "" {
+		pd = filepath.Join(os.TempDir(), "ProgramData")
+	}
+	return filepath.Join(pd, "TSOOL GEE", "KioskServer")
+}
+
+// AutoHosts returns the machine name and its non-loopback IPv4 addresses.
+func AutoHosts() []string {
+	var hs []string
+	if h, err := os.Hostname(); err == nil {
+		hs = append(hs, h, strings.ToLower(h))
+	}
+	addrs, _ := net.InterfaceAddrs()
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && !n.IP.IsLoopback() {
+			hs = append(hs, n.IP.String())
+		}
+	}
+	return append(hs, "localhost", "127.0.0.1")
+}
+
+// OpenStore opens the database inside dataDir (creating the folder).
+func OpenStore(dataDir string) (*store.Store, error) {
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return nil, err
+	}
+	if err := protectDir(dataDir); err != nil {
+		return nil, fmt.Errorf("protect data dir: %w", err)
+	}
+	return store.Open(filepath.Join(dataDir, "kiosk.db"))
+}
+
+// securityHeaders hardens every response (the panel is same-origin only).
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Strict-Transport-Security", "max-age=31536000")
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// Run serves until ctx is cancelled.
+func Run(ctx context.Context, cfg Config) error {
+	lg := cfg.Log
+	if lg == nil {
+		lg = log.Default()
+	}
+	st, err := OpenStore(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	id, err := identity.Load(ctx, st)
+	if err != nil {
+		return err
+	}
+	// stations' installers need the CA certificate; it is public
+	if err := os.WriteFile(filepath.Join(cfg.DataDir, "ca.pem"), id.CA.CertPEM(), 0o644); err != nil {
+		return err
+	}
+	hosts := cfg.Hosts
+	if len(hosts) == 0 {
+		hosts = AutoHosts()
+	}
+	cert, err := id.ServerCert(hosts)
+	if err != nil {
+		return err
+	}
+	acct := accounting.New(st)
+	h := hub.New(st, id, acct)
+	h.Log = lg
+	adm := httpapi.NewAdmin(st, id, h, acct)
+
+	mux := http.NewServeMux()
+	httpapi.StationRoutes(mux, id, h.ServeStation)
+	adm.AdminRoutes(mux)
+	mux.HandleFunc("GET /ca.pem", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/x-pem-file")
+		w.Write(id.CA.CertPEM())
+	})
+	if cfg.Panel != nil {
+		mux.Handle("GET /", http.FileServerFS(cfg.Panel))
+	}
+
+	srv := &http.Server{
+		Handler:           securityHeaders(mux),
+		TLSConfig:         pki.ServerTLS(id.CA, cert),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    32 << 10,
+		ErrorLog:          lg,
+	}
+	ln := cfg.Listener
+	if ln == nil {
+		if ln, err = net.Listen("tcp", cfg.Listen); err != nil {
+			return err
+		}
+	}
+	tln := tls.NewListener(ln, srv.TLSConfig)
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go h.Run(runCtx, 2*time.Second)
+
+	errc := make(chan error, 1)
+	go func() { errc <- srv.Serve(tln) }()
+	if err := st.WithTx(ctx, func(t *store.Tx) error {
+		_, err := t.Audit(store.ActorSystem, "", "server.start", "", map[string]any{"version": Version, "hosts": hosts}, "")
+		return err
+	}); err != nil {
+		return err
+	}
+	lg.Printf("kiosk-server %s listening on %s (hosts %v)", Version, ln.Addr(), hosts)
+	if cfg.Ready != nil {
+		cfg.Ready(ln.Addr().String())
+	}
+	select {
+	case <-ctx.Done():
+		sctx, c := context.WithTimeout(context.Background(), 5*time.Second)
+		defer c()
+		srv.Shutdown(sctx)
+		return nil
+	case err := <-errc:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	}
+}

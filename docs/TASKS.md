@@ -26,8 +26,8 @@
 | T-04 | שרת: Hub, דופק, תור פקודות, מדיניות חתומה | T-02, T-03 | internal/server/hub, internal/server/policy | גמור |
 | T-05 | סיסמת יציאה מהקיוסק: בשרת (לוח ניהול, לכל עמדה), נמשכת בכל עלייה, שינוי מקומי מהעמדה מסונכרן לשרת | T-04 | internal/server/..., internal/protocol | גמור (צד שרת; צד העמדה ב-T-10 וב-T-14) |
 | T-06 | שרת: API ניהול + כניסת מנהל עם 2FA (TOTP) והרשאות לפי תפקיד | T-04 | internal/server/httpapi | גמור |
-| T-07 | שרת: לוח ניהול בדפדפן (מוטמע ב-EXE), תצוגה חיה, משתמשים, מדיניות, עמדות, פקודות | T-06 | internal/server/web | פתוח |
-| T-08 | שרת: EXE `cmd/kiosk-server` (קונפיג, הפעלה, שירות Windows) | T-06 | cmd/kiosk-server | בעבודה — Claude (10/11) |
+| T-07 | שרת: לוח ניהול בדפדפן (מוטמע ב-EXE), תצוגה חיה, משתמשים, מדיניות, עמדות, פקודות | T-06 | internal/server/web | בעבודה — Claude (10/11) |
+| T-08 | שרת: EXE `cmd/kiosk-server` (קונפיג, הפעלה, שירות Windows) | T-06 | cmd/kiosk-server | גמור |
 | T-09 | שרת: ייבוא חד-פעמי מהגיליון הקיים (משתמשים, פרופילים) | T-01 | cmd/kiosk-import | פתוח |
 | T-10 | עמדה: שירות Windows, רישום, חיבור לשרת, מטמון מדיניות עם `valid_until`, LOCK/GRACE | T-04 | cmd/kiosk-service, internal/service/link | פתוח |
 | T-11 | עמדה: חומת אש לכל משתמש (default-deny), פרוקסי רשימה-לבנה, חסימת QUIC/DoH, שומר הגדרות | T-10 | internal/service/net | פתוח |
@@ -47,3 +47,5 @@
 - **T-06/T-07:** בלוח הניהול קוראים ל-`hub.SetExitPassword` (לכולם או לעמדה) ול-`ClearStationExitPassword`. מציגים רק מטא-דאטה: מתי, מי ומאיפה (`ListExitPasswords`).
 
 **API ניהול (T-06 → T-07).** כל הנקודות תחת `/api/v1/admin/` — רשימה מלאה ב-`AdminRoutes` (internal/server/httpapi/admin_routes.go). כניסה: `POST login` → `next` = `done` / `totp` / `enroll_totp` (מחזיר `secret` + `otpauth_url` להצגה כ-QR) → `POST login/totp`. העוגייה HttpOnly+SameSite=Strict; כל בקשה שאינה GET חייבת כותרת `X-CSRF-Token` (הערך מגיע בתשובת הכניסה וב-`GET me`). זרם חי: `GET events` (SSE). הרשאות לפי תפקיד ב-`RolePerms`. טעינת יתרה מחייבת `idem_key` (לחיצה כפולה לא מחייבת פעמיים). המנהל הראשון נוצר רק משורת הפקודה (`CreateFirstAdmin`, T-08).
+
+**הרצת השרת (T-08).** `go build -o kiosk-server.exe ./cmd/kiosk-server`. בפעם הראשונה: `kiosk-server -create-admin root` (הסיסמה מ-`KIOSK_ADMIN_PASSWORD` או מהקלט), ואחר כך `kiosk-server` (ברירות מחדל: פורט 8443, נתונים ב-`%ProgramData%\TSOOL GEE\KioskServer`). תעודת ה-CA לעמדות נמצאת ב-`ca.pem` שבתיקיית הנתונים, וגם ב-`https://<שרת>:8443/ca.pem`. כשהשרת מותקן כשירות בשם `KioskServer`, הוא מזהה זאת לבד. ריצה בלי הרשאות מנהל לא נועלת את תיקיית הנתונים, וזה בכוונה (מצב פיתוח).

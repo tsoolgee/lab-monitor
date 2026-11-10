@@ -124,9 +124,9 @@ func EnrollHandler(id *identity.Identity, lim *Limiter) http.HandlerFunc {
 
 // StationRoutes registers the station-facing endpoints on mux.
 func StationRoutes(mux *http.ServeMux, id *identity.Identity, ws http.HandlerFunc) {
-	mux.Handle("/api/v1/enroll", EnrollHandler(id, NewLimiter(10, time.Minute)))
-	mux.Handle("/api/v1/station/ws", ws)
-	mux.HandleFunc("/api/v1/health", func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("POST /api/v1/enroll", EnrollHandler(id, NewLimiter(10, time.Minute)))
+	mux.Handle("GET /api/v1/station/ws", ws)
+	mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 }
