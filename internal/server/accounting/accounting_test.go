@@ -85,7 +85,7 @@ func (v *env) sess(id string) store.Session {
 }
 
 func (v *env) login(station string) (LoginResult, error) {
-	return v.e.Login(ctx, "111", "pw", station, "10.0.0.1")
+	return v.e.Login(ctx, "111", "pw", station, "10.0.0.1", false)
 }
 
 func (v *env) tick(id, station string, adv int64) TickResult {
@@ -115,11 +115,11 @@ func (v *env) reconcile() {
 func TestLoginFailures(t *testing.T) {
 	v := setup(t, nil, map[string]string{store.SetUserMaxFails: "3"})
 	v.topup(600, 0)
-	if _, err := v.e.Login(ctx, "999", "pw", "LAB-01", ""); !errors.Is(err, ErrBadCredentials) {
+	if _, err := v.e.Login(ctx, "999", "pw", "LAB-01", "", false); !errors.Is(err, ErrBadCredentials) {
 		t.Fatalf("unknown user: %v", err)
 	}
 	for i := 0; i < 3; i++ {
-		if _, err := v.e.Login(ctx, "111", "bad", "LAB-01", ""); !errors.Is(err, ErrBadCredentials) {
+		if _, err := v.e.Login(ctx, "111", "bad", "LAB-01", "", false); !errors.Is(err, ErrBadCredentials) {
 			t.Fatalf("bad pw: %v", err)
 		}
 	}
@@ -266,11 +266,13 @@ func TestConcurrentRejectAndTakeover(t *testing.T) {
 	v := setup(t, nil, nil)
 	v.topup(1000, 0)
 	r1, _ := v.login("LAB-01")
-	if _, err := v.login("LAB-02"); !errors.Is(err, ErrConcurrent) {
-		t.Fatalf("second station: %v", err)
+	_, err := v.login("LAB-02")
+	var ce *ConcurrentError
+	if !errors.As(err, &ce) || ce.StationID != "LAB-01" || !ce.CanTakeover {
+		t.Fatalf("second station must say where: %v", err)
 	}
-	v.do(func(x *store.Tx) error { return x.SetSetting(store.SetConcurrentPolicy, "takeover") })
-	r2, err := v.login("LAB-02")
+	// the user confirmed: disconnect the other station
+	r2, err := v.e.Login(ctx, "111", "pw", "LAB-02", "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,6 +281,11 @@ func TestConcurrentRejectAndTakeover(t *testing.T) {
 	}
 	if _, err := v.e.Tick(ctx, r2.SessionID, "LAB-01"); !errors.Is(err, ErrWrongStation) {
 		t.Fatalf("tick from the wrong station: %v", err)
+	}
+	// "reject": no takeover even when asked
+	v.do(func(x *store.Tx) error { return x.SetSetting(store.SetConcurrentPolicy, "reject") })
+	if _, err := v.e.Login(ctx, "111", "pw", "LAB-01", "", true); !errors.As(err, &ce) || ce.CanTakeover {
+		t.Fatalf("reject: %v", err)
 	}
 }
 

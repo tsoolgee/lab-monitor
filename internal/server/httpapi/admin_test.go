@@ -226,7 +226,7 @@ func TestAdminWorkflowAndRoles(t *testing.T) {
 	}
 
 	// ForceLogoff ends the open session on the server too
-	if _, err := accounting.New(a.st).Login(context.Background(), "123456782", "1234", "LAB-01", ""); err != nil {
+	if _, err := accounting.New(a.st).Login(context.Background(), "123456782", "1234", "LAB-01", "", false); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan int, 1)

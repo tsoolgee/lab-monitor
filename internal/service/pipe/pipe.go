@@ -45,13 +45,15 @@ type Response struct {
 	ID     int64  `json:"id"`
 	Result any    `json:"result,omitempty"`
 	Error  string `json:"error,omitempty"`
+	// Detail adds context to some errors (already_logged_in: station, can_takeover)
+	Detail map[string]any `json:"detail,omitempty"`
 }
 
 // Backend is implemented by the service (adapter over core.Station + process control).
 type Backend interface {
 	Snapshot() (any, int64) // state + version
 	Watch(ctx context.Context, version int64) (any, int64)
-	Login(ctx context.Context, nationalID, password string) (any, error)
+	Login(ctx context.Context, nationalID, password string, force bool) (any, error)
 	Enter(ctx context.Context) error
 	Personal(ctx context.Context) (any, error)
 	Logout(ctx context.Context) error
@@ -97,6 +99,9 @@ func Serve(ctx context.Context, rw io.ReadWriter, b Backend, c ClientInfo, pol P
 		resp := Response{ID: req.ID, Result: res}
 		if err != nil {
 			resp.Result, resp.Error = nil, errCode(err)
+			if d, ok := err.(interface{ Detail() map[string]any }); ok {
+				resp.Detail = d.Detail()
+			}
 		}
 		if err := enc.Encode(resp); err != nil {
 			return err
@@ -127,6 +132,7 @@ func dispatch(ctx context.Context, b Backend, c ClientInfo, pol Policy, req Requ
 		New        string `json:"new"`
 		By         string `json:"by"`
 		Version    int64  `json:"version"`
+		Force      bool   `json:"force"`
 		App        string `json:"app"`
 	}
 	if len(req.Params) > 0 {
@@ -148,7 +154,7 @@ func dispatch(ctx context.Context, b Backend, c ClientInfo, pol Policy, req Requ
 		s, v := b.Watch(wctx, p.Version)
 		return snap{s, v}, nil
 	case "login":
-		return b.Login(ctx, p.NationalID, p.Password)
+		return b.Login(ctx, p.NationalID, p.Password, p.Force)
 	case "enter":
 		return nil, b.Enter(ctx)
 	case "personal":

@@ -835,7 +835,7 @@ func (a *Admin) putSettings(w http.ResponseWriter, r *http.Request, s *Session) 
 	if !readJSON(w, r, 16<<10, &req) {
 		return
 	}
-	if v, ok := req.Settings[store.SetConcurrentPolicy]; ok && v != "reject" && v != "takeover" {
+	if v, ok := req.Settings[store.SetConcurrentPolicy]; ok && v != "reject" && v != "takeover" && v != "ask" {
 		fail(w, http.StatusBadRequest, "bad_request")
 		return
 	}

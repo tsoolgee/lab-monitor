@@ -151,14 +151,14 @@ func TestStationLifecycle(t *testing.T) {
 	}
 
 	// wrong password -> server's code comes back
-	if _, err := st.Login(ctx, "123", "nope"); err == nil || err.Error() != "bad_credentials" {
+	if _, err := st.Login(ctx, "123", "nope", false); err == nil || err.Error() != "bad_credentials" {
 		t.Fatalf("bad login: %v", err)
 	}
-	r, err := st.Login(ctx, "123", "pw")
+	r, err := st.Login(ctx, "123", "pw", false)
 	if err != nil || !r.Lobby || st.Snapshot().Session == nil {
 		t.Fatalf("login: %+v %v", r, err)
 	}
-	if _, err := st.Login(ctx, "123", "pw"); !errors.Is(err, ErrBusy) {
+	if _, err := st.Login(ctx, "123", "pw", false); !errors.Is(err, ErrBusy) {
 		t.Fatal("second login on a busy station")
 	}
 	p, err := st.Personal(ctx)
@@ -201,7 +201,7 @@ func TestStationLifecycle(t *testing.T) {
 		db.WithTx(ctx, func(x *store.Tx) error { c, _ = x.CommandByID(cid); return nil })
 		return c.Status == store.CmdSuccess
 	})
-	if _, err := st.Login(ctx, "123", "pw"); !errors.Is(err, ErrLocked) {
+	if _, err := st.Login(ctx, "123", "pw", false); !errors.Is(err, ErrLocked) {
 		t.Fatalf("login while locked: %v", err)
 	}
 	s.h.Enqueue(ctx, "LAB-01", protocol.CmdUnlockStation, nil, time.Minute, "admin:1")
@@ -229,7 +229,7 @@ func TestGraceAndLockOffline(t *testing.T) {
 			enrollStation(t, s, f)
 			st, _ := run(t, f)
 			eventually(t, "online", func() bool { return st.Snapshot().Mode == ModeOnline && st.Policy() != nil })
-			if _, err := st.Login(ctx, "123", "pw"); err != nil {
+			if _, err := st.Login(ctx, "123", "pw", false); err != nil {
 				t.Fatal(err)
 			}
 			addr := s.addr

@@ -53,7 +53,7 @@ const (
 	SetDegradedAfterSec     = "degraded_after_sec"  // no heartbeat for this long = Degraded (FR-T3)
 	SetOfflineAfterSec      = "offline_after_sec"   // no heartbeat for this long = Offline
 	SetSessionGraceSec      = "session_grace_sec"   // extra billable seconds after the last heartbeat when a station drops (FR-ACC2)
-	SetConcurrentPolicy     = "concurrent_policy"   // reject | takeover: login while the user already has max sessions (FR-ACC3)
+	SetConcurrentPolicy     = "concurrent_policy"   // ask | reject | takeover: login while already logged in elsewhere (FR-ACC3)
 	SetPolicyValiditySec    = "policy_validity_sec" // valid_until of signed policies
 	SetUserMaxFails         = "user_max_fails"
 	SetUserLockSec          = "user_lock_sec"
@@ -70,7 +70,7 @@ var DefaultSettings = map[string]string{
 	SetDegradedAfterSec:     "15",
 	SetOfflineAfterSec:      "30",
 	SetSessionGraceSec:      "0",
-	SetConcurrentPolicy:     "reject",
+	SetConcurrentPolicy:     "ask",
 	SetPolicyValiditySec:    "86400",
 	SetUserMaxFails:         "5",
 	SetUserLockSec:          "300",

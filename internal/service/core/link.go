@@ -61,7 +61,7 @@ func (l *link) request(ctx context.Context, typ string, body any) (json.RawMessa
 		if m.Type == protocol.MsgError {
 			var e protocol.ErrorBody
 			json.Unmarshal(m.Body, &e)
-			return nil, &RemoteError{Code: e.Code}
+			return nil, &RemoteError{Code: e.Code, Station: e.Station, CanTakeover: e.CanTakeover}
 		}
 		return m.Body, nil
 	case <-ctx.Done():

@@ -110,6 +110,8 @@ type Network struct {
 type LoginBody struct {
 	NationalID string `json:"national_id"`
 	Password   string `json:"password"`
+	// Force: the user confirmed disconnecting their session at another station
+	Force bool `json:"force,omitempty"`
 }
 
 // SessionRef names a session.
@@ -213,6 +215,9 @@ type TickBody struct {
 type ErrorBody struct {
 	Code    string `json:"code"`
 	Message string `json:"message,omitempty"`
+	// already_logged_in: where, and whether the user may disconnect it
+	Station     string `json:"station,omitempty"`
+	CanTakeover bool   `json:"can_takeover,omitempty"`
 }
 
 // ExitPasswordBody reports a local change of the exit password. Only the hash

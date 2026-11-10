@@ -467,7 +467,12 @@ func (h *Hub) login(c *conn, id string, b protocol.LoginBody) error {
 		c.fail(id, "rate_limited")
 		return nil
 	}
-	res, err := h.acct.Login(c.ctx, b.NationalID, b.Password, c.stationID, c.ip)
+	res, err := h.acct.Login(c.ctx, b.NationalID, b.Password, c.stationID, c.ip, b.Force)
+	var ce *accounting.ConcurrentError
+	if errors.As(err, &ce) {
+		c.reply(id, protocol.MsgError, protocol.ErrorBody{Code: "already_logged_in", Station: ce.Station, CanTakeover: ce.CanTakeover})
+		return nil
+	}
 	if code := accountingCode(err); code != "" {
 		c.fail(id, code)
 		return nil

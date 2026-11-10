@@ -10,6 +10,7 @@ ERRORS = {
     "no_time": "לא נשאר זמן בחשבון. פנו לאחראי לטעינה",
     "quota_exceeded": "ניצלתם את המכסה לתקופה הזו",
     "already_logged_in": "אתם כבר מחוברים בעמדה אחרת",
+    "lobby_timeout": "עבר הזמן באזור האישי",
     "station_unavailable": "העמדה לא זמינה כרגע",
     "outside_hours": "השימוש בעמדות אינו אפשרי בשעה זו",
     "offline": "אין חיבור לשרת — לא ניתן להיכנס כרגע",
@@ -99,3 +100,12 @@ def warning_for(remaining: int, already: set[int]) -> int | None:
         if remaining <= t and t not in already:
             return t
     return None
+
+
+def concurrent_question(detail: dict) -> tuple[str, bool]:
+    """Text for "already logged in at another station" and whether to offer disconnecting it."""
+    st = detail.get("station") or "אחרת"
+    name = st if str(st).startswith("עמדה") else f"עמדה {st}"
+    if detail.get("can_takeover"):
+        return f"אתם כבר מחוברים ב{name}.\nלנתק שם ולהיכנס כאן?", True
+    return f"אתם כבר מחוברים ב{name}.\nצאו שם לפני שנכנסים כאן.", False

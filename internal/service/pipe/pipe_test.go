@@ -17,7 +17,7 @@ func (f *fake) Watch(ctx context.Context, v int64) (any, int64) {
 	<-ctx.Done()
 	return nil, v
 }
-func (f *fake) Login(ctx context.Context, n, p string) (any, error) {
+func (f *fake) Login(ctx context.Context, n, p string, force bool) (any, error) {
 	if p != "pw" {
 		return nil, errors.New("bad_credentials")
 	}

@@ -128,14 +128,10 @@ func (b PipeBackend) Snapshot() (any, int64) {
 
 func (b PipeBackend) Watch(ctx context.Context, v int64) (any, int64) { return b.S.Watch(ctx, v) }
 
-func (b PipeBackend) Login(ctx context.Context, nid, pw string) (any, error) {
-	r, err := b.S.Login(ctx, nid, pw)
+func (b PipeBackend) Login(ctx context.Context, nid, pw string, force bool) (any, error) {
+	r, err := b.S.Login(ctx, nid, pw, force)
 	if err != nil {
-		var re *RemoteError
-		if errors.As(err, &re) {
-			return nil, errors.New(re.Code)
-		}
-		return nil, err
+		return nil, err // RemoteError keeps its code + detail for the Shell
 	}
 	return r, nil
 }

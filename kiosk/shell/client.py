@@ -16,9 +16,10 @@ PIPE_PATH = r"\\.\pipe\KioskService"
 class ServiceError(Exception):
     """A stable error code from the service ("bad_credentials", "offline", ...)."""
 
-    def __init__(self, code: str):
+    def __init__(self, code: str, detail: dict | None = None):
         super().__init__(code)
         self.code = code
+        self.detail = detail or {}
 
 
 def _open_pipe() -> IO[bytes]:
@@ -77,7 +78,7 @@ class PipeClient:
                         raise ServiceError("service_unavailable")
                     time.sleep(0.2)
         if resp.get("error"):
-            raise ServiceError(resp["error"])
+            raise ServiceError(resp["error"], resp.get("detail"))
         return resp.get("result")
 
 

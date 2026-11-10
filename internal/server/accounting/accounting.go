@@ -186,7 +186,19 @@ type LoginResult struct {
 }
 
 // Login checks credentials and account state and opens a session (lobby or active).
-func (e *Engine) Login(ctx context.Context, nationalID, password, stationID, sourceIP string) (LoginResult, error) {
+// ConcurrentError: the user is already logged in at another station.
+type ConcurrentError struct {
+	StationID   string
+	Station     string // display name ("עמדה 5") or the ID
+	CanTakeover bool
+}
+
+func (e *ConcurrentError) Error() string        { return ErrConcurrent.Error() }
+func (e *ConcurrentError) Is(target error) bool { return target == ErrConcurrent }
+
+// Login checks credentials and opens a session. force=true disconnects the
+// user's other station (only after the user confirmed it, and only if allowed).
+func (e *Engine) Login(ctx context.Context, nationalID, password, stationID, sourceIP string, force bool) (LoginResult, error) {
 	var res LoginResult
 	var failErr error
 	err := e.st.WithTx(ctx, func(t *store.Tx) error {
@@ -270,8 +282,15 @@ func (e *Engine) Login(ctx context.Context, nationalID, password, stationID, sou
 			return err
 		}
 		if int64(len(open)) >= u.MaxConcurrent {
-			if c.concurrent != "takeover" {
-				failErr = ErrConcurrent
+			// "ask" (default): tell the user where they are logged in; they may
+			// choose to disconnect that station (force). "reject": never. "takeover": always.
+			if c.concurrent == "reject" || (c.concurrent != "takeover" && !force) {
+				ce := &ConcurrentError{StationID: open[0].StationID, Station: open[0].StationID}
+				if st, err := t.StationByID(open[0].StationID); err == nil && st.DisplayName != "" {
+					ce.Station = st.DisplayName
+				}
+				ce.CanTakeover = c.concurrent != "reject"
+				failErr = ce
 				return nil
 			}
 			for _, s := range open[:int64(len(open))-u.MaxConcurrent+1] {

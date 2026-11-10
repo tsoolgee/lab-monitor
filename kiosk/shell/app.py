@@ -84,8 +84,12 @@ class Shell:
             try:
                 r, err = fn(), None
             except ServiceError as e:
-                r, err = None, e.code
-            self.events.put(("call", lambda: done(r, err)))
+                r, err = None, e
+            if err is not None and getattr(done, "__code__", None) and done.__code__.co_argcount < 3 and not getattr(done, "wants_detail", False):
+                code = err.code
+                self.events.put(("call", lambda: done(r, code)))
+            else:
+                self.events.put(("call", lambda: done(r, err)))
         threading.Thread(target=work, daemon=True).start()
 
     def clear(self) -> None:
@@ -201,7 +205,7 @@ class Shell:
         elif can and self.login_msg.cget("text") == texts.error_text("offline"):
             self.login_msg.config(text="")
 
-    def do_login(self) -> None:
+    def do_login(self, force: bool = False) -> None:
         nid, pw = self.e_id.get().strip(), self.e_pw.get()
         if not nid or not pw:
             return
@@ -212,11 +216,25 @@ class Shell:
             if not self.login_btn.winfo_exists():
                 return
             self.login_btn.config(state="normal")
-            if err:
-                self.login_msg.config(text=texts.error_text(err), fg=ERR)
-                self.e_pw.delete(0, "end")
-            # success: the watcher switches the screen
-        self.background(lambda: self.client.call("login", national_id=nid, password=pw), done)
+            if err is None:
+                return  # success: the watcher switches the screen
+            if err.code == "already_logged_in":
+                text, offer = texts.concurrent_question(err.detail)
+                self.login_msg.config(text="", fg=ERR)
+                if offer:
+                    self.confirm(text, "לנתק ולהיכנס כאן", lambda: self.do_login(force=True), "ביטול",
+                                 lambda: self.e_pw.delete(0, "end"))
+                else:
+                    self.login_msg.config(text=text, fg=ERR)
+                    self.e_pw.delete(0, "end")
+                return
+            self.login_msg.config(text=texts.error_text(err.code), fg=ERR)
+            self.e_pw.delete(0, "end")
+        done.wants_detail = True
+        params = dict(national_id=nid, password=pw)
+        if force:
+            params["force"] = True
+        self.background(lambda: self.client.call("login", **params), done)
 
     def show_lobby(self) -> None:
         self.fullscreen(True)
@@ -297,6 +315,24 @@ class Shell:
         y = (top.winfo_screenheight() - top.winfo_height()) // 3
         top.geometry(f"+{x}+{y}")
         top.after(20000, lambda: top.winfo_exists() and top.destroy())
+
+    def confirm(self, text: str, yes: str, on_yes, no: str, on_no=None) -> None:
+        top = tk.Toplevel(self.root, bg=BG)
+        top.attributes("-topmost", True)
+        top.overrideredirect(True)
+        tk.Label(top, text=text, fg=FG, bg=BG, font=(FONT, 14), wraplength=520, padx=24, pady=18, justify="center").pack()
+        row = tk.Frame(top, bg=BG)
+        row.pack(pady=(0, 14))
+
+        def pick(fn):
+            top.destroy()
+            if fn:
+                fn()
+        tk.Button(row, text=yes, font=(FONT, 12, "bold"), command=lambda: pick(on_yes)).pack(side="right", padx=6)
+        tk.Button(row, text=no, font=(FONT, 12), command=lambda: pick(on_no)).pack(side="right", padx=6)
+        top.update_idletasks()
+        top.geometry(f"+{(top.winfo_screenwidth() - top.winfo_width()) // 2}+{(top.winfo_screenheight() - top.winfo_height()) // 3}")
+        top.grab_set()
 
     def ask_exit(self) -> None:
         """F8: the only way out of the kiosk (exit password, checked by the service)."""

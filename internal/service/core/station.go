@@ -354,7 +354,19 @@ func (s *Station) pushExit(ctx context.Context, by string) {
 // ---- sessions ----
 
 // RemoteError is an error code returned by the server.
-type RemoteError struct{ Code string }
+type RemoteError struct {
+	Code        string
+	Station     string // already_logged_in: the other station
+	CanTakeover bool
+}
+
+// Detail is passed to the Shell with the error code (see pipe.Response).
+func (e *RemoteError) Detail() map[string]any {
+	if e.Station == "" {
+		return nil
+	}
+	return map[string]any{"station": e.Station, "can_takeover": e.CanTakeover}
+}
 
 func (e *RemoteError) Error() string { return e.Code }
 
@@ -375,7 +387,7 @@ type LoginResult struct {
 }
 
 // Login sends the credentials to the server; only the server decides (FR-K3).
-func (s *Station) Login(ctx context.Context, nationalID, password string) (LoginResult, error) {
+func (s *Station) Login(ctx context.Context, nationalID, password string, force bool) (LoginResult, error) {
 	s.mu.Lock()
 	l := s.link
 	switch {
@@ -390,7 +402,7 @@ func (s *Station) Login(ctx context.Context, nationalID, password string) (Login
 		return LoginResult{}, ErrBusy
 	}
 	s.mu.Unlock()
-	raw, err := l.request(ctx, protocol.MsgLogin, protocol.LoginBody{NationalID: nationalID, Password: password})
+	raw, err := l.request(ctx, protocol.MsgLogin, protocol.LoginBody{NationalID: nationalID, Password: password, Force: force})
 	if err != nil {
 		return LoginResult{}, err
 	}

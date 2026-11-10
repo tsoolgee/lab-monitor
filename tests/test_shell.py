@@ -105,3 +105,15 @@ def test_warnings_once():
     seen.add(300)
     assert texts.warning_for(200, seen) is None
     assert texts.warning_for(59, seen) == 60
+
+
+def test_concurrent_detail_and_text():
+    pipe = FakePipe(lambda req: {"error": "already_logged_in", "detail": {"station": "5", "can_takeover": True}})
+    c = PipeClient(opener=lambda: pipe)
+    with pytest.raises(ServiceError) as e:
+        c.call("login", national_id="1", password="x")
+    assert e.value.detail["station"] == "5"
+    text, offer = texts.concurrent_question(e.value.detail)
+    assert "עמדה 5" in text and offer
+    text, offer = texts.concurrent_question({"station": "עמדה 7", "can_takeover": False})
+    assert "עמדה 7" in text and not offer and "עמדה עמדה" not in text
