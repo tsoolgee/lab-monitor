@@ -72,6 +72,7 @@ dialog h3 { margin-top: 0; } .actions { display: flex; gap: 8px; justify-content
 .toast.err { background: var(--danger); color: #fff; }
 .ltr { direction: ltr; unicode-bidi: embed; }
 @media (max-width: 640px) { .row2 { grid-template-columns: 1fr; } main { padding: 10px; } }
+.bar { display: inline-block; height: 8px; background: var(--accent); border-radius: 4px; vertical-align: middle; margin-inline-start: 6px; }
 .apps-pick { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: 10px 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .apps-pick legend { font-size: 13px; color: var(--muted); }
 .apps-pick p { flex-basis: 100%; margin: 0; }

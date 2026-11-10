@@ -227,9 +227,11 @@ const FEATURE = {
   admin_2fa: ["אימות דו-שלבי למנהלים", "מומלץ מאוד להשאיר פעיל"],
   user_login_lockout: ["נעילת משתמש אחרי סיסמאות שגויות", ""],
   auto_lock_on_tamper: ["נעילה אוטומטית בחשד לחבלה", "כשבדיקת שלמות בעמדה נכשלת"],
+  alerts: ["התראות במייל / Webhook", "הכתובות מוגדרות למטה"],
   remote_scripts: ["הרצת פקודות PowerShell", "מנהל-על יכול להריץ סקריפטים כ-SYSTEM בעמדות. כל סקריפט נשמר ביומן"],
   auto_update: ["עדכון אוטומטי", "השרת בודק ב-GitHub כל 6 שעות ומוריד גרסה חדשה. כל עמדה מתעדכנת כשהיא עולה מחדש, והשרת כשהוא עולה מחדש. צריך טוקן בלשונית עדכונים"],
 };
+const TEXT_SETTINGS = new Set(["timezone", "backup_dir", "backup_offsite_dir", "alert_email_to", "smtp_host", "smtp_user", "smtp_from", "alert_webhook"]);
 const SETTING = {
   price_per_minute_agorot: ["מחיר לדקה (אגורות)", "לחיוב קרדיט"],
   heartbeat_sec: ["דופק כל (שניות)", ""],
@@ -247,6 +249,17 @@ const SETTING = {
   retain_logs_days: ["שמירת יומנים (ימים)", ""],
   week_starts_on: ["השבוע מתחיל ביום", ""],
   timezone: ["אזור זמן", ""],
+  backup_hour: ["שעת הגיבוי הלילי (0-23, ‎-1 = כבוי)", ""],
+  backup_keep_days: ["לשמור גיבויים (ימים)", ""],
+  backup_dir: ["תיקיית גיבוי מקומית", "ריק = בתוך תיקיית הנתונים. עדיף כונן אחר"],
+  backup_offsite_dir: ["תיקיית Drive לעותק מוצפן", "למשל G:\\My Drive\\KioskBackup (צריך Google Drive למחשב על השרת). ריק = בלי עותק"],
+  alert_email_to: ["מייל להתראות", "אפשר כמה כתובות, מופרדות בפסיקים"],
+  smtp_host: ["שרת SMTP", "לג'ימייל: smtp.gmail.com"],
+  smtp_port: ["פורט SMTP", "587 (STARTTLS) או 465"],
+  smtp_user: ["משתמש SMTP", ""],
+  smtp_from: ["כתובת השולח", "ריק = משתמש ה-SMTP"],
+  alert_webhook: ["כתובת Webhook להתראות", "נשלח POST עם subject ו-text. אפשר להפנות ל-Worker שמחייג בימות"],
+  disk_low_mb: ["התראה כשהמקום בדיסק של השרת יורד מתחת ל- (MB)", ""],
 };
 const TARGET = { global: "כל העמדות", station_group: "קבוצת עמדות", station: "עמדה", group: "קבוצת משתמשים", user: "משתמש" };
 
@@ -468,12 +481,23 @@ async function appChoices(userId) {
     `</fieldset>`;
   return { html, ids: v => own.filter(a => v["app_" + a.id]).map(a => a.id) };
 }
+async function siteChoices(userId) {
+  const [sites, mine] = await Promise.all([api("GET", "sites"), userId ? api("GET", `users/${userId}/sites`) : []]);
+  const own = sites.filter(x => !x.for_all);
+  const html = `<fieldset class="apps-pick"><legend>אתרים פתוחים למשתמש</legend>` +
+    (sites.filter(x => x.for_all).length ? `<p class="muted small">פתוחים לכולם: ${sites.filter(x => x.for_all).map(x => esc(x.domain)).join(", ")}</p>` : "") +
+    (own.length ? own.map(x => `<label class="check"><input type="checkbox" name="site_${x.id}" ${mine.includes(x.id) ? "checked" : ""}> <span class="ltr">${esc(x.domain)}</span></label>`).join("") : `<p class="muted small">אין אתרים שנפתחים לפי משתמש</p>`) +
+    `</fieldset>`;
+  return { html, ids: v => own.filter(x => v["site_" + x.id]).map(x => x.id) };
+}
 async function editUser(u) {
   const ac = await appChoices(u.id);
-  dialog(`עריכה — ${u.display_name}`, [...userFields(u), { html: ac.html }], async v => {
+  const sc = await siteChoices(u.id);
+  dialog(`עריכה — ${u.display_name}`, [...userFields(u), { html: ac.html }, { html: sc.html }], async v => {
     const b = userBody(v); delete b.national_id; delete b.password;
     await api("PUT", `users/${u.id}`, b);
     if (can("users")) await api("PUT", `users/${u.id}/apps`, { app_ids: ac.ids(v) });
+    if (can("users")) await api("PUT", `users/${u.id}/sites`, { site_ids: sc.ids(v) });
     toast("נשמר"); loaders.users();
   });
 }
@@ -657,7 +681,7 @@ loaders.settings = async () => {
     let input;
     if (k === "concurrent_policy") input = `<select data-set="${k}">${[["ask", "לשאול את המשתמש אם לנתק את העמדה האחרת"], ["reject", "לדחות את הכניסה השנייה"], ["takeover", "לנתק את העמדה האחרת בלי לשאול"]].map(o => `<option value="${o[0]}" ${s.settings[k] === o[0] ? "selected" : ""}>${o[1]}</option>`).join("")}</select>`;
     else if (k === "week_starts_on") input = `<select data-set="${k}">${days.map((d, i) => `<option value="${i}" ${+s.settings[k] === i ? "selected" : ""}>${d}</option>`).join("")}</select>`;
-    else input = `<input data-set="${k}" value="${esc(s.settings[k])}" ${k === "timezone" ? 'dir="ltr"' : 'type="number" min="0"'}>`;
+    else input = `<input data-set="${k}" value="${esc(s.settings[k])}" ${TEXT_SETTINGS.has(k) ? 'dir="ltr"' : 'type="number"'}>`;
     return `<label>${esc(SETTING[k][0])}${input}${SETTING[k][1] ? `<span class="muted small">${esc(SETTING[k][1])}</span>` : ""}</label>`;
   }).join("");
   $$("[data-set]").forEach(i => i.disabled = !editable);
@@ -796,6 +820,105 @@ Object.assign(ERRORS, { scripts_disabled: "הרצת PowerShell כבויה בהג
 Object.assign(ERRORS, { bad_server: "כתובת שרת לא תקינה (למשל 192.168.1.10:8443)", bad_ip: "IP לא תקין", bad_prefix: "קידומת לא תקינה (אותיות באנגלית, ספרות, - ו-_)" });
 Object.assign(ERRORS, { bad_app_path: "נתיב לא תקין: צריך נתיב מלא לקובץ EXE בתוך Program Files או Windows" });
 Object.assign(ERRORS, { github_error: "החיבור ל-GitHub נכשל (טוקן?)", download_failed: "ההורדה או הבדיקה נכשלו", not_downloaded: "הגרסה לא הורדה לשרת", bad_version: "גרסה לא תקינה" });
+
+// ---------- websites ----------
+loaders.sites = async () => {
+  const [sites, blocked] = await Promise.all([api("GET", "sites"), api("GET", `sites/blocked?days=${$("#blocked-days").value}`)]);
+  $("#site-table").innerHTML = table([["אתר", x => `<b class="ltr">${esc(x.domain)}</b>`], ["הערה", x => esc(x.note)],
+    ["", x => x.for_all ? "לכולם" : '<span class="muted">לפי משתמש</span>'],
+    ["", x => can("policy") ? `<button class="link" data-sedit2="${x.id}">עריכה</button><button class="link danger" data-sdel="${x.id}">מחיקה</button>` : ""]], sites, "אין אתרים מותרים — אין גלישה בכלל");
+  $$("[data-sedit2]").forEach(b => b.onclick = () => editSite(sites.find(x => x.id === +b.dataset.sedit2)));
+  $$("[data-sdel]").forEach(b => b.onclick = () => run(() => api("DELETE", `sites/${b.dataset.sdel}`), "נמחק").then(loaders.sites));
+  $("#blocked-table").innerHTML = table([["אתר", x => `<span class="ltr">${esc(x.host)}</span>`], ["ניסיונות", x => x.count], ["משתמשים", x => x.users], ["אחרון", x => fmtTime(x.last)],
+    ["", x => can("policy") ? `<button class="link" data-approve="${esc(x.host)}">אשר לכולם</button><button class="link" data-approve1="${esc(x.host)}">אשר לפי משתמש</button>` : ""]], blocked, "לא נחסמו אתרים");
+  $$("[data-approve]").forEach(b => b.onclick = () => run(() => api("POST", "sites", { domain: b.dataset.approve, for_all: true }), "נוסף לכולם").then(loaders.sites));
+  $$("[data-approve1]").forEach(b => b.onclick = () => run(() => api("POST", "sites", { domain: b.dataset.approve1, for_all: false }), "נוסף — פתחו אותו למשתמשים בעריכת משתמש").then(loaders.sites));
+};
+$("#blocked-days").onchange = () => loaders.sites();
+function editSite(x) {
+  dialog(x ? `עריכה — ${x.domain}` : "אתר חדש", [
+    { name: "domain", label: "כתובת האתר", value: x ? x.domain : "", required: true, ltr: true, placeholder: "wikipedia.org" },
+    { name: "note", label: "הערה", value: x ? x.note : "" },
+    { name: "for_all", label: "פתוח לכל המשתמשים", type: "checkbox", value: x ? x.for_all : true },
+  ], async v => {
+    const body = { domain: v.domain, note: v.note, for_all: v.for_all };
+    if (x) await api("PUT", `sites/${x.id}`, body); else await api("POST", "sites", body);
+    toast("נשמר ונשלח לעמדות"); loaders.sites();
+  });
+}
+$("#btn-add-site").onclick = () => editSite(null);
+
+// ---------- reports ----------
+const REP_COLS = {
+  users: [["שם", r => esc(r.name)], ["ת.ז.", r => `<span class="ltr">${esc(r.national_id)}</span>`], ["כניסות", r => r.sessions], ["זמן", r => fmtDur(r.seconds)], ["עלות", r => fmtMoney(r.cost_agorot)], ["שימוש אחרון", r => fmtTime(r.last_session)]],
+  stations: [["עמדה", r => esc(r.station_id)], ["שם", r => esc(r.name)], ["כניסות", r => r.sessions], ["זמן", r => fmtDur(r.seconds)], ["משתמשים שונים", r => r.users]],
+  hours: [["שעה", r => `${String(r.hour).padStart(2, "0")}:00`], ["זמן כולל", r => fmtDur(r.seconds)], ["עמדות תפוסות בממוצע", r => `${r.avg_stations.toFixed(1)} <span class="bar" style="width:${Math.min(100, r.avg_stations * 8)}px"></span>`]],
+  apps: [["תוכנה", r => esc(r.app_name)], ["נתיב", r => `<span class="ltr small">${esc(r.path)}</span>`], ["פעמים", r => r.count], ["משתמשים", r => r.users], ["אחרון", r => fmtTime(r.last)]],
+  sites: [["אתר", r => `<span class="ltr">${esc(r.host)}</span>`], ["ניסיונות", r => r.count], ["עמדות", r => r.stations], ["משתמשים", r => r.users], ["אחרון", r => fmtTime(r.last)]],
+};
+function repQuery() {
+  const q = new URLSearchParams();
+  if ($("#rep-from").value) q.set("from", $("#rep-from").value);
+  if ($("#rep-to").value) q.set("to", $("#rep-to").value);
+  return q;
+}
+loaders.reports = async () => {
+  if (!$("#rep-from").value) {
+    const d = new Date(), f = new Date(Date.now() - 30 * 86400000);
+    const iso = x => `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`;
+    $("#rep-from").value = iso(f); $("#rep-to").value = iso(d);
+  }
+  const k = $("#rep-kind").value;
+  const rows = await api("GET", `reports/${k}?${repQuery()}`);
+  $("#rep-out").innerHTML = table(REP_COLS[k], rows, "אין נתונים בתקופה הזו");
+};
+$("#btn-rep").onclick = () => loaders.reports().catch(e => toast(e.message, true));
+$("#rep-kind").onchange = () => loaders.reports().catch(e => toast(e.message, true));
+$("#btn-rep-csv").onclick = () => { const q = repQuery(); q.set("format", "csv"); location.href = `${API}reports/${$("#rep-kind").value}?${q}`; };
+
+// ---------- server & backup ----------
+const fmtBytes = b => b >= 1 << 30 ? (b / (1 << 30)).toFixed(1) + " GB" : b >= 1 << 20 ? (b / (1 << 20)).toFixed(1) + " MB" : Math.round(b / 1024) + " KB";
+loaders.server = async () => {
+  const h = await api("GET", "server");
+  const days = Math.floor(h.uptime_sec / 86400), hrs = Math.floor(h.uptime_sec % 86400 / 3600);
+  const lowDisk = h.disk_total && h.disk_free < 2 * (1 << 30);
+  const oldBackup = !h.last_backup || Date.now() / 1000 - h.last_backup > 2 * 86400;
+  $("#srv-health").innerHTML = table([["", r => r[0]], ["", r => r[1]]], [
+    ["גרסה", `<span class="ltr">${esc(h.version)}</span>`],
+    ["פועל מזה", `${days} ימים ו-${hrs} שעות`],
+    ["עמדות מחוברות", `${h.stations_online} מתוך ${h.stations_total}`],
+    ["מקום פנוי בדיסק", `<span class="${lowDisk ? "error" : ""}">${fmtBytes(h.disk_free)} מתוך ${fmtBytes(h.disk_total)}</span>`],
+    ["מסד הנתונים", fmtBytes(h.db_size)],
+    ["צילומי מסך", fmtBytes(h.screenshots_size)],
+    ["קבצי עדכון", fmtBytes(h.updates_size)],
+    ["גיבוי אחרון", `<span class="${oldBackup ? "error" : ""}">${h.last_backup ? fmtTime(h.last_backup) : "עוד לא בוצע"}</span>`],
+    ["עותק אחרון ב-Drive", h.offsite_dir ? (h.last_offsite ? fmtTime(h.last_offsite) : '<span class="error">עוד לא</span>') : '<span class="muted">לא הוגדרה תיקייה</span>'],
+    ["תיקיית נתונים", `<span class="ltr small">${esc(h.data_dir)}</span>`],
+    ["תיקיית גיבוי", `<span class="ltr small">${esc(h.backup_dir)}</span>`],
+  ]);
+  $("#backup-pw-state").textContent = h.backup_password_set ? "✔ סיסמה שמורה" : "אין סיסמה";
+  $("#backup-table").innerHTML = table([["קובץ", f => `<span class="ltr small">${esc(f.name)}</span>`], ["גודל", f => fmtBytes(f.size)], ["זמן", f => fmtTime(f.taken)]], h.backups, "אין גיבויים עדיין");
+};
+$("#btn-backup-now").onclick = () => run(async () => {
+  const r = await api("POST", "server/backup");
+  if (r.warning) toast("הגיבוי המקומי נשמר, אבל: " + r.warning, true); else toast("הגיבוי נשמר");
+  loaders.server();
+});
+$("#backup-pw-form").onsubmit = ev => {
+  ev.preventDefault();
+  const f = ev.target;
+  run(() => api("PUT", "server/backup-password", { password: f.password.value }), "הסיסמה נשמרה").then(() => { f.password.value = ""; loaders.server(); });
+};
+$("#smtp-pw-form").onsubmit = ev => {
+  ev.preventDefault();
+  const f = ev.target;
+  run(() => api("PUT", "alerts-config/smtp-password", { password: f.password.value }), "נשמר").then(() => { f.password.value = ""; });
+};
+$("#btn-alert-test").onclick = async () => {
+  try { await api("POST", "alerts-config/test"); toast("התראת הבדיקה נשלחה"); }
+  catch (e) { toast("השליחה נכשלה — בדקו את הגדרות המייל / Webhook", true); }
+};
+Object.assign(ERRORS, { bad_domain: "כתובת אתר לא תקינה", backup_failed: "הגיבוי נכשל", unknown_report: "דוח לא מוכר" });
 
 // ---------- boot ----------
 start().catch(() => showLogin());

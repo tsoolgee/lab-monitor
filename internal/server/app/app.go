@@ -222,6 +222,7 @@ func Run(ctx context.Context, cfg Config) error {
 		devAdm := httpapi.NewAdmin(st, id, h, acct)
 		devAdm.SecureCookies = false
 		devAdm.Updates, devAdm.ServerVersion, devAdm.SelfUpdate = adm.Updates, adm.ServerVersion, adm.SelfUpdate
+		devAdm.DataDir, devAdm.Started, devAdm.Notifier = adm.DataDir, adm.Started, adm.Notifier
 		devMux := http.NewServeMux()
 		devAdm.AdminRoutes(devMux)
 		if cfg.Panel != nil {

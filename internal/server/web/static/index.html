@@ -40,6 +40,9 @@
       <button data-tab="alerts" class="tab">התראות <span id="alert-count" class="badge hidden"></span></button>
       <button data-tab="audit" class="tab" data-perm="audit">יומן</button>
       <button data-tab="admins" class="tab" data-perm="admins">מנהלים</button>
+      <button data-tab="sites" class="tab">אתרים</button>
+      <button data-tab="reports" class="tab">דוחות</button>
+      <button data-tab="server" class="tab">שרת וגיבוי</button>
       <button data-tab="updates" class="tab">עדכונים</button>
     </nav>
     <span class="who"><span id="who"></span> <span id="live" class="dot" title="עדכון חי"></span>
@@ -152,6 +155,69 @@
     <section id="tab-audit" class="tabpane hidden">
       <div class="toolbar"><button id="btn-verify">בדיקת שלמות היומן והיתרות</button><span id="verify-result"></span><span class="spacer"></span><button id="btn-audit-more">טען עוד</button></div>
       <div id="audit-table"></div>
+    </section>
+
+    <section id="tab-sites" class="tabpane hidden">
+      <div class="cols">
+        <div class="card">
+          <div class="toolbar"><h3>אתרים מותרים</h3><span class="spacer"></span><button id="btn-add-site" class="primary" data-perm="policy">אתר חדש</button></div>
+          <p class="muted small">כל אתר חסום, חוץ מאלה שברשימה. אתר שמסומן "לכולם" פתוח לכל המשתמשים. את השאר פותחים לכל משתמש בנפרד, בעריכת המשתמש. אתר כולל גם את תתי-האתרים שלו (wikipedia.org פותח גם את he.wikipedia.org).</p>
+          <div id="site-table"></div>
+        </div>
+        <div class="card">
+          <div class="toolbar"><h3>אתרים שנחסמו</h3><span class="spacer"></span>
+            <select id="blocked-days"><option value="1">היום</option><option value="7" selected>7 ימים</option><option value="30">30 יום</option></select></div>
+          <p class="muted small">ניסיונות גלישה שהפרוקסי עצר. "אשר" מוסיף את האתר לרשימה.</p>
+          <div id="blocked-table"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-reports" class="tabpane hidden">
+      <div class="toolbar">
+        <select id="rep-kind">
+          <option value="users">שימוש לפי משתמש</option>
+          <option value="stations">שימוש לפי עמדה</option>
+          <option value="hours">תפוסה לפי שעה ביום</option>
+          <option value="apps">תוכנות שנחסמו</option>
+          <option value="sites">אתרים שנחסמו</option>
+        </select>
+        <label class="check">מ- <input type="date" id="rep-from"></label>
+        <label class="check">עד <input type="date" id="rep-to"></label>
+        <button id="btn-rep" class="primary">הצג</button>
+        <span class="spacer"></span>
+        <button id="btn-rep-csv">ייצוא ל-Excel</button>
+      </div>
+      <div id="rep-out"></div>
+    </section>
+
+    <section id="tab-server" class="tabpane hidden">
+      <div class="cols">
+        <div class="card">
+          <h3>מצב השרת</h3>
+          <div id="srv-health"></div>
+        </div>
+        <div class="card">
+          <h3>גיבוי</h3>
+          <p class="muted small">השרת מגבה כל לילה בשעה שנקבעת בהגדרות. אם הוגדרה "תיקיית Drive", עותק <b>מוצפן</b> נשמר גם בה (למשל תיקייה של Google Drive למחשב, שמעלה אותו לענן). לשחזור: עוצרים את השירות ומריצים <span class="ltr">kiosk-server -restore &lt;קובץ&gt;</span>.</p>
+          <div class="toolbar"><button id="btn-backup-now" class="primary" data-perm="settings">גבה עכשיו</button></div>
+          <form id="backup-pw-form" class="toolbar" data-perm="settings">
+            <input name="password" type="password" placeholder="סיסמת הצפנה לעותק ב-Drive (8+ תווים)" autocomplete="new-password">
+            <button>שמירה</button><span id="backup-pw-state" class="muted small"></span>
+          </form>
+          <p class="muted small">שמרו את סיסמת ההצפנה במקום בטוח. בלעדיה אי אפשר לשחזר מהעותק שב-Drive.</p>
+          <div id="backup-table"></div>
+        </div>
+        <div class="card">
+          <h3>התראות למנהל</h3>
+          <p class="muted small">כל התראה שמופיעה בלוח נשלחת גם במייל ו/או ל-Webhook, אחת לחצי שעה לכל סוג ועמדה. את הכתובות מגדירים בלשונית "הגדרות" (מייל, שרת SMTP, Webhook). כאן קובעים את סיסמת ה-SMTP ושולחים בדיקה.</p>
+          <form id="smtp-pw-form" class="toolbar" data-perm="settings">
+            <input name="password" type="password" placeholder="סיסמת SMTP (לג'ימייל: סיסמת אפליקציה)" autocomplete="new-password">
+            <button>שמירה</button>
+          </form>
+          <button id="btn-alert-test" data-perm="settings">שליחת התראת בדיקה</button>
+        </div>
+      </div>
     </section>
 
     <section id="tab-updates" class="tabpane hidden">
