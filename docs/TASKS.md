@@ -27,7 +27,7 @@
 | T-05 | סיסמת יציאה מהקיוסק: בשרת (לוח ניהול, לכל עמדה), נמשכת בכל עלייה, שינוי מקומי מהעמדה מסונכרן לשרת | T-04 | internal/server/..., internal/protocol | גמור (צד שרת; צד העמדה ב-T-10 וב-T-14) |
 | T-06 | שרת: API ניהול + כניסת מנהל עם 2FA (TOTP) והרשאות לפי תפקיד | T-04 | internal/server/httpapi | גמור |
 | T-07 | שרת: לוח ניהול בדפדפן (מוטמע ב-EXE), תצוגה חיה, משתמשים, מדיניות, עמדות, פקודות | T-06 | internal/server/web | פתוח |
-| T-08 | שרת: EXE `cmd/kiosk-server` (קונפיג, הפעלה, שירות Windows) | T-06 | cmd/kiosk-server | פתוח |
+| T-08 | שרת: EXE `cmd/kiosk-server` (קונפיג, הפעלה, שירות Windows) | T-06 | cmd/kiosk-server | בעבודה — Claude (10/11) |
 | T-09 | שרת: ייבוא חד-פעמי מהגיליון הקיים (משתמשים, פרופילים) | T-01 | cmd/kiosk-import | פתוח |
 | T-10 | עמדה: שירות Windows, רישום, חיבור לשרת, מטמון מדיניות עם `valid_until`, LOCK/GRACE | T-04 | cmd/kiosk-service, internal/service/link | פתוח |
 | T-11 | עמדה: חומת אש לכל משתמש (default-deny), פרוקסי רשימה-לבנה, חסימת QUIC/DoH, שומר הגדרות | T-10 | internal/service/net | פתוח |
