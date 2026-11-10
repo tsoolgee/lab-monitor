@@ -25,7 +25,7 @@
 | T-03 | שרת: חשבונאות זמן/קרדיט/מכסות, אזור אישי | T-01 | internal/server/accounting | גמור |
 | T-04 | שרת: Hub, דופק, תור פקודות, מדיניות חתומה | T-02, T-03 | internal/server/hub, internal/server/policy | גמור |
 | T-05 | סיסמת יציאה מהקיוסק: בשרת (לוח ניהול, לכל עמדה), נמשכת בכל עלייה, שינוי מקומי מהעמדה מסונכרן לשרת | T-04 | internal/server/..., internal/protocol | גמור (צד שרת; צד העמדה ב-T-10 וב-T-14) |
-| T-06 | שרת: API ניהול + כניסת מנהל עם 2FA (TOTP) והרשאות לפי תפקיד | T-04 | internal/server/httpapi | פתוח |
+| T-06 | שרת: API ניהול + כניסת מנהל עם 2FA (TOTP) והרשאות לפי תפקיד | T-04 | internal/server/httpapi | בעבודה — Claude (10/11) |
 | T-07 | שרת: לוח ניהול בדפדפן (מוטמע ב-EXE), תצוגה חיה, משתמשים, מדיניות, עמדות, פקודות | T-06 | internal/server/web | פתוח |
 | T-08 | שרת: EXE `cmd/kiosk-server` (קונפיג, הפעלה, שירות Windows) | T-06 | cmd/kiosk-server | פתוח |
 | T-09 | שרת: ייבוא חד-פעמי מהגיליון הקיים (משתמשים, פרופילים) | T-01 | cmd/kiosk-import | פתוח |
