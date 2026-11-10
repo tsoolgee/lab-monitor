@@ -1,0 +1,158 @@
+{
+  "_doc": "Canonical decision test vectors for the app-control engine. Source of truth shared by the JS reference (runnable now) and the C# port (LabAgent.Core.AppRuleMatcher). A blocked app must never come back 'allowed' and vice-versa. Paths are compared case-insensitively with / and \\ normalised.",
+  "always_block": [
+    "cmd.exe", "powershell.exe", "pwsh.exe", "powershell_ise.exe",
+    "taskmgr.exe", "regedit.exe", "reg.exe", "mmc.exe",
+    "cscript.exe", "wscript.exe", "control.exe", "gpedit.msc"
+  ],
+  "_blocked_prefixes_doc": "Any executable whose path is under a user-writable location is blocked, overriding allow rules. This is what stops portable/no-install EXEs and apps installed under another user's profile — a standard user can only place files in these locations.",
+  "blocked_path_prefixes": [
+    "c:\\users\\",
+    "c:\\windows\\temp\\",
+    "c:\\programdata\\"
+  ],
+  "cases": [
+    {
+      "name": "allowed office by folder-prefix path",
+      "profile": { "enforce_block": true, "apps": [
+        { "kind": "path", "value": "C:\\Program Files\\Microsoft Office\\" }
+      ]},
+      "proc": { "path": "C:\\Program Files\\Microsoft Office\\root\\Office16\\WINWORD.EXE", "fileName": "WINWORD.EXE", "publisher": "Microsoft Corporation", "sigValid": true },
+      "expect": "allowed",
+      "why": "path is inside the allowed admin-only folder"
+    },
+    {
+      "name": "path match is case- and slash-insensitive",
+      "profile": { "enforce_block": true, "apps": [
+        { "kind": "path", "value": "C:/Program Files/Otzaria/" }
+      ]},
+      "proc": { "path": "c:\\program files\\otzaria\\Otzaria.exe", "fileName": "Otzaria.exe" },
+      "expect": "allowed",
+      "why": "normalisation handles case and / vs \\"
+    },
+    {
+      "name": "exact-file path allow",
+      "profile": { "enforce_block": true, "apps": [
+        { "kind": "path", "value": "C:\\Program Files\\ToratEmet\\ToratEmet.exe" }
+      ]},
+      "proc": { "path": "C:\\Program Files\\ToratEmet\\ToratEmet.exe", "fileName": "ToratEmet.exe" },
+      "expect": "allowed",
+      "why": "exact path equality"
+    },
+    {
+      "name": "unlisted app is blocked (default deny)",
+      "profile": { "enforce_block": true, "apps": [
+        { "kind": "path", "value": "C:\\Program Files\\Microsoft Office\\" }
+      ]},
+      "proc": { "path": "C:\\Users\\public\\game.exe", "fileName": "game.exe" },
+      "expect": "blocked",
+      "why": "not in any allow entry"
+    },
+    {
+      "name": "cmd.exe is ALWAYS blocked even under a broad Microsoft publisher allow (the spec's hole)",
+      "profile": { "enforce_block": true, "apps": [
+        { "kind": "signature", "value": "Microsoft Corporation" }
+      ]},
+      "proc": { "path": "C:\\Windows\\System32\\cmd.exe", "fileName": "cmd.exe", "publisher": "Microsoft Corporation", "sigValid": true },
+      "expect": "blocked",
+      "why": "always_block overrides allow — a publisher rule must not expose system shells"
+    },
+    {
+      "name": "Task Manager is always blocked even if Microsoft-signed",
+      "profile": { "enforce_block": true, "apps": [
+        { "kind": "signature", "value": "Microsoft Corporation" }
+      ]},
+      "proc": { "path": "C:\\Windows\\System32\\Taskmgr.exe", "fileName": "Taskmgr.exe", "publisher": "Microsoft Corporation", "sigValid": true },
+      "expect": "blocked",
+      "why": "always_block by file name catches the un-renamed case"
+    },
+    {
+      "name": "signature allow works for a specific non-system publisher",
+      "profile": { "enforce_block": true, "apps": [
+        { "kind": "signature", "value": "Kedem Software Ltd" }
+      ]},
+      "proc": { "path": "C:\\Apps\\Sefaria\\sefaria.exe", "fileName": "sefaria.exe", "publisher": "Kedem Software Ltd", "sigValid": true },
+      "expect": "allowed",
+      "why": "publisher matches and signature is valid"
+    },
+    {
+      "name": "signature allow rejects an INVALID/absent signature (forged binary)",
+      "profile": { "enforce_block": true, "apps": [
+        { "kind": "signature", "value": "Kedem Software Ltd" }
+      ]},
+      "proc": { "path": "C:\\Apps\\Sefaria\\sefaria.exe", "fileName": "sefaria.exe", "publisher": "Kedem Software Ltd", "sigValid": false },
+      "expect": "blocked",
+      "why": "publisher string present but Authenticode did not verify — do not trust it"
+    },
+    {
+      "name": "hash allow matches the exact binary",
+      "profile": { "enforce_block": true, "apps": [
+        { "kind": "hash", "value": "AB12CD34" }
+      ]},
+      "proc": { "path": "C:\\x\\y.exe", "fileName": "y.exe", "sha256": "ab12cd34" },
+      "expect": "allowed",
+      "why": "sha256 equals (case-insensitive)"
+    },
+    {
+      "name": "hash allow rejects a different binary at the same path",
+      "profile": { "enforce_block": true, "apps": [
+        { "kind": "hash", "value": "AB12CD34" }
+      ]},
+      "proc": { "path": "C:\\x\\y.exe", "fileName": "y.exe", "sha256": "ffffffff" },
+      "expect": "blocked",
+      "why": "hash differs — a swapped file is blocked"
+    },
+    {
+      "name": "renamed cmd copied to user folder is blocked (name still cmd? no — renamed) under PATH profile",
+      "profile": { "enforce_block": true, "apps": [
+        { "kind": "path", "value": "C:\\Program Files\\Microsoft Office\\" }
+      ]},
+      "proc": { "path": "C:\\Users\\kid\\Desktop\\winword.exe", "fileName": "winword.exe", "publisher": "Microsoft Corporation", "sigValid": true },
+      "expect": "blocked",
+      "why": "path-based profile: a renamed shell outside the allowed folder is denied (why we recommend PATH over publisher)"
+    },
+    {
+      "name": "enforce_block=false: unlisted app is allowed (audit-only mode)",
+      "profile": { "enforce_block": false, "apps": [
+        { "kind": "path", "value": "C:\\Program Files\\Microsoft Office\\" }
+      ]},
+      "proc": { "path": "C:\\Apps\\game.exe", "fileName": "game.exe" },
+      "expect": "allowed",
+      "why": "audit-only: an unlisted app outside blocked locations is reported but not closed (blocked_location is still a hard block, handled separately)"
+    },
+    {
+      "name": "portable EXE on the Desktop is blocked even if a path rule would allow that folder",
+      "profile": { "enforce_block": true, "apps": [
+        { "kind": "path", "value": "C:\\Users\\" }
+      ]},
+      "proc": { "path": "C:\\Users\\kid\\Desktop\\portable_game.exe", "fileName": "portable_game.exe" },
+      "expect": "blocked",
+      "why": "user-writable location overrides allow — no no-install EXE can run"
+    },
+    {
+      "name": "app installed under ANOTHER user's profile is blocked",
+      "profile": { "enforce_block": true, "apps": [
+        { "kind": "signature", "value": "Google LLC" }
+      ]},
+      "proc": { "path": "C:\\Users\\other\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe", "fileName": "chrome.exe", "publisher": "Google LLC", "sigValid": true },
+      "expect": "blocked",
+      "why": "per-user install in a profile is a user-writable path — blocked regardless of signature"
+    },
+    {
+      "name": "the same app installed machine-wide in Program Files is allowed",
+      "profile": { "enforce_block": true, "apps": [
+        { "kind": "path", "value": "C:\\Program Files\\Google\\Chrome\\" }
+      ]},
+      "proc": { "path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "fileName": "chrome.exe", "publisher": "Google LLC", "sigValid": true },
+      "expect": "allowed",
+      "why": "machine-wide install in an admin-only folder is the legitimate case"
+    },
+    {
+      "name": "enforce_block=false still ALWAYS blocks cmd (safety net is not optional)",
+      "profile": { "enforce_block": false, "apps": [] },
+      "proc": { "path": "C:\\Windows\\System32\\cmd.exe", "fileName": "cmd.exe", "publisher": "Microsoft Corporation", "sigValid": true },
+      "expect": "blocked",
+      "why": "always_block applies regardless of enforcement mode"
+    }
+  ]
+}
