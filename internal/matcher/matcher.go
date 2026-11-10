@@ -1,0 +1,127 @@
+// Package matcher is the app-control decision engine used by the kiosk service.
+//
+// It is the Go twin of kiosk/core/matcher.py; both are pinned by the shared
+// vectors in kiosk/core/spec/match-vectors.json. This is the one place where a
+// bug becomes a security hole, so it stays tiny and fully tested.
+//
+// Decision order (default-deny allow-list):
+//  1. always_block (by file name)        -> blocked, overrides everything
+//  2. path under a user-writable prefix  -> blocked, overrides allow rules
+//  3. a profile allow entry matches      -> allowed
+//  4. EnforceBlock is false              -> allowed (audit only); still reported
+//  5. otherwise                          -> blocked
+package matcher
+
+import "strings"
+
+// DefaultAlwaysBlock: shells, admin tools and LOLBins (spec SEC-A3), blocked for everyone.
+var DefaultAlwaysBlock = []string{
+	"cmd.exe", "powershell.exe", "pwsh.exe", "powershell_ise.exe",
+	"taskmgr.exe", "regedit.exe", "reg.exe", "mmc.exe",
+	"cscript.exe", "wscript.exe", "control.exe", "gpedit.msc",
+	"mshta.exe", "regsvr32.exe", "rundll32.exe", "msiexec.exe", "certutil.exe",
+	"bitsadmin.exe", "wmic.exe", "msconfig.exe", "schtasks.exe", "at.exe",
+	"sc.exe", "net.exe", "net1.exe", "ftp.exe", "telnet.exe", "bash.exe", "wsl.exe",
+}
+
+// DefaultBlockedPrefixes: user-writable locations (stops portable / no-install EXEs, SEC-A5).
+var DefaultBlockedPrefixes = []string{
+	`c:\users\`,
+	`c:\windows\temp\`,
+	`c:\programdata\`,
+}
+
+// Rule kinds.
+const (
+	KindPath      = "path"
+	KindHash      = "hash"
+	KindSignature = "signature"
+)
+
+type AppRule struct {
+	Kind    string `json:"kind"`
+	Value   string `json:"value"`
+	AppName string `json:"app_name,omitempty"`
+}
+
+type AppProfile struct {
+	EnforceBlock bool      `json:"enforce_block"`
+	Apps         []AppRule `json:"apps"`
+}
+
+type ProcInfo struct {
+	Path      string
+	FileName  string
+	Publisher string // empty = unknown
+	SigValid  bool
+	SHA256    string // empty = not computed
+}
+
+// Decisions and reasons.
+const (
+	Allowed = "allowed"
+	Blocked = "blocked"
+)
+
+// NormalizePath lower-cases, trims, turns / into \ and collapses repeated separators.
+func NormalizePath(p string) string {
+	s := strings.ReplaceAll(p, "/", `\`)
+	for strings.Contains(s, `\\`) {
+		s = strings.ReplaceAll(s, `\\`, `\`)
+	}
+	return strings.ToLower(strings.TrimSpace(s))
+}
+
+func eqCI(a, b string) bool {
+	return strings.ToLower(strings.TrimSpace(a)) == strings.ToLower(strings.TrimSpace(b))
+}
+
+// Decide returns (decision, reason). nil alwaysBlock / blockedPrefixes mean the defaults.
+func Decide(proc ProcInfo, profile AppProfile, alwaysBlock, blockedPrefixes []string) (string, string) {
+	if alwaysBlock == nil {
+		alwaysBlock = DefaultAlwaysBlock
+	}
+	if blockedPrefixes == nil {
+		blockedPrefixes = DefaultBlockedPrefixes
+	}
+	fn := strings.ToLower(proc.FileName)
+	for _, b := range alwaysBlock {
+		if fn == strings.ToLower(b) {
+			return Blocked, "always_block"
+		}
+	}
+
+	np := NormalizePath(proc.Path)
+	for _, pref := range blockedPrefixes {
+		if strings.HasPrefix(np, NormalizePath(pref)) {
+			return Blocked, "blocked_location"
+		}
+	}
+
+	for _, e := range profile.Apps {
+		switch e.Kind {
+		case KindPath:
+			nv := NormalizePath(e.Value)
+			if strings.HasSuffix(nv, `\`) {
+				if strings.HasPrefix(np, nv) {
+					return Allowed, "path"
+				}
+			} else if np == nv {
+				return Allowed, "path"
+			}
+		case KindHash:
+			if proc.SHA256 != "" && eqCI(proc.SHA256, e.Value) {
+				return Allowed, "hash"
+			}
+		case KindSignature:
+			if proc.SigValid && proc.Publisher != "" && eqCI(proc.Publisher, e.Value) {
+				return Allowed, "signature"
+			}
+		}
+	}
+
+	if !profile.EnforceBlock {
+		return Allowed, "audit_only"
+	}
+	return Blocked, "default_deny"
+}
