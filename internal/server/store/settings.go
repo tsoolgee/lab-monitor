@@ -26,6 +26,7 @@ const (
 	FeatAdmin2FA         = "admin_2fa"           // require TOTP for admins
 	FeatUserLoginLockout = "user_login_lockout"  // lock a user after repeated bad passwords
 	FeatAutoLockOnTamper = "auto_lock_on_tamper" // a failed integrity check locks the station (FR-T4)
+	FeatRemoteScripts    = "remote_scripts"      // admins may run PowerShell on stations (off by default)
 	FeatAutoUpdate       = "auto_update"         // server pulls new releases; everyone updates at their next restart
 )
 
@@ -46,6 +47,7 @@ var DefaultFeatures = map[string]bool{
 	FeatUserLoginLockout: true,
 	FeatAutoLockOnTamper: true,
 	FeatAutoUpdate:       true,
+	FeatRemoteScripts:    false,
 }
 
 // Numeric settings with defaults.

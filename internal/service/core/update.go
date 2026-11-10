@@ -64,6 +64,11 @@ func (s *Station) applyUpdate(p protocol.UpdateParams) (bool, string) {
 		busy := s.p.Session != nil
 		s.mu.Unlock()
 		if busy || s.Now().Sub(s.started) > AutoUpdateWindow {
+			s.mu.Lock()
+			cp := p
+			s.p.DeferredUpdate = &cp // applied when the service starts next time
+			s.saveLocked()
+			s.mu.Unlock()
 			return true, "deferred until restart"
 		}
 	}
@@ -169,6 +174,30 @@ func CheckUpdateTrial(f Files, installDir string) (rolledBack bool, err error) {
 	}
 	os.Remove(filepath.Join(f.Dir, "update.json"))
 	return true, nil
+}
+
+// applyDeferredUpdate runs on connect: an update postponed to this restart is applied now.
+func (s *Station) applyDeferredUpdate() {
+	s.mu.Lock()
+	p := s.p.DeferredUpdate
+	if p != nil && p.Version == s.Version {
+		s.p.DeferredUpdate = nil // already running it
+		s.saveLocked()
+		p = nil
+	}
+	s.mu.Unlock()
+	if p == nil {
+		return
+	}
+	ok, res := s.applyUpdate(*p)
+	if res == "deferred until restart" {
+		return // still busy (someone logged in): keep waiting
+	}
+	s.mu.Lock()
+	s.p.DeferredUpdate = nil
+	s.saveLocked()
+	s.mu.Unlock()
+	s.event("security", "info", map[string]any{"kind": "deferred_update", "version": p.Version, "ok": ok, "result": res})
 }
 
 // confirmUpdate is called after the first successful connection of a new version.

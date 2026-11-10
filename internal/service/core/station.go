@@ -80,12 +80,14 @@ type persisted struct {
 	PendingExit *protocol.ExitPassword `json:"pending_exit,omitempty"`
 	Session     *Session               `json:"session,omitempty"`
 	// offline usage still to report: session id -> seconds
-	OfflineUsage     map[string]int64 `json:"offline_usage,omitempty"`
-	Seen             map[string]int64 `json:"seen_commands,omitempty"` // command id -> expires_at
-	Locked           bool             `json:"locked"`
-	NetReboots       []int64          `json:"net_reboots,omitempty"`        // times of reboots for lost network (last 24 h)
-	NetRebootWaiting bool             `json:"net_reboot_waiting,omitempty"` // rebooted for lost network, not connected since
-	MaintUntil       int64            `json:"maintenance_until,omitempty"`
+	OfflineUsage map[string]int64 `json:"offline_usage,omitempty"`
+	Seen         map[string]int64 `json:"seen_commands,omitempty"` // command id -> expires_at
+	Locked       bool             `json:"locked"`
+	NetReboots   []int64          `json:"net_reboots,omitempty"` // times of reboots for lost network (last 24 h)
+	// DeferredUpdate: an "at restart" update (from a signed command) waiting for the next start
+	DeferredUpdate   *protocol.UpdateParams `json:"deferred_update,omitempty"`
+	NetRebootWaiting bool                   `json:"net_reboot_waiting,omitempty"` // rebooted for lost network, not connected since
+	MaintUntil       int64                  `json:"maintenance_until,omitempty"`
 }
 
 // Snapshot is what the Shell shows (via the Pipe, T-12).
@@ -661,6 +663,8 @@ func (s *Station) execute(c protocol.Command) (bool, string) {
 		return res(s.Actions.Power(c.Type == protocol.CmdRebootHost))
 	case protocol.CmdScreenshot:
 		return s.screenshot(c.ID)
+	case protocol.CmdRunScript:
+		return s.runScript(c.Params)
 	case protocol.CmdUpdateAgent:
 		var up protocol.UpdateParams
 		if err := json.Unmarshal(c.Params, &up); err != nil {

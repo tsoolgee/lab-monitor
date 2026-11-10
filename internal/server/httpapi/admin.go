@@ -38,12 +38,13 @@ const (
 	PermExitPassword  = "exit_password"
 	PermRemoteView    = "remote_view"
 	PermRemoteControl = "remote_control"
+	PermRunScript     = "run_script" // PowerShell on stations (SuperAdmin only)
 )
 
 // RolePerms maps each role to its permissions.
 var RolePerms = map[string]map[string]bool{
 	store.RoleSuperAdmin: set(PermView, PermAudit, PermUsers, PermBalance, PermCommands, PermPower, PermPolicy,
-		PermStations, PermSettings, PermAdmins, PermExitPassword, PermRemoteView, PermRemoteControl),
+		PermStations, PermSettings, PermAdmins, PermExitPassword, PermRemoteView, PermRemoteControl, PermRunScript),
 	store.RoleOperator: set(PermView, PermAudit, PermUsers, PermBalance, PermCommands, PermPower, PermPolicy,
 		PermStations, PermRemoteView, PermRemoteControl),
 	store.RoleSupport:  set(PermView, PermCommands, PermRemoteView),

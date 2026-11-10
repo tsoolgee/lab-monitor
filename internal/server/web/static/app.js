@@ -205,7 +205,7 @@ const ROLE = { SuperAdmin: "מנהל-על", Operator: "מפעיל", Support: "ת
 const STATUS = { Online: "מחובר", Degraded: "לא יציב", Offline: "מנותק", Provisioning: "ממתין לרישום", Maintenance: "תחזוקה", Quarantined: "בהסגר", Revoked: "בוטל" };
 const CMD = { LockStation: "נעילה", UnlockStation: "שחרור נעילה", ForceLogoff: "ניתוק משתמש", RebootHost: "הפעלה מחדש", ShutdownHost: "כיבוי",
   SyncPolicy: "סנכרון מדיניות", UpdateAgent: "עדכון", EnterMaintenance: "מצב תחזוקה", ExitMaintenance: "סיום תחזוקה", Screenshot: "צילום מסך",
-  SendMessage: "הודעה", CollectDiagnostics: "איסוף אבחון", RevokeCredentials: "ביטול הרשאות", StartRemoteSession: "שליטה מרחוק", StopRemoteSession: "סיום שליטה" };
+  SendMessage: "הודעה", CollectDiagnostics: "איסוף אבחון", RunScript: "PowerShell", RevokeCredentials: "ביטול הרשאות", StartRemoteSession: "שליטה מרחוק", StopRemoteSession: "סיום שליטה" };
 const CMD_STATUS = { queued: "בתור", sent: "נשלח", ack: "התקבל", running: "בביצוע", success: "הצליח", failed: "נכשל", expired: "פג תוקף" };
 const END = { logout: "יציאה", time_expired: "נגמר הזמן", admin_forced: "נותק ע\"י מנהל", station_offline: "העמדה התנתקה", crash: "קריסה", policy_violation: "הפרת מדיניות", replaced: "התחבר בעמדה אחרת" };
 const ALERT = { network_loss_reboot: "העמדה אותחלה כי לא היה חיבור לשרת", station_reenrolled: "העמדה הותקנה מחדש", secure_boot_off: "Secure Boot כבוי — אפשר לאתחל מערכת אחרת", secure_boot_unknown: "לא ידוע אם Secure Boot פעיל", boot_hardening_failed: "חסימת סביבת השחזור נכשלה",
@@ -227,6 +227,7 @@ const FEATURE = {
   admin_2fa: ["אימות דו-שלבי למנהלים", "מומלץ מאוד להשאיר פעיל"],
   user_login_lockout: ["נעילת משתמש אחרי סיסמאות שגויות", ""],
   auto_lock_on_tamper: ["נעילה אוטומטית בחשד לחבלה", "כשבדיקת שלמות בעמדה נכשלת"],
+  remote_scripts: ["הרצת פקודות PowerShell", "מנהל-על יכול להריץ סקריפטים כ-SYSTEM בעמדות. כל סקריפט נשמר ביומן"],
   auto_update: ["עדכון אוטומטי", "השרת בודק ב-GitHub כל 6 שעות ומוריד גרסה חדשה. כל עמדה מתעדכנת כשהיא עולה מחדש, והשרת כשהוא עולה מחדש. צריך טוקן בלשונית עדכונים"],
 };
 const SETTING = {
@@ -284,8 +285,12 @@ loaders.overview = async () => {
   $$("[data-end]").forEach(b => b.onclick = () => run(() => api("POST", `sessions/${b.dataset.end}/end`), "הסשן נסגר").then(loaders.overview));
   $("#command-table").innerHTML = table([
     ["זמן", c => fmtTime(c.IssuedAt)], ["עמדה", c => esc(c.StationID)], ["פקודה", c => CMD[c.Type] || esc(c.Type)],
-    ["מצב", c => `<span class="pill ${esc(c.Status)}">${CMD_STATUS[c.Status] || esc(c.Status)}</span>`], ["תוצאה", c => esc(c.Result)], ["על ידי", c => esc(c.IssuedBy)],
+    ["מצב", c => `<span class="pill ${esc(c.Status)}">${CMD_STATUS[c.Status] || esc(c.Status)}</span>`], ["תוצאה", c => c.Result ? `<button class="link" data-cres="${esc(c.CommandID)}">${esc(c.Result.slice(0, 60))}${c.Result.length > 60 ? "…" : ""}</button>` : ""], ["על ידי", c => esc(c.IssuedBy)],
   ], (cmds || []).slice(0, 15), "אין פקודות");
+  $$("[data-cres]").forEach(b => b.onclick = () => {
+    const c = cmds.find(x => x.CommandID === b.dataset.cres);
+    dialog(`${CMD[c.Type] || c.Type} — ${c.StationID}`, [{ html: `<pre class="code" dir="ltr">${esc(c.Result)}</pre>` }], async () => { }, "סגירה");
+  });
   refreshAlertCount(o.alerts);
 };
 function toggleSel(id) { state.selected.has(id) ? state.selected.delete(id) : state.selected.add(id); }
@@ -293,8 +298,38 @@ function updateSelCount() {
   const n = state.selected.size;
   $("#sel-count").textContent = n ? `${n} נבחרו` : "בחר עמדות כדי לשלוח פקודה";
   $$("[data-cmd]").forEach(b => b.disabled = !n);
+  $("#btn-sel-update").disabled = !n;
+  $("#btn-sel-script").disabled = !n;
   $("#sel-all").checked = n > 0 && n === state.stations.length;
 }
+// update only the selected stations to the newest version downloaded to the server
+$("#btn-sel-update").onclick = async () => {
+  const ids = [...state.selected];
+  const u = await run(() => api("GET", "updates"));
+  const versions = (u.downloaded || []).slice().reverse();
+  if (!versions.length) { toast("עוד לא הורדה גרסה לשרת — לשונית עדכונים", true); return; }
+  dialog(`עדכון ${ids.length} עמדות`, [
+    { name: "version", label: "לגרסה", type: "select", value: versions[0], options: versions.map(v => [v, v]) },
+    { name: "now", label: "לעדכן מיד (העמדה מופעלת מחדש גם אם יש עליה משתמש)", type: "checkbox", value: false },
+    { html: `<p class="muted small">בלי "מיד": כל עמדה מתעדכנת כשהיא עולה מחדש, בלי לנתק משתמשים. עמדות: ${esc(ids.join(", "))}</p>` },
+  ], async v => {
+    const r = await api("POST", "updates/deploy", { version: v.version, station_ids: ids, now: v.now });
+    toast(`נשלח ל-${r.sent} עמדות`); loaders.overview();
+  }, "עדכון");
+};
+// PowerShell on the selected stations (switch "remote_scripts", SuperAdmin only)
+$("#btn-sel-script").onclick = () => {
+  const ids = [...state.selected];
+  dialog(`PowerShell — ${ids.length} עמדות`, [
+    { html: `<p class="muted small">רץ כ-SYSTEM בכל עמדה שנבחרה: ${esc(ids.join(", "))}. הסקריפט המלא נשמר ביומן. הפלט מופיע ב"פקודות אחרונות", ולחיצה על שורה מציגה אותו במלואו.</p>` },
+    { name: "script", label: "סקריפט", type: "textarea", value: "Get-ComputerInfo | Select-Object CsName, OsName, OsVersion", required: true },
+    { name: "timeout", label: "זמן מרבי (שניות)", type: "number", min: 5, value: 120 },
+  ], async v => {
+    const res = await api("POST", "commands", { station_ids: ids, type: "RunScript", params: { script: v.script, timeout_sec: +v.timeout || 120 } });
+    const bad = res.filter(r => r.error);
+    toast(bad.length ? `נשלח, ${bad.length} נכשלו` : `נשלח ל-${ids.length} עמדות`, bad.length > 0); loaders.overview();
+  }, "הרצה");
+};
 $("#sel-all").onchange = e => { state.selected = new Set(e.target.checked ? state.stations.map(s => s.StationID) : []); loaders.overview(); };
 $$("[data-cmd]").forEach(b => b.onclick = () => {
   const type = b.dataset.cmd, ids = [...state.selected];
@@ -738,8 +773,10 @@ loaders.updates = async () => {
       (can("settings") ? `<button class="link" data-srvupd="${esc(v)}">עדכון השרת</button>` : "")]], (u.downloaded || []).slice().reverse(), "עוד לא הורדו גרסאות");
   $("#upd-stations").innerHTML = table([["עמדה", x => esc(x.station_id)], ["גרסה", x => `<span class="ltr">${esc(x.version || "—")}</span>`], ["מצב", x => STATUS[x.status] || esc(x.status)]], u.stations, "אין עמדות");
   $$("[data-deploy]").forEach(b => b.onclick = () => dialog(`עדכון העמדות לגרסה ${b.dataset.deploy}`,
-    [{ html: "<p>כל עמדה תוריד את הקבצים מהשרת, תבדוק אותם ותופעל מחדש. עמדה כבויה תתעדכן כשתתחבר (עד 24 שעות).</p>" }],
-    async () => { const r = await api("POST", "updates/deploy", { version: b.dataset.deploy }); toast(`נשלח ל-${r.sent} עמדות`); }, "עדכון"));
+    [{ html: "<p>כל עמדה תוריד את הקבצים מהשרת, תבדוק אותם ותתעדכן.</p>" },
+     { name: "now", label: "מיד (מפעיל מחדש גם עמדות שיש עליהן משתמש)", type: "checkbox", value: false },
+     { html: `<p class="muted small">בלי "מיד": כל עמדה מתעדכנת כשהיא עולה מחדש, בלי לנתק אף אחד.</p>` }],
+    async v => { const r = await api("POST", "updates/deploy", { version: b.dataset.deploy, now: v.now }); toast(`נשלח ל-${r.sent} עמדות`); }, "עדכון"));
   $$("[data-srvupd]").forEach(b => b.onclick = () => dialog(`עדכון השרת לגרסה ${b.dataset.srvupd}`,
     [{ html: "<p>השרת יופעל מחדש. הלוח יתנתק לכמה שניות.</p>" }],
     async () => { await api("POST", "updates/server", { version: b.dataset.srvupd }); toast("השרת מתעדכן ועולה מחדש…"); setTimeout(() => location.reload(), 8000); }, "עדכון"));
@@ -755,6 +792,7 @@ $("#btn-upd-check").onclick = () => run(async () => {
     ["", r => `<button class="link" data-dl="${esc(r.version)}">הורדה לשרת</button>`]], rels, "אין גרסאות");
   $$("[data-dl]").forEach(b => b.onclick = () => run(async () => { b.disabled = true; b.textContent = "מוריד…"; await api("POST", "updates/download", { version: b.dataset.dl }); }, "הורד ונבדק").then(loaders.updates).catch(() => { b.disabled = false; b.textContent = "הורדה לשרת"; }));
 });
+Object.assign(ERRORS, { scripts_disabled: "הרצת PowerShell כבויה בהגדרות", bad_script: "הסקריפט ריק או ארוך מדי" });
 Object.assign(ERRORS, { bad_server: "כתובת שרת לא תקינה (למשל 192.168.1.10:8443)", bad_ip: "IP לא תקין", bad_prefix: "קידומת לא תקינה (אותיות באנגלית, ספרות, - ו-_)" });
 Object.assign(ERRORS, { bad_app_path: "נתיב לא תקין: צריך נתיב מלא לקובץ EXE בתוך Program Files או Windows" });
 Object.assign(ERRORS, { github_error: "החיבור ל-GitHub נכשל (טוקן?)", download_failed: "ההורדה או הבדיקה נכשלו", not_downloaded: "הגרסה לא הורדה לשרת", bad_version: "גרסה לא תקינה" });

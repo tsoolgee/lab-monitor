@@ -560,7 +560,6 @@ func TestRebootAfterNetworkLossWithoutLoop(t *testing.T) {
 	}
 }
 
-
 func TestAutoUpdateOnlyRightAfterStart(t *testing.T) {
 	for _, fresh := range []bool{true, false} {
 		t.Run(map[bool]string{true: "just started", false: "running for long"}[fresh], func(t *testing.T) {
@@ -613,9 +612,59 @@ func TestAutoUpdateOnlyRightAfterStart(t *testing.T) {
 				if string(b) != "MZ v9" {
 					t.Fatal("not updated right after start")
 				}
-			} else if string(b) != "MZ v1" || cmd.Result != "deferred until restart" {
-				t.Fatalf("a long-running station must wait for its restart: %q %q", b, cmd.Result)
+			} else {
+				if string(b) != "MZ v1" || cmd.Result != "deferred until restart" {
+					t.Fatalf("a long-running station must wait for its restart: %q %q", b, cmd.Result)
+				}
+				// "restart": a new service process picks up the deferred update on connect,
+				// even with the auto-update switch off
+				cancel()
+				time.Sleep(300 * time.Millisecond)
+				db.WithTx(ctx, func(x *store.Tx) error { return x.SetFeature(store.FeatAutoUpdate, false) })
+				st2, _ := Open(f)
+				st2.Log, st2.Version, st2.InstallDir = st.Log, "1.0.0", install
+				st2.Restart = func() { restarted <- true }
+				r2, c2 := context.WithCancel(ctx)
+				defer c2()
+				go st2.Run(r2)
+				select {
+				case <-restarted:
+				case <-time.After(10 * time.Second):
+					t.Fatal("deferred update not applied at restart")
+				}
+				if b, _ := os.ReadFile(filepath.Join(install, "kiosk-service.exe")); string(b) != "MZ v9" {
+					t.Fatal("not updated at restart")
+				}
 			}
 		})
+	}
+}
+
+func TestRunScript(t *testing.T) {
+	s, f, db := setup(t)
+	ctx := context.Background()
+	enrollStation(t, s, f)
+	st, _ := run(t, f)
+	eventually(t, "online", func() bool { return st.Snapshot().Mode == ModeOnline && st.Policy() != nil })
+	result := func(id string) store.CommandRow {
+		var c store.CommandRow
+		eventually(t, "command done", func() bool {
+			db.WithTx(ctx, func(x *store.Tx) error { c, _ = x.CommandByID(id); return nil })
+			return c.Status == store.CmdSuccess || c.Status == store.CmdFailed
+		})
+		return c
+	}
+	params := map[string]any{"script": "Write-Output ('kiosk-' + (2+3))", "timeout_sec": 60}
+	// switch off: the station refuses even a correctly signed command
+	id, _ := s.h.Enqueue(ctx, "LAB-01", protocol.CmdRunScript, params, time.Minute, "admin:1")
+	if c := result(id); c.Status != store.CmdFailed || c.Result != "scripts_disabled" {
+		t.Fatalf("off: %+v", c)
+	}
+	db.WithTx(ctx, func(x *store.Tx) error { return x.SetFeature(store.FeatRemoteScripts, true) })
+	s.h.RefreshPolicy("LAB-01")
+	eventually(t, "policy with scripts on", func() bool { p := st.Policy(); return p != nil && p.Features["remote_scripts"] })
+	id, _ = s.h.Enqueue(ctx, "LAB-01", protocol.CmdRunScript, params, time.Minute, "admin:1")
+	if c := result(id); c.Status != store.CmdSuccess || c.Result != "kiosk-5" {
+		t.Fatalf("real PowerShell: %+v", c)
 	}
 }

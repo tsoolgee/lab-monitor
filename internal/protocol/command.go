@@ -24,13 +24,16 @@ const (
 	CmdSendMessage       = "SendMessage"
 	CmdCollectDiag       = "CollectDiagnostics"
 	CmdRevokeCredentials = "RevokeCredentials"
+	// CmdRunScript runs PowerShell as SYSTEM (SEC-C5: off by default, SuperAdmin
+	// only, the whole script is signed and audited).
+	CmdRunScript = "RunScript"
 )
 
 var knownCommands = map[string]bool{
 	CmdLockStation: true, CmdUnlockStation: true, CmdForceLogoff: true, CmdRebootHost: true,
 	CmdShutdownHost: true, CmdSyncPolicy: true, CmdUpdateAgent: true, CmdEnterMaintenance: true,
 	CmdExitMaintenance: true, CmdStartRemote: true, CmdStopRemote: true, CmdScreenshot: true,
-	CmdSendMessage: true, CmdCollectDiag: true, CmdRevokeCredentials: true,
+	CmdSendMessage: true, CmdCollectDiag: true, CmdRevokeCredentials: true, CmdRunScript: true,
 }
 
 // Command is the signed payload of a server->station command (SEC-C3).

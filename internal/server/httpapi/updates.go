@@ -138,6 +138,7 @@ func (a *Admin) deployUpdate(w http.ResponseWriter, r *http.Request, s *Session)
 	var req struct {
 		Version    string   `json:"version"`
 		StationIDs []string `json:"station_ids"` // empty = all enrolled stations
+		Now        bool     `json:"now"`         // false = at each station's next restart (nobody is disconnected)
 	}
 	if !readJSON(w, r, 32<<10, &req) {
 		return
@@ -160,10 +161,14 @@ func (a *Admin) deployUpdate(w http.ResponseWriter, r *http.Request, s *Session)
 		})
 	}
 	// the signed command carries every file's hash: the station verifies what it downloads
-	params := protocol.UpdateParams{Version: m.Version, Files: m.Files}
+	params := protocol.UpdateParams{Version: m.Version, Files: m.Files, AtRestart: !req.Now}
+	ttl := 10 * time.Minute
+	if req.Now {
+		ttl = 24 * time.Hour // offline stations get it when they come back
+	}
 	sent := 0
 	for _, id := range ids {
-		if _, err := a.Hub.Enqueue(r.Context(), id, protocol.CmdUpdateAgent, params, 24*time.Hour, "admin:"+s.aid()); err == nil {
+		if _, err := a.Hub.Enqueue(r.Context(), id, protocol.CmdUpdateAgent, params, ttl, "admin:"+s.aid()); err == nil {
 			sent++
 		}
 	}

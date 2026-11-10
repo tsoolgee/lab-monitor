@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -396,6 +397,26 @@ func (a *Admin) sendCommands(w http.ResponseWriter, r *http.Request, s *Session)
 		fail(w, http.StatusForbidden, "forbidden")
 		return
 	}
+	if req.Type == protocol.CmdRunScript {
+		var sp struct {
+			Script     string `json:"script"`
+			TimeoutSec int    `json:"timeout_sec"`
+		}
+		json.Unmarshal(req.Params, &sp)
+		var on bool
+		a.St.WithTx(r.Context(), func(t *store.Tx) error { var err error; on, err = t.Feature(store.FeatRemoteScripts); return err })
+		switch {
+		case !s.can(PermRunScript):
+			fail(w, http.StatusForbidden, "forbidden")
+			return
+		case !on:
+			fail(w, http.StatusForbidden, "scripts_disabled")
+			return
+		case strings.TrimSpace(sp.Script) == "" || len(sp.Script) > 20000:
+			fail(w, http.StatusBadRequest, "bad_script")
+			return
+		}
+	}
 	ttl := 10 * time.Minute
 	if d, ok := commandTTL[req.Type]; ok {
 		ttl = d
@@ -446,7 +467,7 @@ func knownCommand(t string) bool {
 	for _, c := range []string{protocol.CmdLockStation, protocol.CmdUnlockStation, protocol.CmdForceLogoff,
 		protocol.CmdRebootHost, protocol.CmdShutdownHost, protocol.CmdSyncPolicy, protocol.CmdUpdateAgent,
 		protocol.CmdEnterMaintenance, protocol.CmdExitMaintenance, protocol.CmdStartRemote, protocol.CmdStopRemote,
-		protocol.CmdScreenshot, protocol.CmdSendMessage, protocol.CmdCollectDiag, protocol.CmdRevokeCredentials} {
+		protocol.CmdScreenshot, protocol.CmdSendMessage, protocol.CmdCollectDiag, protocol.CmdRevokeCredentials, protocol.CmdRunScript} {
 		if c == t {
 			return true
 		}

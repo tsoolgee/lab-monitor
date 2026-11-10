@@ -254,6 +254,13 @@ func TestAdminWorkflowAndRoles(t *testing.T) {
 	if code, _, _ := a.do(sup, csrf, "POST", "/api/v1/admin/commands", commandReq{StationIDs: []string{"LAB-01"}, Type: "LockStation"}); code != 200 {
 		t.Fatal("support lock")
 	}
+	script := json.RawMessage(`{"script":"whoami"}`)
+	if code, _, _ := a.do(sup, csrf, "POST", "/api/v1/admin/commands", commandReq{StationIDs: []string{"LAB-01"}, Type: "RunScript", Params: script}); code != 403 {
+		t.Fatal("support must not run PowerShell")
+	}
+	if code, m, _ := a.call("POST", "/api/v1/admin/commands", commandReq{StationIDs: []string{"LAB-01"}, Type: "RunScript", Params: script}); code != 403 || m["code"] != "scripts_disabled" {
+		t.Fatalf("scripts off by default: %d %v", code, m)
+	}
 	if code, _, _ := a.do(sup, csrf, "POST", "/api/v1/admin/commands", commandReq{StationIDs: []string{"LAB-01"}, Type: "RebootHost"}); code != 403 {
 		t.Fatal("support reboot")
 	}
