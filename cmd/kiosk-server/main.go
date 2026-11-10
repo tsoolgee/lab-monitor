@@ -2,6 +2,8 @@
 //
 //	kiosk-server                       run in the console (Ctrl+C to stop)
 //	kiosk-server -create-admin NAME    first SuperAdmin; password from KIOSK_ADMIN_PASSWORD or stdin
+//	kiosk-server -install-service      register as a Windows service (boot start, SYSTEM) — run as administrator
+//	kiosk-server -uninstall-service
 //	kiosk-server -version
 //
 // Installed as a Windows service (by the installer, T-16) it runs the same way
@@ -16,6 +18,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -33,7 +36,40 @@ func main() {
 	createAdmin := flag.String("create-admin", "", "create the first SuperAdmin with this username and exit")
 	version := flag.Bool("version", false, "print version and exit")
 	devHTTP := flag.String("dev-http", "", "development only: also serve the admin panel over plain HTTP on this loopback address (e.g. 127.0.0.1:8080)")
+	install := flag.Bool("install-service", false, "register as the KioskServer Windows service (starts at boot, runs as SYSTEM) and start it")
+	uninstall := flag.Bool("uninstall-service", false, "stop and remove the KioskServer service")
 	flag.Parse()
+
+	if *uninstall {
+		if err := uninstallService(); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		fmt.Println("service removed")
+		return
+	}
+	if *install {
+		// the service gets the same -data / -listen / -hosts as this command line
+		var args []string
+		flag.Visit(func(f *flag.Flag) {
+			if f.Name == "data" || f.Name == "listen" || f.Name == "hosts" {
+				args = append(args, "-"+f.Name, f.Value.String())
+			}
+		})
+		if !flagSet("data") {
+			args = append(args, "-data", *dataDir)
+		}
+		_, port, err := net.SplitHostPort(*listen)
+		if err != nil {
+			port = "8443"
+		}
+		if err := installService(args, port); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		fmt.Println("service KioskServer installed and started (starts with Windows, runs as SYSTEM)")
+		return
+	}
 
 	if *version {
 		fmt.Println(app.Version)
@@ -70,6 +106,16 @@ func main() {
 	if err := app.Run(ctx, cfg); err != nil {
 		lg.Fatal(err)
 	}
+}
+
+func flagSet(name string) bool {
+	set := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			set = true
+		}
+	})
+	return set
 }
 
 func doCreateAdmin(dataDir, user string) error {

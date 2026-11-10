@@ -20,7 +20,20 @@
 
 הרצה בלי התקנה (Portable)
   kiosk-server.exe -create-admin admin        (פעם ראשונה; הסיסמה מתבקשת)
-  kiosk-server.exe                            (נתונים ב-%ProgramData%\TSOOL GEE\KioskServer)
+  kiosk-server.exe                            (רץ רק כל עוד החלון פתוח)
+  כשירות Windows (עולה עם המחשב, בלי כניסה למשתמש, רץ כ-SYSTEM) — בחלון מנהל:
+  kiosk-server.exe -install-service
+  kiosk-server.exe -uninstall-service         (הסרה)
+  הנתונים ב-%ProgramData%\TSOOL GEE\KioskServer
+
+גישה ללוח הניהול מבחוץ (Cloudflare Tunnel)
+  מפנים את הטאנל ל-  https://localhost:8443
+  ובהגדרות ה-Origin של הטאנל: noTLSVerify: true  (השרת משתמש בתעודה פנימית)
+  - עובד ללוח הניהול בלבד. העמדות מתחברות ישירות ברשת הפנימית; נקודות החיבור של
+    העמדות חסומות אוטומטית לכל מה שמגיע דרך הטאנל.
+  - השרת מזהה את ה-IP האמיתי של מי שנכנס מבחוץ (חסימת ניסיונות, IP מורשים ליומן).
+  - מומלץ מאוד לשים מעל הטאנל Cloudflare Access (Zero Trust) כשכבת כניסה נוספת,
+    ולהשאיר את האימות הדו-שלבי של הלוח פעיל.
 
 ייבוא מהמערכת הישנה (פעם אחת, כשהשרת כבוי)
   kiosk-import.exe -cache directory-cache.json -dry-run

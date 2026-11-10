@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -56,12 +57,46 @@ func (l *Limiter) Allow(key string) bool {
 	return true
 }
 
-func ip(r *http.Request) string {
+func ip(r *http.Request) string { return ClientIP(r) }
+
+// ClientIP is the address of whoever made the request. Behind a Cloudflare
+// tunnel every request arrives from cloudflared on this machine (loopback);
+// then, and only then, the real address comes from CF-Connecting-IP. A header
+// on a request from anywhere else is ignored (it could be forged).
+func ClientIP(r *http.Request) string {
 	h, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		h = r.RemoteAddr
+	}
+	if ViaTunnel(r) {
+		if cf := net.ParseIP(strings.TrimSpace(r.Header.Get("Cf-Connecting-Ip"))); cf != nil {
+			return cf.String()
+		}
 	}
 	return h
+}
+
+// ViaTunnel reports a request that came through a local Cloudflare tunnel.
+func ViaTunnel(r *http.Request) bool {
+	h, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	a := net.ParseIP(h)
+	return a != nil && a.IsLoopback() && (r.Header.Get("Cf-Connecting-Ip") != "" || r.Header.Get("Cf-Ray") != "")
+}
+
+// TunnelGuard blocks the station endpoints for requests that came through the
+// tunnel: stations are on the local network and authenticate with mTLS, which a
+// tunnel can't carry. Only the admin panel is reachable from outside.
+func TunnelGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ViaTunnel(r) && (strings.HasPrefix(r.URL.Path, "/api/v1/station/") || r.URL.Path == "/api/v1/enroll") {
+			fail(w, http.StatusForbidden, "not_from_outside")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

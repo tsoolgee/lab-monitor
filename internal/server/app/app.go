@@ -156,7 +156,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 
 	srv := &http.Server{
-		Handler:           securityHeaders(mux),
+		Handler:           securityHeaders(httpapi.TunnelGuard(mux)),
 		TLSConfig:         pki.ServerTLS(id.CA, cert),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
