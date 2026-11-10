@@ -38,16 +38,31 @@ Name: "{commonprograms}\ניהול עמדה"; Filename: "{app}\kiosk-local-admin
 
 [Code]
 var
-  ServerPage, SecretPage: TInputQueryWizardPage;
+  NumberPage, ServerPage, SecretPage: TInputQueryWizardPage;
+  ConfigPath: string;
 
 function SetEnvironmentVariable(lpName, lpValue: string): Boolean;
   external 'SetEnvironmentVariableW@kernel32.dll stdcall';
 
+// kiosk-station.json (admin panel -> רישום עמדות -> קובץ הגדרות להתקנה) next to
+// this Setup: then only the station number and the local exit password are asked.
+function HasConfig: Boolean;
+begin
+  ConfigPath := ExpandConstant('{src}\kiosk-station.json');
+  Result := FileExists(ConfigPath);
+end;
+
 procedure InitializeWizard;
 begin
-  ServerPage := CreateInputQueryPage(wpWelcome, 'חיבור לשרת הניהול',
-    'הפרטים מופיעים בלוח הניהול ← רישום עמדות ← קוד רישום',
-    'מזהה העמדה, הקוד החד-פעמי וטביעת האצבע של השרת.');
+  HasConfig;
+  NumberPage := CreateInputQueryPage(wpWelcome, 'מספר העמדה',
+    'הקלידו את מספר העמדה הזו (1, 2, 3...).',
+    'השרת, הרישום, משתמש הקיוסק והכתובת ברשת (IP קבוע לפי המספר, אם הוגדר בקובץ) נקבעים אוטומטית מקובץ ההגדרות.');
+  NumberPage.Add('מספר עמדה:', False);
+
+  ServerPage := CreateInputQueryPage(NumberPage.ID, 'חיבור לשרת הניהול',
+    'לא נמצא kiosk-station.json ליד קובץ ההתקנה, לכן צריך פרטים ידניים.',
+    'אפשר גם להוריד בלוח הניהול "קובץ הגדרות להתקנה", לשים אותו ליד קובץ ההתקנה ולהפעיל שוב.');
   ServerPage.Add('כתובת השרת (למשל 192.168.1.10:8443):', False);
   ServerPage.Add('מזהה העמדה (למשל LAB-01):', False);
   ServerPage.Add('קוד רישום חד-פעמי:', False);
@@ -55,17 +70,29 @@ begin
   ServerPage.Add('שם משתמש הקיוסק ב-Windows:', False);
   ServerPage.Values[4] := 'kiosk';
 
-  SecretPage := CreateInputQueryPage(ServerPage.ID, 'סיסמת יציאה מהקיוסק',
-    'יציאה מהקיוסק אפשרית רק בלחיצה על F8 ובהקלדת הסיסמה הזו.',
-    'אפשר לשנות אותה אחר כך מלוח הניהול או מכלי הניהול בעמדה. השינוי האחרון קובע.');
-  SecretPage.Add('סיסמת יציאה (6 תווים לפחות):', True);
+  SecretPage := CreateInputQueryPage(ServerPage.ID, 'סיסמה מקומית ליציאה מהקיוסק',
+    'הסיסמה של העמדה הזו. היא עובדת גם בלי שרת. יוצאים מהקיוסק רק ב-F8.',
+    'סיסמת השרת (מלוח הניהול) תעבוד במקביל. אפשר לשנות את הסיסמה המקומית בכלי הניהול בעמדה או בלוח הניהול.');
+  SecretPage.Add('סיסמה מקומית (6 תווים לפחות):', True);
   SecretPage.Add('שוב:', True);
 end;
 
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := False;
+  if (PageID = NumberPage.ID) and not HasConfig then Result := True;
+  if (PageID = ServerPage.ID) and HasConfig then Result := True;
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
-var i: Integer;
+var i, n: Integer;
 begin
   Result := True;
+  if CurPageID = NumberPage.ID then begin
+    n := StrToIntDef(Trim(NumberPage.Values[0]), 0);
+    if (n < 1) or (n > 999) then begin
+      MsgBox('מספר עמדה בין 1 ל-999.', mbError, MB_OK); Result := False; Exit; end;
+  end;
   if CurPageID = ServerPage.ID then
     for i := 0 to 4 do
       if Trim(ServerPage.Values[i]) = '' then begin
@@ -80,20 +107,27 @@ begin
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
-var rc: Integer; params: string;
+var rc: Integer; params: string; summary: AnsiString;
 begin
   if CurStep <> ssPostInstall then Exit;
   // the exit password goes through the environment, not the command line
   SetEnvironmentVariable('KIOSK_EXIT_PASSWORD', SecretPage.Values[0]);
   params := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\station-setup.ps1') + '"' +
-    ' -InstallDir "' + ExpandConstant('{app}') + '"' +
-    ' -Server "' + Trim(ServerPage.Values[0]) + '"' +
-    ' -Station "' + Trim(ServerPage.Values[1]) + '"' +
-    ' -Token "' + Trim(ServerPage.Values[2]) + '"' +
-    ' -CaFingerprint "' + Trim(ServerPage.Values[3]) + '"' +
-    ' -KioskUser "' + Trim(ServerPage.Values[4]) + '"';
+    ' -InstallDir "' + ExpandConstant('{app}') + '"';
+  if HasConfig then
+    params := params + ' -Config "' + ConfigPath + '" -Number ' + IntToStr(StrToIntDef(Trim(NumberPage.Values[0]), 0))
+  else
+    params := params +
+      ' -Server "' + Trim(ServerPage.Values[0]) + '"' +
+      ' -Station "' + Trim(ServerPage.Values[1]) + '"' +
+      ' -Token "' + Trim(ServerPage.Values[2]) + '"' +
+      ' -CaFingerprint "' + Trim(ServerPage.Values[3]) + '"' +
+      ' -KioskUser "' + Trim(ServerPage.Values[4]) + '"';
   if not Exec('powershell.exe', params, '', SW_HIDE, ewWaitUntilTerminated, rc) or (rc <> 0) then
-    MsgBox('ההגדרה נכשלה. פרטים בקובץ kiosk-station-setup.log בתיקיית TEMP.', mbError, MB_OK);
+    MsgBox('ההגדרה נכשלה. הפרטים בקובץ kiosk-station-setup.log שבתיקיית TEMP.' + #13#10 +
+      'סיבות נפוצות: השרת לא זמין, מפתח ההתקנה פג או נוצל, או שה-IP כבר תפוס.', mbError, MB_OK)
+  else if LoadStringFromFile(ExpandConstant('{%TEMP}\kiosk-station-result.txt'), summary) then
+    MsgBox('העמדה מוכנה.' + #13#10 + String(summary) + #13#10 + 'המחשב יופעל מחדש ויעלה ישר לקיוסק.', mbInformation, MB_OK);
   SetEnvironmentVariable('KIOSK_EXIT_PASSWORD', '');
 end;
 

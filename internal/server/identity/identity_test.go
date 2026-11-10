@@ -43,7 +43,7 @@ func enroll(t *testing.T, id *Identity, sid string) (Enrollment, tls.Certificate
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err := id.Enroll(ctx, tok, sid, csr, "10.0.0.9")
+	e, err := id.Enroll(ctx, tok, sid, "", csr, "10.0.0.9")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,26 +69,26 @@ func TestTokenOneTimeAndExpiry(t *testing.T) {
 	st, id := setup(t)
 	tok, _ := id.NewEnrollmentToken(ctx, "LAB-01", nil, "")
 	_, csr, _ := pki.NewStationKey("LAB-01")
-	if _, err := id.Enroll(ctx, tok, "LAB-02", csr, ""); !errors.Is(err, store.ErrBadToken) {
+	if _, err := id.Enroll(ctx, tok, "LAB-02", "", csr, ""); !errors.Is(err, store.ErrBadToken) {
 		t.Fatalf("wrong station accepted: %v", err)
 	}
 	// the failed attempt rolled back, so the token is still unused
-	if _, err := id.Enroll(ctx, tok, "LAB-01", csr, ""); err != nil {
+	if _, err := id.Enroll(ctx, tok, "LAB-01", "", csr, ""); err != nil {
 		t.Fatalf("enroll: %v", err)
 	}
-	if _, err := id.Enroll(ctx, tok, "LAB-01", csr, ""); !errors.Is(err, store.ErrBadToken) {
+	if _, err := id.Enroll(ctx, tok, "LAB-01", "", csr, ""); !errors.Is(err, store.ErrBadToken) {
 		t.Fatalf("token reused: %v", err)
 	}
 	tok2, _ := id.NewEnrollmentToken(ctx, "LAB-01", nil, "")
 	later := st.Now().Add(TokenTTL + time.Minute)
 	st.Now = func() time.Time { return later }
-	if _, err := id.Enroll(ctx, tok2, "", csr, ""); !errors.Is(err, store.ErrBadToken) {
+	if _, err := id.Enroll(ctx, tok2, "", "", csr, ""); !errors.Is(err, store.ErrBadToken) {
 		t.Fatalf("expired token accepted: %v", err)
 	}
 	// lowercase / spaces are forgiven when typing the token
 	st.Now = time.Now
 	tok3, _ := id.NewEnrollmentToken(ctx, "LAB-01", nil, "")
-	if _, err := id.Enroll(ctx, " "+lower(tok3)+" ", "", csr, ""); err != nil {
+	if _, err := id.Enroll(ctx, " "+lower(tok3)+" ", "", "", csr, ""); err != nil {
 		t.Fatalf("normalized token: %v", err)
 	}
 }
@@ -216,5 +216,53 @@ func TestSigningKeysAndRotation(t *testing.T) {
 	}
 	if _, err := protocol.VerifyCommand(ring, s2, "LAB-01", protocol.NewReplayGuard(), now); !errors.Is(err, protocol.ErrUnknownKey) {
 		t.Fatalf("station without new key: %v", err)
+	}
+}
+
+func TestInstallKey(t *testing.T) {
+	st, id := setup(t)
+	key, err := id.NewInstallKey(ctx, "חדר א", 7*24*time.Hour, 2, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, csr, _ := pki.NewStationKey("x")
+	if _, err := id.Enroll(ctx, key, "bad id!", "", csr, ""); !errors.Is(err, store.ErrBadToken) {
+		t.Fatalf("invalid station id: %v", err)
+	}
+	e, err := id.Enroll(ctx, lower(key), "PC-05", "עמדה 5", csr, "")
+	if err != nil || e.StationID != "PC-05" {
+		t.Fatalf("install key: %+v %v", e, err)
+	}
+	st.WithTx(ctx, func(x *store.Tx) error {
+		s, err := x.StationByID("PC-05")
+		if err != nil || s.DisplayName != "עמדה 5" || s.CertFingerprint == "" {
+			t.Fatalf("station created: %+v %v", s, err)
+		}
+		return nil
+	})
+	// reinstall of the same station: allowed, flagged
+	if _, err := id.Enroll(ctx, key, "PC-05", "", csr, ""); err != nil {
+		t.Fatal(err)
+	}
+	// use limit reached (2)
+	if _, err := id.Enroll(ctx, key, "PC-06", "", csr, ""); !errors.Is(err, store.ErrBadToken) {
+		t.Fatalf("use limit: %v", err)
+	}
+	st.WithTx(ctx, func(x *store.Tx) error {
+		ev, _ := x.RecentSecurityEvents(false, 5)
+		if len(ev) == 0 || ev[0].Kind != "station_reenrolled" {
+			t.Fatalf("reinstall not flagged: %+v", ev)
+		}
+		ks, _ := x.ListInstallKeys()
+		if len(ks) != 1 || ks[0].Uses != 2 {
+			t.Fatalf("%+v", ks)
+		}
+		return x.RevokeInstallKey(ks[0].ID)
+	})
+	key2, _ := id.NewInstallKey(ctx, "", time.Hour, 5, nil, "")
+	later := time.Now().Add(2 * time.Hour)
+	st.Now = func() time.Time { return later }
+	if _, err := id.Enroll(ctx, key2, "PC-07", "", csr, ""); !errors.Is(err, store.ErrBadToken) {
+		t.Fatalf("expired key: %v", err)
 	}
 }

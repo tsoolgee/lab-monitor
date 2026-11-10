@@ -89,9 +89,10 @@ func readJSON(w http.ResponseWriter, r *http.Request, max int64, v any) bool {
 
 // EnrollRequest is what the installer sends with the one-time token.
 type EnrollRequest struct {
-	Token     string `json:"token"`
-	StationID string `json:"station_id"`
-	CSRPEM    string `json:"csr_pem"`
+	Token       string `json:"token"` // one-time token or install key
+	StationID   string `json:"station_id"`
+	DisplayName string `json:"display_name,omitempty"` // for a station created by an install key
+	CSRPEM      string `json:"csr_pem"`
 }
 
 // EnrollHandler handles POST /api/v1/enroll (FR-I2).
@@ -109,7 +110,7 @@ func EnrollHandler(id *identity.Identity, lim *Limiter) http.HandlerFunc {
 		if !readJSON(w, r, 16<<10, &req) {
 			return
 		}
-		e, err := id.Enroll(r.Context(), req.Token, req.StationID, []byte(req.CSRPEM), ip(r))
+		e, err := id.Enroll(r.Context(), req.Token, req.StationID, clip(req.DisplayName, 60), []byte(req.CSRPEM), ip(r))
 		if errors.Is(err, store.ErrBadToken) {
 			fail(w, http.StatusForbidden, "bad_token")
 			return

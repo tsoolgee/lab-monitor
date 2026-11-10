@@ -37,6 +37,7 @@ func dataDir() string {
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
   kiosk-service enroll -server HOST:8443 -station ID -token TOKEN -ca-fingerprint SHA256 [-server-name NAME]
+  kiosk-service install -config kiosk-station.json -number N
   kiosk-service set-exit-password -password PW
   kiosk-service autologon            (password from env KIOSK_USER_PASSWORD)
   kiosk-service run
@@ -97,6 +98,30 @@ func main() {
 			startDevPipe(ctx, st)
 		}
 		st.Run(ctx)
+	case "install":
+		// run by the installer with kiosk-station.json from the admin panel:
+		// only the station number is needed. Prints the station ID and static IP.
+		cfgPath := fs.String("config", "kiosk-station.json", "install config from the admin panel")
+		num := fs.Int("number", 0, "station number (1-999)")
+		ipOnly := fs.Bool("ip-only", false, "only print the static IP for this number")
+		fs.Parse(os.Args[2:])
+		c, err := core.LoadInstallConfig(*cfgPath)
+		if err != nil {
+			fail(err)
+		}
+		ip, err := c.IPFor(*num)
+		if err != nil {
+			fail(err)
+		}
+		if *ipOnly {
+			fmt.Println(ip)
+			return
+		}
+		id, err := core.InstallWithConfig(context.Background(), core.Files{Dir: *dir}, c, *num)
+		if err != nil {
+			fail(err)
+		}
+		fmt.Println("enrolled as", id)
 	case "set-exit-password":
 		// run by the installer: the local exit password (F8 on the station). Stored
 		// as a hash only and synced to the server; the newest change (here or in

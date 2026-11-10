@@ -91,6 +91,7 @@ func (a *Admin) AdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE "+p+"apps/{id}", a.authed(PermPolicy, a.deleteApp))
 	mux.HandleFunc("GET "+p+"users/{id}/apps", a.authed(PermView, a.userApps))
 	mux.HandleFunc("PUT "+p+"users/{id}/apps", a.authed(PermUsers, a.setUserApps))
+	a.InstallRoutes(mux)
 	a.RemoteRoutes(mux)
 	a.UpdateRoutes(mux)
 }

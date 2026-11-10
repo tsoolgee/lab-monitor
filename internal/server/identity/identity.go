@@ -203,10 +203,43 @@ type Enrollment struct {
 
 // Enroll consumes a token and signs the station's CSR (FR-I2, FR-I3).
 // wantStation is what the installer was told; it must match the token.
-func (id *Identity) Enroll(ctx context.Context, token, wantStation string, csrPEM []byte, sourceIP string) (Enrollment, error) {
+//
+// token is either a one-time token bound to a station, or an install key (one
+// key, many stations: the installer sends the station ID it was given, and the
+// station is created on the spot with displayName).
+func (id *Identity) Enroll(ctx context.Context, token, wantStation, displayName string, csrPEM []byte, sourceIP string) (Enrollment, error) {
 	var out Enrollment
 	err := id.st.WithTx(ctx, func(t *store.Tx) error {
 		sid, err := t.ConsumeEnrollmentToken(normToken(token))
+		if errors.Is(err, store.ErrBadToken) {
+			// not a one-time token: maybe an install key
+			if !store.ValidStationID(wantStation) {
+				return store.ErrBadToken
+			}
+			keyID, kerr := t.UseInstallKey(normToken(token))
+			if kerr != nil {
+				return kerr
+			}
+			sid = wantStation
+			st, serr := t.StationByID(sid)
+			switch {
+			case errors.Is(serr, store.ErrNotFound):
+				if displayName == "" {
+					displayName = sid
+				}
+				if err := t.CreateStation(sid, displayName, ""); err != nil {
+					return err
+				}
+			case serr != nil:
+				return serr
+			case st.CertFingerprint != "":
+				// reinstall of an existing station: the old certificate stops working now
+				if err := t.AddSecurityEvent(sid, "station_reenrolled", "warning", fmt.Sprintf(`{"install_key":%d}`, keyID)); err != nil {
+					return err
+				}
+			}
+			err = nil
+		}
 		if err != nil {
 			return err
 		}
@@ -235,6 +268,24 @@ func (id *Identity) Enroll(ctx context.Context, token, wantStation string, csrPE
 		})
 	}
 	return out, err
+}
+
+// NewInstallKey creates a key for installing many stations (expires, use-limited).
+func (id *Identity) NewInstallKey(ctx context.Context, label string, ttl time.Duration, maxUses int64, adminID *int64, sourceIP string) (string, error) {
+	key, err := newToken()
+	if err != nil {
+		return "", err
+	}
+	err = id.st.WithTx(ctx, func(t *store.Tx) error {
+		kid, err := t.AddInstallKey(normToken(key), label, t.Now()+int64(ttl/time.Second), maxUses, adminID)
+		if err != nil {
+			return err
+		}
+		_, err = t.Audit(store.ActorAdmin, adminIDStr(adminID), "install_key.create", fmt.Sprintf("install_key:%d", kid),
+			map[string]any{"label": label, "max_uses": maxUses, "days": int(ttl / (24 * time.Hour))}, sourceIP)
+		return err
+	})
+	return key, err
 }
 
 // Renew issues a new certificate to an already authenticated station.

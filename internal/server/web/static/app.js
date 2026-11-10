@@ -473,6 +473,13 @@ loaders.stations = async () => {
       (can("power") ? `<button class="link" data-quar="${esc(s.StationID)}">${s.Status === "Quarantined" ? "שחרור מהסגר" : "הסגר"}</button>` : "") +
       (s.Revoked ? "" : `<button class="link danger" data-revoke="${esc(s.StationID)}">ביטול</button>`)],
   ], sts, "אין עמדות");
+  const keys = await api("GET", "install-keys").catch(() => []);
+  const now = Date.now() / 1000;
+  $("#installkey-table").innerHTML = table([["תיאור", k => esc(k.label || "—")], ["נוצר", k => fmtTime(k.created_at)], ["בתוקף עד", k => fmtTime(k.expires_at)],
+    ["התקנות", k => `${k.uses} / ${k.max_uses}`],
+    ["מצב", k => k.revoked ? '<span class="pill critical">בוטל</span>' : k.expires_at < now ? '<span class="pill">פג</span>' : k.uses >= k.max_uses ? '<span class="pill">נוצל</span>' : '<span class="pill success">פעיל</span>'],
+    ["", k => !k.revoked && k.expires_at >= now ? `<button class="link danger" data-keyrev="${k.id}">ביטול</button>` : ""]], keys, "אין מפתחות התקנה");
+  $$("[data-keyrev]").forEach(b => b.onclick = () => run(() => api("POST", `install-keys/${b.dataset.keyrev}/revoke`), "המפתח בוטל").then(loaders.stations));
   $$("[data-tok]").forEach(b => b.onclick = async () => {
     const r = await run(() => api("POST", `stations/${b.dataset.tok}/token`));
     const cmd = `kiosk-service enroll -server ${location.hostname}:8443 -station ${r.station_id} -token ${r.token} -ca-fingerprint ${r.ca_fingerprint}`;
@@ -496,6 +503,27 @@ loaders.stations = async () => {
     [{ html: "<p>התעודה של העמדה תבוטל מיד והיא לא תוכל להתחבר. כדי להחזיר אותה צריך קוד רישום חדש.</p>" }],
     async () => { await api("POST", `stations/${b.dataset.revoke}/revoke`); toast("בוטלה"); loaders.stations(); }, "ביטול העמדה"));
 };
+$("#btn-install-config").onclick = () => dialog("קובץ הגדרות להתקנת עמדות", [
+  { html: `<p class="muted small">הקובץ מכיל מפתח התקנה. מי שמחזיק אותו יכול לרשום עמדות עד שהמפתח פג או מבוטל, אז שמרו עליו כמו על סיסמה. אפשר לבטל אותו כאן בכל רגע.</p>` },
+  { name: "server", label: "כתובת השרת כפי שהעמדות רואות אותו", value: `${location.hostname}:8443`, required: true, ltr: true },
+  { name: "label", label: "תיאור (למשל: חדר א)", value: "" },
+  { html: `<div class="row2">` },
+  { name: "days", label: "תוקף (ימים)", type: "number", min: 1, value: 7 },
+  { name: "max_uses", label: "מספר התקנות מרבי", type: "number", min: 1, value: 50 },
+  { html: `</div>` },
+  { name: "station_prefix", label: "קידומת למזהה העמדה", value: "PC-", ltr: true, hint: "עמדה 5 תקבל את המזהה PC-05, ויוצג \"עמדה 5\"" },
+  { name: "static_ip", label: "IP פנימי קבוע לפי מספר העמדה", type: "checkbox", value: true },
+  { name: "first_ip", label: "ה-IP של עמדה 1", value: "", ltr: true, placeholder: "192.168.1.101",
+    hint: "עמדה N תקבל את ה-IP הזה + (N-1). ה-Gateway, ה-DNS והמסכה נלקחים מהרשת שהמחשב מחובר אליה. בחרו טווח מחוץ לטווח ה-DHCP של הנתב" },
+], async v => {
+  const body = { server: v.server.trim(), label: v.label, days: +v.days, max_uses: +v.max_uses, station_prefix: v.station_prefix.trim(), static_ip: v.static_ip, first_ip: v.first_ip.trim() };
+  if (body.static_ip && !body.first_ip) throw new Error("הזינו את ה-IP של עמדה 1, או בטלו IP קבוע");
+  const cfg = await api("POST", "install-keys", body);
+  const url = URL.createObjectURL(new Blob([JSON.stringify(cfg, null, 2)], { type: "application/json" }));
+  const a = document.createElement("a"); a.href = url; a.download = "kiosk-station.json"; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  toast("הקובץ ירד — שמרו אותו ליד KioskStation-Setup.exe"); loaders.stations();
+}, "הורדת הקובץ");
 $("#btn-add-station").onclick = () => dialog("עמדה חדשה", [
   { name: "station_id", label: "מזהה (יוצג במסך הנעילה)", required: true, ltr: true, placeholder: "LAB-01" },
   { name: "display_name", label: "שם" }, { name: "group", label: "קבוצת עמדות (למשל חדר)" }],
@@ -711,6 +739,7 @@ $("#btn-upd-check").onclick = () => run(async () => {
     ["", r => `<button class="link" data-dl="${esc(r.version)}">הורדה לשרת</button>`]], rels, "אין גרסאות");
   $$("[data-dl]").forEach(b => b.onclick = () => run(async () => { b.disabled = true; b.textContent = "מוריד…"; await api("POST", "updates/download", { version: b.dataset.dl }); }, "הורד ונבדק").then(loaders.updates).catch(() => { b.disabled = false; b.textContent = "הורדה לשרת"; }));
 });
+Object.assign(ERRORS, { bad_server: "כתובת שרת לא תקינה (למשל 192.168.1.10:8443)", bad_ip: "IP לא תקין", bad_prefix: "קידומת לא תקינה (אותיות באנגלית, ספרות, - ו-_)" });
 Object.assign(ERRORS, { bad_app_path: "נתיב לא תקין: צריך נתיב מלא לקובץ EXE בתוך Program Files או Windows" });
 Object.assign(ERRORS, { github_error: "החיבור ל-GitHub נכשל (טוקן?)", download_failed: "ההורדה או הבדיקה נכשלו", not_downloaded: "הגרסה לא הורדה לשרת", bad_version: "גרסה לא תקינה" });
 

@@ -455,3 +455,43 @@ func TestUpdateFromServerAndRollback(t *testing.T) {
 		t.Fatal("rollback did not restore the old exe")
 	}
 }
+
+func TestInstallFromConfigFile(t *testing.T) {
+	s, f, db := setup(t)
+	ctx := context.Background()
+	key, _ := s.id.NewInstallKey(ctx, "test", time.Hour, 10, nil, "")
+	fp := sha256.Sum256(s.id.CA.DER)
+	cfgJSON, _ := json.Marshal(map[string]any{"server": s.addr, "ca_fingerprint": hex.EncodeToString(fp[:]), "install_key": key,
+		"station_prefix": "PC-", "static_ip": map[string]any{"enabled": true, "first": "192.168.1.101"}})
+	path := filepath.Join(t.TempDir(), "kiosk-station.json")
+	os.WriteFile(path, cfgJSON, 0o600)
+	c, err := LoadInstallConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ip, _ := c.IPFor(5); ip != "192.168.1.105" {
+		t.Fatalf("ip %s", ip)
+	}
+	if _, err := c.IPFor(200); err == nil {
+		t.Fatal("ip outside the subnet accepted")
+	}
+	id, err := InstallWithConfig(ctx, f, c, 5)
+	if err != nil || id != "PC-05" {
+		t.Fatalf("%s %v", id, err)
+	}
+	db.WithTx(ctx, func(x *store.Tx) error {
+		st, _ := x.StationByID("PC-05")
+		if st.DisplayName != "עמדה 5" || st.CertFingerprint == "" {
+			t.Fatalf("%+v", st)
+		}
+		return nil
+	})
+	st, _ := run(t, f)
+	eventually(t, "online", func() bool { return st.Snapshot().Mode == ModeOnline && st.StationID() == "PC-05" })
+	bad := strings.Replace(string(cfgJSON), hex.EncodeToString(fp[:]), strings.Repeat("0", 64), 1)
+	os.WriteFile(path, []byte(bad), 0o600)
+	c2, _ := LoadInstallConfig(path)
+	if _, err := InstallWithConfig(ctx, Files{Dir: t.TempDir()}, c2, 6); err == nil {
+		t.Fatal("wrong CA fingerprint accepted")
+	}
+}

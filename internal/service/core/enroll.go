@@ -55,9 +55,10 @@ func FetchCA(ctx context.Context, server, wantFingerprint string) ([]byte, error
 }
 
 type enrollReq struct {
-	Token     string `json:"token"`
-	StationID string `json:"station_id"`
-	CSRPEM    string `json:"csr_pem"`
+	Token       string `json:"token"`
+	StationID   string `json:"station_id"`
+	DisplayName string `json:"display_name,omitempty"`
+	CSRPEM      string `json:"csr_pem"`
 }
 
 type enrollment struct {
@@ -69,6 +70,12 @@ type enrollment struct {
 
 // Enroll registers this station with a one-time token (FR-I2) and saves the identity.
 func Enroll(ctx context.Context, files Files, cfg Config, caPEM []byte, token string) error {
+	return EnrollNamed(ctx, files, cfg, caPEM, token, "")
+}
+
+// EnrollNamed is Enroll with a display name (used with install keys: the
+// server creates the station as "עמדה N").
+func EnrollNamed(ctx context.Context, files Files, cfg Config, caPEM []byte, token, displayName string) error {
 	keyPEM, csrPEM, err := pki.NewStationKey(cfg.StationID)
 	if err != nil {
 		return err
@@ -81,7 +88,7 @@ func Enroll(ctx context.Context, files Files, cfg Config, caPEM []byte, token st
 		DialContext: func(ctx context.Context, n, _ string) (net.Conn, error) {
 			return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, n, cfg.Server)
 		}}}
-	body, _ := json.Marshal(enrollReq{Token: token, StationID: cfg.StationID, CSRPEM: string(csrPEM)})
+	body, _ := json.Marshal(enrollReq{Token: token, StationID: cfg.StationID, DisplayName: displayName, CSRPEM: string(csrPEM)})
 	req, _ := http.NewRequestWithContext(ctx, "POST", "https://"+cfg.serverName()+"/api/v1/enroll", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := cl.Do(req)

@@ -218,6 +218,19 @@ CREATE TABLE IF NOT EXISTS enrollment_tokens (
   used_at    INTEGER
 );
 
+-- install keys: one key for many station installs (expires, use limit, revocable)
+CREATE TABLE IF NOT EXISTS install_keys (
+  id         INTEGER PRIMARY KEY,
+  key_hash   TEXT UNIQUE NOT NULL,
+  label      TEXT NOT NULL DEFAULT '',
+  created_by INTEGER,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  max_uses   INTEGER NOT NULL,
+  uses       INTEGER NOT NULL DEFAULT 0,
+  revoked    INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS proxy_logs (
   id         INTEGER PRIMARY KEY,
   station_id TEXT NOT NULL,
