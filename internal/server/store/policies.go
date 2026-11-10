@@ -203,3 +203,21 @@ func (t *Tx) ListRoleGroups() ([]RoleGroup, error) {
 	}
 	return out, rows.Err()
 }
+
+// ListAssignments returns every assignment.
+func (t *Tx) ListAssignments() ([]Assignment, error) {
+	rows, err := t.query(`SELECT id, target_type, target_id, policy_id, priority FROM policy_assignments ORDER BY target_type, target_id, priority`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Assignment{}
+	for rows.Next() {
+		var a Assignment
+		if err := rows.Scan(&a.ID, &a.TargetType, &a.TargetID, &a.PolicyID, &a.Priority); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}

@@ -1,1 +1,162 @@
-<!doctype html><meta charset="utf-8"><title>Kiosk</title><p>לוח הניהול בבנייה (T-07)</p>
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ניהול חדר מחשבים</title>
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<div id="login" class="login hidden">
+  <form id="login-form" class="card narrow" autocomplete="on">
+    <h1>ניהול חדר מחשבים</h1>
+    <div id="login-step-pw">
+      <label>שם משתמש<input name="username" autocomplete="username" required></label>
+      <label>סיסמה<input name="password" type="password" autocomplete="current-password" required></label>
+    </div>
+    <div id="login-step-enroll" class="hidden">
+      <p>זו הכניסה הראשונה שלך. פתח אפליקציית אימות (Google Authenticator, Microsoft Authenticator וכדומה), בחר <b>הוסף חשבון ← הזן מפתח הגדרה</b>, והקלד את המפתח הזה:</p>
+      <p class="secret" id="enroll-secret" dir="ltr"></p>
+      <p class="muted small">סוג: לפי זמן · 6 ספרות · 30 שניות</p>
+    </div>
+    <div id="login-step-totp" class="hidden">
+      <label>קוד מהאפליקציה (6 ספרות)<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" dir="ltr"></label>
+    </div>
+    <p id="login-error" class="error" role="alert"></p>
+    <button type="submit" class="primary">כניסה</button>
+  </form>
+</div>
+
+<div id="app" class="hidden">
+  <header class="top">
+    <strong class="brand">ניהול חדר מחשבים</strong>
+    <nav id="tabs">
+      <button data-tab="overview" class="tab active">עמדות</button>
+      <button data-tab="users" class="tab" data-perm="view">משתמשים</button>
+      <button data-tab="stations" class="tab" data-perm="stations">רישום עמדות</button>
+      <button data-tab="policies" class="tab">מדיניות</button>
+      <button data-tab="settings" class="tab">הגדרות</button>
+      <button data-tab="alerts" class="tab">התראות <span id="alert-count" class="badge hidden"></span></button>
+      <button data-tab="audit" class="tab" data-perm="audit">יומן</button>
+      <button data-tab="admins" class="tab" data-perm="admins">מנהלים</button>
+    </nav>
+    <span class="who"><span id="who"></span> <span id="live" class="dot" title="עדכון חי"></span>
+      <button id="btn-mypw" class="link">החלפת סיסמה</button>
+      <button id="btn-logout" class="link">יציאה</button></span>
+  </header>
+  <main>
+    <section id="tab-overview" class="tabpane">
+      <div class="toolbar">
+        <label class="check"><input type="checkbox" id="sel-all"> בחר הכל</label>
+        <span id="sel-count" class="muted"></span>
+        <span class="spacer"></span>
+        <button data-cmd="LockStation">נעילה</button>
+        <button data-cmd="UnlockStation">שחרור נעילה</button>
+        <button data-cmd="ForceLogoff">ניתוק משתמש</button>
+        <button data-cmd="SendMessage">הודעה</button>
+        <button data-cmd="Screenshot">צילום מסך</button>
+        <button data-cmd="SyncPolicy">סנכרון מדיניות</button>
+        <button data-cmd="EnterMaintenance" data-perm="power">מצב תחזוקה</button>
+        <button data-cmd="ExitMaintenance" data-perm="power">סיום תחזוקה</button>
+        <button data-cmd="RebootHost" data-perm="power" class="danger">הפעלה מחדש</button>
+        <button data-cmd="ShutdownHost" data-perm="power" class="danger">כיבוי</button>
+      </div>
+      <div id="station-grid" class="grid"></div>
+      <h3>סשנים פתוחים</h3>
+      <div id="session-table"></div>
+      <h3>פקודות אחרונות</h3>
+      <div id="command-table"></div>
+    </section>
+
+    <section id="tab-users" class="tabpane hidden">
+      <div class="toolbar">
+        <input id="user-search" type="search" placeholder="חיפוש לפי שם או ת.ז.">
+        <span class="spacer"></span>
+        <button id="btn-add-user" class="primary" data-perm="users">משתמש חדש</button>
+        <button id="btn-add-group" data-perm="policy">קבוצה חדשה</button>
+      </div>
+      <div id="user-table"></div>
+    </section>
+
+    <section id="tab-stations" class="tabpane hidden">
+      <div class="toolbar">
+        <span class="muted">כדי לחבר עמדה: יוצרים אותה כאן, מפיקים קוד רישום חד-פעמי ומקלידים אותו בהתקנה בעמדה.</span>
+        <span class="spacer"></span>
+        <button id="btn-add-station" class="primary">עמדה חדשה</button>
+      </div>
+      <div id="station-table"></div>
+    </section>
+
+    <section id="tab-policies" class="tabpane hidden">
+      <div class="cols">
+        <div>
+          <div class="toolbar"><h3>מדיניות</h3><span class="spacer"></span><button id="btn-add-policy" class="primary" data-perm="policy">מדיניות חדשה</button></div>
+          <div id="policy-table"></div>
+          <div class="toolbar"><h3>שיוכים</h3><span class="spacer"></span><button id="btn-add-assign" data-perm="policy">שיוך חדש</button></div>
+          <div id="assign-table"></div>
+        </div>
+        <div>
+          <h3>תצוגה מקדימה של המדיניות האפקטיבית</h3>
+          <div class="toolbar">
+            <select id="pv-station"></select>
+            <select id="pv-user"><option value="">(בלי משתמש)</option></select>
+            <button id="btn-preview">הצג</button>
+          </div>
+          <pre id="preview" class="code" dir="ltr"></pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-settings" class="tabpane hidden">
+      <div class="cols">
+        <div class="card">
+          <h3>מתגים</h3>
+          <div id="feature-list"></div>
+        </div>
+        <div class="card">
+          <h3>הגדרות</h3>
+          <div id="setting-list"></div>
+          <button id="btn-save-settings" class="primary" data-perm="settings">שמירה</button>
+        </div>
+        <div class="card" data-perm="exit_password">
+          <h3>סיסמת יציאה מהקיוסק</h3>
+          <p class="muted small">העמדה מקבלת את הסיסמה בכל עלייה ובכל רענון. גם מי שמחזיק בסיסמה הנוכחית יכול לשנות אותה מכלי הניהול שבעמדה. הקובע הוא השינוי האחרון.</p>
+          <form id="exit-form">
+            <label>חלה על<select name="scope" id="exit-scope"></select></label>
+            <label>סיסמה חדשה<input name="password" type="password" minlength="6" required autocomplete="new-password"></label>
+            <button class="primary">שמירה</button>
+          </form>
+          <div id="exit-table"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-alerts" class="tabpane hidden">
+      <div class="toolbar"><label class="check"><input type="checkbox" id="alerts-all"> הצג גם שטופלו</label></div>
+      <div id="alert-table"></div>
+    </section>
+
+    <section id="tab-audit" class="tabpane hidden">
+      <div class="toolbar"><button id="btn-verify">בדיקת שלמות היומן והיתרות</button><span id="verify-result"></span><span class="spacer"></span><button id="btn-audit-more">טען עוד</button></div>
+      <div id="audit-table"></div>
+    </section>
+
+    <section id="tab-admins" class="tabpane hidden">
+      <div class="toolbar"><span class="spacer"></span><button id="btn-add-admin" class="primary">מנהל חדש</button></div>
+      <div id="admin-table"></div>
+    </section>
+  </main>
+</div>
+
+<dialog id="dlg">
+  <form method="dialog" id="dlg-form">
+    <h3 id="dlg-title"></h3>
+    <div id="dlg-body"></div>
+    <p id="dlg-error" class="error" role="alert"></p>
+    <div class="actions"><button value="ok" class="primary" id="dlg-ok">אישור</button><button type="button" id="dlg-cancel">ביטול</button></div>
+  </form>
+</dialog>
+<div id="toast" class="toast hidden" role="status"></div>
+</body>
+</html>

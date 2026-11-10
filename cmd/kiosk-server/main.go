@@ -32,6 +32,7 @@ func main() {
 	hosts := flag.String("hosts", "", "comma-separated names/IPs for the server certificate (default: auto)")
 	createAdmin := flag.String("create-admin", "", "create the first SuperAdmin with this username and exit")
 	version := flag.Bool("version", false, "print version and exit")
+	devHTTP := flag.String("dev-http", "", "development only: also serve the admin panel over plain HTTP on this loopback address (e.g. 127.0.0.1:8080)")
 	flag.Parse()
 
 	if *version {
@@ -50,7 +51,7 @@ func main() {
 	lg, closeLog := openLog(*dataDir)
 	defer closeLog()
 	panel, _ := fs.Sub(web.Files, "static")
-	cfg := app.Config{DataDir: *dataDir, Listen: *listen, Panel: panel, Log: lg}
+	cfg := app.Config{DataDir: *dataDir, Listen: *listen, Panel: panel, Log: lg, DevHTTP: *devHTTP}
 	if *hosts != "" {
 		for _, h := range strings.Split(*hosts, ",") {
 			if h = strings.TrimSpace(h); h != "" {

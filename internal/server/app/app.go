@@ -34,6 +34,9 @@ type Config struct {
 	Hosts   []string // names/IPs in the server certificate; empty = auto
 	// Panel is the web admin panel (static files). nil = API only.
 	Panel fs.FS
+	// DevHTTP serves the admin panel over plain HTTP on a loopback address, for
+	// development only (cookies lose the Secure flag there). "" = off.
+	DevHTTP string
 	// Listener overrides Listen (tests).
 	Listener net.Listener
 	// Ready is called with the bound address once serving.
@@ -154,6 +157,22 @@ func Run(ctx context.Context, cfg Config) error {
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(tln) }()
+	if cfg.DevHTTP != "" {
+		host, _, err := net.SplitHostPort(cfg.DevHTTP)
+		if ip := net.ParseIP(host); err != nil || ip == nil || !ip.IsLoopback() {
+			return fmt.Errorf("-dev-http must be a loopback address like 127.0.0.1:8080")
+		}
+		devAdm := httpapi.NewAdmin(st, id, h, acct)
+		devAdm.SecureCookies = false
+		devMux := http.NewServeMux()
+		devAdm.AdminRoutes(devMux)
+		if cfg.Panel != nil {
+			devMux.Handle("GET /", http.FileServerFS(cfg.Panel))
+		}
+		dev := &http.Server{Addr: cfg.DevHTTP, Handler: securityHeaders(devMux), ReadHeaderTimeout: 10 * time.Second}
+		go func() { lg.Printf("DEV: admin panel on http://%s (loopback only)", cfg.DevHTTP); lg.Print(dev.ListenAndServe()) }()
+		defer dev.Close()
+	}
 	if err := st.WithTx(ctx, func(t *store.Tx) error {
 		_, err := t.Audit(store.ActorSystem, "", "server.start", "", map[string]any{"version": Version, "hosts": hosts}, "")
 		return err

@@ -63,6 +63,7 @@ func (a *Admin) AdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+p+"policies", a.authed(PermPolicy, a.createPolicy))
 	mux.HandleFunc("PUT "+p+"policies/{id}", a.authed(PermPolicy, a.updatePolicy))
 	mux.HandleFunc("POST "+p+"policies/{id}/rollback", a.authed(PermPolicy, a.rollbackPolicy))
+	mux.HandleFunc("GET "+p+"assignments", a.authed(PermView, a.listAssignments))
 	mux.HandleFunc("POST "+p+"assignments", a.authed(PermPolicy, a.assign))
 	mux.HandleFunc("DELETE "+p+"assignments", a.authed(PermPolicy, a.unassign))
 	mux.HandleFunc("GET "+p+"policy-preview", a.authed(PermView, a.previewPolicy))
@@ -776,6 +777,10 @@ func (a *Admin) assign(w http.ResponseWriter, r *http.Request, s *Session) {
 		return nil, s.audit(t, "policy.assign", req.TargetType+":"+req.TargetID, req)
 	})
 	a.Hub.RefreshPolicy("")
+}
+
+func (a *Admin) listAssignments(w http.ResponseWriter, r *http.Request, s *Session) {
+	a.tx(w, r, func(t *store.Tx) (any, error) { return t.ListAssignments() })
 }
 
 func (a *Admin) unassign(w http.ResponseWriter, r *http.Request, s *Session) {
