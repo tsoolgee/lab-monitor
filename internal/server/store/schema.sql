@@ -73,7 +73,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   end_reason     TEXT,                   -- logout|time_expired|admin_forced|station_offline|crash|policy_violation
   seconds_used   INTEGER NOT NULL DEFAULT 0,  -- billable seconds
   lobby_seconds  INTEGER NOT NULL DEFAULT 0,
-  cost_agorot    INTEGER NOT NULL DEFAULT 0
+  cost_agorot    INTEGER NOT NULL DEFAULT 0,
+  offline_reported INTEGER NOT NULL DEFAULT 0   -- GRACE-mode usage report accepted (once)
 );
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id, started_at);
 CREATE INDEX IF NOT EXISTS sessions_open ON sessions(state) WHERE state <> 'closed';
@@ -92,6 +93,16 @@ CREATE TABLE IF NOT EXISTS ledger (
   created_at     INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ledger_user ON ledger(user_id, created_at);
+
+-- billable seconds per charge tick; quota windows (day/week/month) sum this (works with billing off too)
+CREATE TABLE IF NOT EXISTS usage_log (
+  id         INTEGER PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id),
+  session_id TEXT NOT NULL,
+  ts         INTEGER NOT NULL,           -- end of the charged interval
+  seconds    INTEGER NOT NULL CHECK (seconds > 0)
+);
+CREATE INDEX IF NOT EXISTS usage_user_ts ON usage_log(user_id, ts);
 
 CREATE TABLE IF NOT EXISTS policies (
   id          INTEGER PRIMARY KEY,

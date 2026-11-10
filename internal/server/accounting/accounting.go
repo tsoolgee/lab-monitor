@@ -1,0 +1,629 @@
+// Package accounting is the server-side authority for sessions, time, credit
+// and quotas (spec FR-ACC1..5, FR-K5, decision 8 in PLAN-v2.md).
+//
+// The station only reports; the server opens and closes sessions, charges from
+// verified heartbeats, and tells the station how many seconds are left.
+//
+// Charging model:
+//   - each heartbeat charges the seconds since last_charge_at (Tick);
+//   - lobby (personal area) time is not billable unless lobby_counts_time is on;
+//   - time billing takes seconds from remaining_time_sec, credit billing takes
+//     price_per_minute from credit_agorot (sub-agora remainders carry over, so
+//     the total never drifts); either can be switched off;
+//   - quotas (daily/weekly/monthly/total) count billable seconds in usage_log in
+//     the configured timezone, independent of billing;
+//   - when the allowance hits zero the session ends with time_expired;
+//   - a station that stops sending heartbeats has its session closed at the
+//     last verified heartbeat (+ session_grace_sec), never later (FR-ACC2).
+package accounting
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"math"
+	"time"
+	_ "time/tzdata" // quota windows need zone data on Windows
+
+	"lab-monitor/internal/server/passwd"
+	"lab-monitor/internal/server/store"
+)
+
+// Unlimited is returned as the allowance when nothing limits the session.
+const Unlimited int64 = math.MaxInt32
+
+// Login failure codes (shown to the user by the Shell; never reveal which part was wrong).
+var (
+	ErrBadCredentials = errors.New("bad_credentials")
+	ErrLocked         = errors.New("locked")
+	ErrInactive       = errors.New("inactive")
+	ErrNotYetValid    = errors.New("not_yet_valid")
+	ErrExpired        = errors.New("expired")
+	ErrNoTime         = errors.New("no_time")
+	ErrQuota          = errors.New("quota_exceeded")
+	ErrConcurrent     = errors.New("already_logged_in")
+	ErrStationBlocked = errors.New("station_unavailable")
+	ErrSessionClosed  = errors.New("session_closed")
+	ErrWrongStation   = errors.New("session belongs to another station")
+)
+
+// Engine runs accounting on top of the store.
+type Engine struct {
+	st *store.Store
+}
+
+func New(st *store.Store) *Engine { return &Engine{st: st} }
+
+// cfg is the settings snapshot one transaction works with.
+type cfg struct {
+	timeBilling, creditBilling, quotas, lobby, lobbyCounts, lockout bool
+	price, maxFails, lockSec, grace, offlineAfter                   int64
+	concurrent                                                      string
+	loc                                                             *time.Location
+	weekStart                                                       time.Weekday
+}
+
+func loadCfg(t *store.Tx) (cfg, error) {
+	var c cfg
+	f, err := t.Features()
+	if err != nil {
+		return c, err
+	}
+	c.timeBilling, c.creditBilling, c.quotas = f[store.FeatTimeBilling], f[store.FeatCreditBilling], f[store.FeatQuotas]
+	c.lobby, c.lobbyCounts, c.lockout = f[store.FeatLobby], f[store.FeatLobbyCountsTime], f[store.FeatUserLoginLockout]
+	ints := []struct {
+		k string
+		p *int64
+	}{{store.SetPricePerMinuteAgorot, &c.price}, {store.SetUserMaxFails, &c.maxFails}, {store.SetUserLockSec, &c.lockSec},
+		{store.SetSessionGraceSec, &c.grace}, {store.SetOfflineAfterSec, &c.offlineAfter}}
+	for _, i := range ints {
+		if *i.p, err = t.SettingInt(i.k); err != nil {
+			return c, err
+		}
+	}
+	if c.concurrent, err = t.Setting(store.SetConcurrentPolicy); err != nil {
+		return c, err
+	}
+	tz, err := t.Setting(store.SetTimezone)
+	if err != nil {
+		return c, err
+	}
+	if c.loc, err = time.LoadLocation(tz); err != nil {
+		c.loc = time.UTC
+	}
+	ws, err := t.SettingInt(store.SetWeekStartsOn)
+	if err != nil {
+		return c, err
+	}
+	c.weekStart = time.Weekday(ws % 7)
+	return c, nil
+}
+
+func newSessionID() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// Quota is one quota's state.
+type Quota struct {
+	Kind      string `json:"kind"` // daily|weekly|monthly|total
+	LimitSec  int64  `json:"limit_sec"`
+	UsedSec   int64  `json:"used_sec"`
+	ResetsAt  int64  `json:"resets_at,omitempty"` // 0 for total
+	LeftSec   int64  `json:"left_sec"`
+}
+
+// windows returns the start/end of the day, week and month containing now.
+func windows(c cfg, now int64) (dayS, dayE, weekS, weekE, monS, monE int64) {
+	tm := time.Unix(now, 0).In(c.loc)
+	d := time.Date(tm.Year(), tm.Month(), tm.Day(), 0, 0, 0, 0, c.loc)
+	back := (int(tm.Weekday()) - int(c.weekStart) + 7) % 7
+	w := d.AddDate(0, 0, -back)
+	m := time.Date(tm.Year(), tm.Month(), 1, 0, 0, 0, 0, c.loc)
+	return d.Unix(), d.AddDate(0, 0, 1).Unix(), w.Unix(), w.AddDate(0, 0, 7).Unix(), m.Unix(), m.AddDate(0, 1, 0).Unix()
+}
+
+func quotas(t *store.Tx, c cfg, u store.User, now int64) ([]Quota, error) {
+	dS, dE, wS, wE, mS, mE := windows(c, now)
+	defs := []struct {
+		kind     string
+		lim      *int64
+		from, to int64
+	}{{"daily", u.QuotaDaily, dS, dE}, {"weekly", u.QuotaWeekly, wS, wE}, {"monthly", u.QuotaMonthly, mS, mE}, {"total", u.QuotaTotal, 0, 0}}
+	var out []Quota
+	for _, d := range defs {
+		if d.lim == nil {
+			continue
+		}
+		used, err := t.UsageBetween(u.ID, d.from, 0)
+		if err != nil {
+			return nil, err
+		}
+		q := Quota{Kind: d.kind, LimitSec: *d.lim, UsedSec: used, ResetsAt: d.to, LeftSec: max(0, *d.lim-used)}
+		out = append(out, q)
+	}
+	return out, nil
+}
+
+// allowance is how many more billable seconds the user may use now.
+func allowance(t *store.Tx, c cfg, u store.User, now int64) (int64, []Quota, error) {
+	left := Unlimited
+	if c.timeBilling {
+		left = min(left, u.RemainingTimeSec)
+	}
+	if c.creditBilling && c.price > 0 {
+		left = min(left, u.CreditAgorot*60/c.price)
+	}
+	var qs []Quota
+	if c.quotas {
+		var err error
+		if qs, err = quotas(t, c, u, now); err != nil {
+			return 0, nil, err
+		}
+		for _, q := range qs {
+			left = min(left, q.LeftSec)
+		}
+	}
+	return left, qs, nil
+}
+
+// LoginResult is returned to the station after good credentials.
+type LoginResult struct {
+	SessionID   string  `json:"session_id"`
+	UserID      int64   `json:"user_id"`
+	DisplayName string  `json:"display_name"`
+	Lobby       bool    `json:"lobby"`         // show the personal area first
+	AllowedSec  int64   `json:"allowed_sec"`   // billable seconds left
+	TimeSec     int64   `json:"time_sec"`      // balances, for the personal area
+	CreditAg    int64   `json:"credit_agorot"`
+	Quotas      []Quota `json:"quotas,omitempty"`
+}
+
+// Login checks credentials and account state and opens a session (lobby or active).
+func (e *Engine) Login(ctx context.Context, nationalID, password, stationID, sourceIP string) (LoginResult, error) {
+	var res LoginResult
+	var failErr error
+	err := e.st.WithTx(ctx, func(t *store.Tx) error {
+		c, err := loadCfg(t)
+		if err != nil {
+			return err
+		}
+		now := t.Now()
+		st, err := t.StationByID(stationID)
+		if err != nil {
+			return err
+		}
+		if st.Revoked || st.Status == store.StationQuarantined || (st.MaintenanceUntil != nil && *st.MaintenanceUntil > now) {
+			failErr = ErrStationBlocked
+			return nil
+		}
+		u, err := t.UserByNationalID(nationalID)
+		if errors.Is(err, store.ErrNotFound) {
+			passwd.Verify(password, "") // equal timing for unknown users
+			failErr = ErrBadCredentials
+			_, err = t.Audit(store.ActorUser, store.NormalizeNationalID(nationalID), "login.failed", "station:"+stationID, map[string]string{"why": "unknown_user"}, sourceIP)
+			return err
+		}
+		if err != nil {
+			return err
+		}
+		if u.LockedUntil != nil && *u.LockedUntil > now {
+			failErr = ErrLocked
+			return nil
+		}
+		if !passwd.Verify(password, u.PasswordHash) {
+			failErr = ErrBadCredentials
+			if c.lockout {
+				if _, err := t.RecordLoginFailure(u.ID, c.maxFails, c.lockSec); err != nil {
+					return err
+				}
+			}
+			_, err = t.Audit(store.ActorUser, fmt.Sprint(u.ID), "login.failed", "station:"+stationID, map[string]string{"why": "password"}, sourceIP)
+			return err
+		}
+		if ok, why := u.CanLogIn(now); !ok {
+			failErr = map[string]error{"inactive": ErrInactive, "locked": ErrLocked, "not_yet_valid": ErrNotYetValid, "expired": ErrExpired}[why]
+			return nil
+		}
+		if err := t.ResetLoginFailures(u.ID); err != nil {
+			return err
+		}
+		left, qs, err := allowance(t, c, u, now)
+		if err != nil {
+			return err
+		}
+		if left <= 0 {
+			failErr = ErrNoTime
+			for _, q := range qs {
+				if q.LeftSec == 0 {
+					failErr = ErrQuota
+				}
+			}
+			return nil
+		}
+		// a session still open on this station is a leftover from a crash (FR-ACC5)
+		olds, err := t.OpenSessionsForStation(stationID)
+		if err != nil {
+			return err
+		}
+		for _, s := range olds {
+			if err := e.close(t, c, s, store.EndCrash, s.LastSeenAt, "system", ""); err != nil {
+				return err
+			}
+		}
+		open, err := t.OpenSessionsForUser(u.ID)
+		if err != nil {
+			return err
+		}
+		if int64(len(open)) >= u.MaxConcurrent {
+			if c.concurrent != "takeover" {
+				failErr = ErrConcurrent
+				return nil
+			}
+			for _, s := range open[:int64(len(open))-u.MaxConcurrent+1] {
+				if err := e.close(t, c, s, store.EndReplaced, now, "system", ""); err != nil {
+					return err
+				}
+			}
+		}
+		s := store.Session{SessionID: newSessionID(), UserID: u.ID, StationID: stationID, StartedAt: now, LastSeenAt: now}
+		if c.lobby {
+			s.State = store.SessLobby
+			if c.lobbyCounts {
+				s.LastChargeAt = &now
+			}
+		} else {
+			s.State, s.EnteredAt, s.LastChargeAt = store.SessActive, &now, &now
+		}
+		if err := t.InsertSession(s); err != nil {
+			return err
+		}
+		if _, err := t.Audit(store.ActorUser, fmt.Sprint(u.ID), "session.start", "station:"+stationID, map[string]string{"session": s.SessionID, "state": s.State}, sourceIP); err != nil {
+			return err
+		}
+		res = LoginResult{SessionID: s.SessionID, UserID: u.ID, DisplayName: u.DisplayName, Lobby: c.lobby,
+			AllowedSec: left, TimeSec: u.RemainingTimeSec, CreditAg: u.CreditAgorot, Quotas: qs}
+		return nil
+	})
+	if err != nil {
+		return LoginResult{}, err
+	}
+	return res, failErr
+}
+
+func (e *Engine) mustOpen(t *store.Tx, sessionID, stationID string) (store.Session, error) {
+	s, err := t.SessionByID(sessionID)
+	if err != nil {
+		return s, err
+	}
+	if s.StationID != stationID {
+		return s, ErrWrongStation
+	}
+	if s.State == store.SessClosed {
+		return s, ErrSessionClosed
+	}
+	return s, nil
+}
+
+// Enter moves the session from the personal area to the computer.
+func (e *Engine) Enter(ctx context.Context, sessionID, stationID string) (TickResult, error) {
+	var r TickResult
+	err := e.st.WithTx(ctx, func(t *store.Tx) error {
+		c, err := loadCfg(t)
+		if err != nil {
+			return err
+		}
+		s, err := e.mustOpen(t, sessionID, stationID)
+		if err != nil {
+			return err
+		}
+		if s.State == store.SessLobby {
+			now := t.Now()
+			if r, err = e.charge(t, c, &s, now); err != nil {
+				return err
+			}
+			if r.Ended {
+				return nil
+			}
+			s.LobbySeconds = now - s.StartedAt
+			s.State, s.EnteredAt, s.LastChargeAt = store.SessActive, &now, &now
+			if err := t.SaveSession(s); err != nil {
+				return err
+			}
+		}
+		r, err = e.charge(t, c, &s, t.Now())
+		return err
+	})
+	return r, err
+}
+
+// TickResult tells the station what to do after a heartbeat.
+type TickResult struct {
+	AllowedSec int64  `json:"allowed_sec"` // seconds left; the service locks at 0 even if the Shell is dead
+	Ended      bool   `json:"ended"`
+	EndReason  string `json:"end_reason,omitempty"`
+}
+
+// Tick charges an open session from a verified heartbeat.
+func (e *Engine) Tick(ctx context.Context, sessionID, stationID string) (TickResult, error) {
+	var r TickResult
+	err := e.st.WithTx(ctx, func(t *store.Tx) error {
+		c, err := loadCfg(t)
+		if err != nil {
+			return err
+		}
+		s, err := e.mustOpen(t, sessionID, stationID)
+		if err != nil {
+			return err
+		}
+		now := t.Now()
+		// heartbeats stopped for longer than the offline threshold: the session
+		// already ended at the last verified heartbeat, even if the sweeper hasn't run
+		if now-s.LastSeenAt > c.offlineAfter {
+			if err := e.close(t, c, s, store.EndStationOffline, s.LastSeenAt+c.grace, "system", ""); err != nil {
+				return err
+			}
+			r = TickResult{Ended: true, EndReason: store.EndStationOffline}
+			return nil
+		}
+		r, err = e.charge(t, c, &s, now)
+		return err
+	})
+	return r, err
+}
+
+// charge bills s up to `to`, updates last_seen, and ends it if the allowance is used up.
+func (e *Engine) charge(t *store.Tx, c cfg, s *store.Session, to int64) (TickResult, error) {
+	if to > s.LastSeenAt {
+		s.LastSeenAt = to
+	}
+	billable := s.State == store.SessActive || (s.State == store.SessLobby && c.lobbyCounts)
+	if billable && s.LastChargeAt != nil && to > *s.LastChargeAt {
+		want := to - *s.LastChargeAt
+		u, err := t.UserByID(s.UserID)
+		if err != nil {
+			return TickResult{}, err
+		}
+		left, _, err := allowance(t, c, u, to)
+		if err != nil {
+			return TickResult{}, err
+		}
+		secs := min(want, left)
+		if secs > 0 {
+			var wantSec, wantAg int64
+			if c.timeBilling {
+				wantSec = secs
+			}
+			if c.creditBilling && c.price > 0 {
+				// total cost so far, rounded down; charge only the difference
+				wantAg = (s.SecondsUsed+secs)*c.price/60 - s.CostAgorot
+			}
+			_, tookAg, err := t.ChargeUpTo(s.UserID, s.SessionID, wantSec, wantAg, "")
+			if err != nil {
+				return TickResult{}, err
+			}
+			s.CostAgorot += tookAg
+			s.SecondsUsed += secs
+			if err := t.AddUsage(s.UserID, s.SessionID, to, secs); err != nil {
+				return TickResult{}, err
+			}
+		}
+		s.LastChargeAt = &to
+	}
+	u, err := t.UserByID(s.UserID)
+	if err != nil {
+		return TickResult{}, err
+	}
+	left, _, err := allowance(t, c, u, to)
+	if err != nil {
+		return TickResult{}, err
+	}
+	if billable && left <= 0 {
+		if err := e.close(t, c, *s, store.EndTimeExpired, to, "system", ""); err != nil {
+			return TickResult{}, err
+		}
+		return TickResult{Ended: true, EndReason: store.EndTimeExpired}, nil
+	}
+	return TickResult{AllowedSec: left}, t.SaveSession(*s)
+}
+
+// close charges up to `at` (never past it) and closes the session.
+func (e *Engine) close(t *store.Tx, c cfg, s store.Session, reason string, at int64, actor, sourceIP string) error {
+	if at < s.LastSeenAt && reason != store.EndStationOffline {
+		at = s.LastSeenAt
+	}
+	if s.LastChargeAt != nil && at > *s.LastChargeAt {
+		if _, err := e.charge(t, c, &s, at); err != nil {
+			return err
+		}
+		// charge may itself have closed it (allowance ran out)
+		cur, err := t.SessionByID(s.SessionID)
+		if err != nil {
+			return err
+		}
+		if cur.State == store.SessClosed {
+			return nil
+		}
+		s = cur
+	}
+	if s.State == store.SessLobby {
+		s.LobbySeconds = max(0, at-s.StartedAt)
+	}
+	s.State, s.EndedAt, s.EndReason = store.SessClosed, &at, reason
+	if err := t.SaveSession(s); err != nil {
+		return err
+	}
+	_, err := t.Audit(store.ActorSystem, actor, "session.end", "station:"+s.StationID,
+		map[string]any{"session": s.SessionID, "user": s.UserID, "reason": reason, "seconds": s.SecondsUsed, "agorot": s.CostAgorot}, sourceIP)
+	return err
+}
+
+// End closes a session now (logout from the station, or an admin forcing it).
+func (e *Engine) End(ctx context.Context, sessionID, stationID, reason, actor, sourceIP string) error {
+	return e.st.WithTx(ctx, func(t *store.Tx) error {
+		c, err := loadCfg(t)
+		if err != nil {
+			return err
+		}
+		s, err := t.SessionByID(sessionID)
+		if err != nil {
+			return err
+		}
+		if stationID != "" && s.StationID != stationID {
+			return ErrWrongStation
+		}
+		if s.State == store.SessClosed {
+			return nil
+		}
+		at := t.Now()
+		if at-s.LastSeenAt > c.offlineAfter {
+			at = s.LastSeenAt + c.grace
+		}
+		return e.close(t, c, s, reason, at, actor, sourceIP)
+	})
+}
+
+// SweepStale closes sessions whose station stopped sending heartbeats (FR-ACC2).
+// Run it every few seconds. Returns how many were closed.
+func (e *Engine) SweepStale(ctx context.Context) (int, error) {
+	n := 0
+	err := e.st.WithTx(ctx, func(t *store.Tx) error {
+		c, err := loadCfg(t)
+		if err != nil {
+			return err
+		}
+		open, err := t.OpenSessions()
+		if err != nil {
+			return err
+		}
+		for _, s := range open {
+			if t.Now()-s.LastSeenAt > c.offlineAfter {
+				if err := e.close(t, c, s, store.EndStationOffline, s.LastSeenAt+c.grace, "system", ""); err != nil {
+					return err
+				}
+				n++
+			}
+		}
+		return nil
+	})
+	return n, err
+}
+
+// ReportOfflineUsage charges seconds a station used while disconnected in
+// GRACE mode (FR-E3, FR-ACC5). The amount is clamped to what the user had, so
+// a balance never goes negative; the session must already be closed.
+func (e *Engine) ReportOfflineUsage(ctx context.Context, sessionID, stationID string, seconds int64) (int64, error) {
+	var took int64
+	err := e.st.WithTx(ctx, func(t *store.Tx) error {
+		c, err := loadCfg(t)
+		if err != nil {
+			return err
+		}
+		s, err := t.SessionByID(sessionID)
+		if err != nil {
+			return err
+		}
+		if s.StationID != stationID {
+			return ErrWrongStation
+		}
+		if seconds <= 0 {
+			return nil
+		}
+		// a report can only be accepted once per session
+		if s.OfflineReported {
+			return nil
+		}
+		s.OfflineReported = true
+		if err := t.SaveSession(s); err != nil {
+			return err
+		}
+		u, err := t.UserByID(s.UserID)
+		if err != nil {
+			return err
+		}
+		left, _, err := allowance(t, c, u, t.Now())
+		if err != nil {
+			return err
+		}
+		secs := min(seconds, left)
+		if secs <= 0 {
+			return nil
+		}
+		var wantSec, wantAg int64
+		if c.timeBilling {
+			wantSec = secs
+		}
+		if c.creditBilling && c.price > 0 {
+			wantAg = (s.SecondsUsed+secs)*c.price/60 - s.CostAgorot
+		}
+		_, ag, err := t.ChargeUpTo(s.UserID, s.SessionID, wantSec, wantAg, "offline")
+		if err != nil {
+			return err
+		}
+		if err := t.AddUsage(s.UserID, s.SessionID, t.Now(), secs); err != nil {
+			return err
+		}
+		s.SecondsUsed += secs
+		s.CostAgorot += ag
+		took = secs
+		if err := t.SaveSession(s); err != nil {
+			return err
+		}
+		_, err = t.Audit(store.ActorStation, stationID, "session.offline_usage", "station:"+stationID,
+			map[string]any{"session": s.SessionID, "reported": seconds, "charged": secs}, "")
+		return err
+	})
+	return took, err
+}
+
+// PersonalArea is what the user sees between login and entering (decision 8).
+type PersonalArea struct {
+	DisplayName string             `json:"display_name"`
+	TimeSec     int64              `json:"time_sec"`
+	CreditAg    int64              `json:"credit_agorot"`
+	AllowedSec  int64              `json:"allowed_sec"`
+	Quotas      []Quota            `json:"quotas,omitempty"`
+	Sessions    []store.Session    `json:"sessions"`
+	Ledger      []store.LedgerEntry `json:"ledger"`
+}
+
+// Personal returns the personal-area data for a session's user.
+func (e *Engine) Personal(ctx context.Context, sessionID, stationID string) (PersonalArea, error) {
+	var p PersonalArea
+	err := e.st.WithTx(ctx, func(t *store.Tx) error {
+		c, err := loadCfg(t)
+		if err != nil {
+			return err
+		}
+		s, err := e.mustOpen(t, sessionID, stationID)
+		if err != nil {
+			return err
+		}
+		u, err := t.UserByID(s.UserID)
+		if err != nil {
+			return err
+		}
+		left, qs, err := allowance(t, c, u, t.Now())
+		if err != nil {
+			return err
+		}
+		ss, err := t.RecentSessions(u.ID, 10)
+		if err != nil {
+			return err
+		}
+		l, err := t.LedgerForUser(u.ID, 10)
+		if err != nil {
+			return err
+		}
+		for i := range l {
+			l[i].IdemKey, l[i].AdminID = "", nil // not for the user's eyes
+		}
+		p = PersonalArea{DisplayName: u.DisplayName, TimeSec: u.RemainingTimeSec, CreditAg: u.CreditAgorot,
+			AllowedSec: left, Quotas: qs, Sessions: ss, Ledger: l}
+		return nil
+	})
+	return p, err
+}
