@@ -28,7 +28,7 @@
 | T-06 | שרת: API ניהול + כניסת מנהל עם 2FA (TOTP) והרשאות לפי תפקיד | T-04 | internal/server/httpapi | גמור |
 | T-07 | שרת: לוח ניהול בדפדפן (מוטמע ב-EXE), תצוגה חיה, משתמשים, מדיניות, עמדות, פקודות | T-06 | internal/server/web | גמור |
 | T-08 | שרת: EXE `cmd/kiosk-server` (קונפיג, הפעלה, שירות Windows) | T-06 | cmd/kiosk-server | גמור |
-| T-09 | שרת: ייבוא חד-פעמי מהגיליון הקיים (משתמשים, פרופילים) | T-01 | cmd/kiosk-import | בעבודה — Claude (10/11) |
+| T-09 | שרת: ייבוא חד-פעמי מהגיליון הקיים (משתמשים, פרופילים) | T-01 | cmd/kiosk-import | גמור |
 | T-10 | עמדה: שירות Windows, רישום, חיבור לשרת, מטמון מדיניות עם `valid_until`, LOCK/GRACE | T-04 | cmd/kiosk-service, internal/service/core | גמור |
 | T-11 | עמדה: חומת אש לכל משתמש (default-deny), פרוקסי רשימה-לבנה, חסימת QUIC/DoH, שומר הגדרות | T-10 | internal/service/netguard | גמור (חומת האש לא נבדקה על מכונה אמיתית — לבדוק ב-VM ב-T-17) |
 | T-12 | עמדה: Named Pipe מוגן, `CreateProcessAsUser`, Watchdog (הפעלה מחדש → אתחול → הסגר) | T-10 | internal/service/proc, internal/service/pipe | גמור (Pipe + רשימת תהליכים נבדקו על Windows; הריגה/הפעלה כמשתמש/Watchdog — לבדוק ב-VM) |
@@ -70,3 +70,5 @@
 **Shell (T-13).** `kiosk/shell`: ‏`client.py` (לקוח ה-Pipe), ‏`texts.py` (טקסטים ופורמט, נבדק ב-pytest), ‏`app.py` (tkinter), ‏`hotkey.py` (F8 גלובלי דרך RegisterHotKey). הרצה: `python -m kiosk.shell`. לפיתוח: `KIOSK_SHELL_WINDOWED=1` (לא מכסה את המסך) מול `kiosk-service run -dev-pipe`. המסכים: כניסה, אזור אישי, סרגל עליון עם זמן נותר/תוכנות/יציאה, נעילה, הסתרה בזמן תחזוקה. אין כפתור יציאה מהקיוסק — רק F8. חסימת מקשי Windows/Ctrl+Alt+Del נעשית במדיניות ובהחלפת ה-Shell (T-16), לא כאן. בנייה ל-`kiosk-shell.exe` ב-PyInstaller (T-16) — השם חייב להתאים, השירות מזהה את ה-Shell לפי הנתיב.
 
 **כלי ניהול מקומי (T-14).** `python -m kiosk.localadmin`, ונבנה ל-`kiosk-local-admin.exe` ב-T-16 עם manifest של requireAdministrator. הכלי מציג מצב ומחליף את סיסמת היציאה: צריך את הסיסמה הנוכחית, והשירות דוחה קריאה שלא מגיעה ממנהל במצב מוגבה (נבדק מול השירות האמיתי, והחזיר `forbidden` כצפוי). איסוף אבחון (OPS) עדיין לא נכתב.
+
+**ייבוא מהמערכת הישנה (T-09).** המקור הוא `directory-cache.json` מתיקיית הנתונים של כל עמדה ישנה. זה עותק של הלשוניות Users ו-Profiles מהגיליון, כולל הסיסמאות הגלויות. מריצים `kiosk-import -cache directory-cache.json -dry-run` לבדיקה, ואחר כך בלי `-dry-run`, כשהשרת כבוי. כל פרופיל הופך למדיניות "ייבוא: <שם>" ולקבוצת משתמשים. הסיסמאות נשמרות רק כ-hash של argon2id. משתמש שכבר קיים לא משתנה, ולכן אפשר להריץ שוב בלי נזק. **אחרי הייבוא כדאי למחוק את הקובץ**, כי הוא מכיל סיסמאות גלויות.
