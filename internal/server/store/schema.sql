@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS users (
   quota_weekly_sec        INTEGER,
   quota_monthly_sec       INTEGER,
   quota_total_sec         INTEGER,
+  lobby_max_sec           INTEGER,                   -- NULL = global setting, 0 = no limit
   failed_logins           INTEGER NOT NULL DEFAULT 0,
   locked_until            INTEGER,
   created_at              INTEGER NOT NULL,

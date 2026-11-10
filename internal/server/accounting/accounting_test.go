@@ -371,3 +371,41 @@ func TestStationBlocked(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLobbyTimeLimit(t *testing.T) {
+	v := setup(t, nil, map[string]string{store.SetLobbyMaxSec: "60"})
+	v.topup(1000, 0)
+	r, _ := v.login("LAB-01")
+	p, _ := v.e.Personal(ctx, r.SessionID, "LAB-01")
+	if p.LobbyLeftSec != 60 {
+		t.Fatalf("left %d", p.LobbyLeftSec)
+	}
+	v.tick(r.SessionID, "LAB-01", 30)
+	v.e.SweepStale(ctx)
+	if v.sess(r.SessionID).State != store.SessLobby {
+		t.Fatal("closed too early")
+	}
+	v.tick(r.SessionID, "LAB-01", 16)
+	v.tick(r.SessionID, "LAB-01", 15) // heartbeats keep coming: only the lobby limit applies
+	v.e.SweepStale(ctx)
+	if s := v.sess(r.SessionID); s.State != store.SessClosed || s.EndReason != store.EndLobbyTimeout || s.SecondsUsed != 0 {
+		t.Fatalf("lobby timeout: %+v", s)
+	}
+	// per-user override: 0 = no limit for this user
+	zero := int64(0)
+	v.do(func(x *store.Tx) error {
+		return x.UpdateUser(v.uid, store.UserFields{DisplayName: "דני", Active: true, LobbyMaxSec: &zero})
+	})
+	r2, _ := v.login("LAB-01")
+	v.tick(r2.SessionID, "LAB-01", 5)
+	v.now += 120
+	v.do(func(x *store.Tx) error { // keep the station "online" so only the lobby rule applies
+		s, _ := x.SessionByID(r2.SessionID)
+		s.LastSeenAt = v.now
+		return x.SaveSession(s)
+	})
+	v.e.SweepStale(ctx)
+	if v.sess(r2.SessionID).State != store.SessLobby {
+		t.Fatal("user override ignored")
+	}
+}

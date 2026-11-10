@@ -18,6 +18,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -97,7 +98,7 @@ func (t *Tx) queryRow(q string, args ...any) *sql.Row        { return t.tx.Query
 func (t *Tx) query(q string, args ...any) (*sql.Rows, error) { return t.tx.Query(q, args...) }
 
 // schema version, bumped by future migrations.
-const schemaVersion = 1
+const schemaVersion = 2
 
 func migrate(db *sql.DB) error {
 	var v int
@@ -107,7 +108,12 @@ func migrate(db *sql.DB) error {
 	if v > schemaVersion {
 		return fmt.Errorf("database is newer (v%d) than this server (v%d)", v, schemaVersion)
 	}
-	// future: if v < 2 { ... }
+	if v >= 1 && v < 2 {
+		// v2: per-user personal-area time limit (NULL = the global setting)
+		if _, err := db.Exec(`ALTER TABLE users ADD COLUMN lobby_max_sec INTEGER`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return err
+		}
+	}
 	_, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion))
 	return err
 }

@@ -20,7 +20,8 @@ const (
 	EndStationOffline  = "station_offline"
 	EndCrash           = "crash"
 	EndPolicyViolation = "policy_violation"
-	EndReplaced        = "replaced" // user logged in elsewhere with concurrent_policy=takeover
+	EndLobbyTimeout    = "lobby_timeout" // sat too long in the personal area
+	EndReplaced        = "replaced"      // user logged in elsewhere with concurrent_policy=takeover
 )
 
 // Session is one row of sessions.

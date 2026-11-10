@@ -62,7 +62,7 @@ func New(st *store.Store) *Engine { return &Engine{st: st} }
 // cfg is the settings snapshot one transaction works with.
 type cfg struct {
 	timeBilling, creditBilling, quotas, lobby, lobbyCounts, lockout bool
-	price, maxFails, lockSec, grace, offlineAfter                   int64
+	price, maxFails, lockSec, grace, offlineAfter, lobbyMax         int64
 	concurrent                                                      string
 	loc                                                             *time.Location
 	weekStart                                                       time.Weekday
@@ -80,7 +80,7 @@ func loadCfg(t *store.Tx) (cfg, error) {
 		k string
 		p *int64
 	}{{store.SetPricePerMinuteAgorot, &c.price}, {store.SetUserMaxFails, &c.maxFails}, {store.SetUserLockSec, &c.lockSec},
-		{store.SetSessionGraceSec, &c.grace}, {store.SetOfflineAfterSec, &c.offlineAfter}}
+		{store.SetSessionGraceSec, &c.grace}, {store.SetOfflineAfterSec, &c.offlineAfter}, {store.SetLobbyMaxSec, &c.lobbyMax}}
 	for _, i := range ints {
 		if *i.p, err = t.SettingInt(i.k); err != nil {
 			return c, err
@@ -530,6 +530,17 @@ func (e *Engine) SweepStale(ctx context.Context) (int, error) {
 			return err
 		}
 		for _, s := range open {
+			if s.State == store.SessLobby {
+				if u, err := t.UserByID(s.UserID); err == nil {
+					if lim := lobbyLimit(c, u); lim > 0 && t.Now()-s.StartedAt > lim {
+						if err := e.close(t, c, s, store.EndLobbyTimeout, t.Now(), "system", ""); err != nil {
+							return err
+						}
+						n++
+						continue
+					}
+				}
+			}
 			if t.Now()-s.LastSeenAt > c.offlineAfter {
 				if err := e.close(t, c, s, store.EndStationOffline, s.LastSeenAt+c.grace, "system", ""); err != nil {
 					return err
@@ -540,6 +551,15 @@ func (e *Engine) SweepStale(ctx context.Context) (int, error) {
 		return nil
 	})
 	return n, err
+}
+
+// lobbyLimit is the personal-area limit for u: the user's own value if set
+// (0 = none), else the global setting (0 = none).
+func lobbyLimit(c cfg, u store.User) int64 {
+	if u.LobbyMaxSec != nil {
+		return *u.LobbyMaxSec
+	}
+	return c.lobbyMax
 }
 
 // ReportOfflineUsage charges seconds a station used while disconnected in
@@ -611,13 +631,14 @@ func (e *Engine) ReportOfflineUsage(ctx context.Context, sessionID, stationID st
 
 // PersonalArea is what the user sees between login and entering (decision 8).
 type PersonalArea struct {
-	DisplayName string              `json:"display_name"`
-	TimeSec     int64               `json:"time_sec"`
-	CreditAg    int64               `json:"credit_agorot"`
-	AllowedSec  int64               `json:"allowed_sec"`
-	Quotas      []Quota             `json:"quotas,omitempty"`
-	Sessions    []store.Session     `json:"sessions"`
-	Ledger      []store.LedgerEntry `json:"ledger"`
+	DisplayName  string              `json:"display_name"`
+	TimeSec      int64               `json:"time_sec"`
+	CreditAg     int64               `json:"credit_agorot"`
+	AllowedSec   int64               `json:"allowed_sec"`
+	Quotas       []Quota             `json:"quotas,omitempty"`
+	LobbyLeftSec int64               `json:"lobby_left_sec,omitempty"` // 0 = no limit
+	Sessions     []store.Session     `json:"sessions"`
+	Ledger       []store.LedgerEntry `json:"ledger"`
 }
 
 // Personal returns the personal-area data for a session's user.
@@ -651,7 +672,11 @@ func (e *Engine) Personal(ctx context.Context, sessionID, stationID string) (Per
 		for i := range l {
 			l[i].IdemKey, l[i].AdminID = "", nil // not for the user's eyes
 		}
-		p = PersonalArea{DisplayName: u.DisplayName, TimeSec: u.RemainingTimeSec, CreditAg: u.CreditAgorot,
+		var lobbyLeft int64
+		if lim := lobbyLimit(c, u); lim > 0 && s.State == store.SessLobby {
+			lobbyLeft = max(1, lim-(t.Now()-s.StartedAt))
+		}
+		p = PersonalArea{LobbyLeftSec: lobbyLeft, DisplayName: u.DisplayName, TimeSec: u.RemainingTimeSec, CreditAg: u.CreditAgorot,
 			AllowedSec: left, Quotas: qs, Sessions: ss, Ledger: l}
 		return nil
 	})
