@@ -30,7 +30,7 @@
 | T-08 | שרת: EXE `cmd/kiosk-server` (קונפיג, הפעלה, שירות Windows) | T-06 | cmd/kiosk-server | גמור |
 | T-09 | שרת: ייבוא חד-פעמי מהגיליון הקיים (משתמשים, פרופילים) | T-01 | cmd/kiosk-import | פתוח |
 | T-10 | עמדה: שירות Windows, רישום, חיבור לשרת, מטמון מדיניות עם `valid_until`, LOCK/GRACE | T-04 | cmd/kiosk-service, internal/service/core | גמור |
-| T-11 | עמדה: חומת אש לכל משתמש (default-deny), פרוקסי רשימה-לבנה, חסימת QUIC/DoH, שומר הגדרות | T-10 | internal/service/net | פתוח |
+| T-11 | עמדה: חומת אש לכל משתמש (default-deny), פרוקסי רשימה-לבנה, חסימת QUIC/DoH, שומר הגדרות | T-10 | internal/service/net | בעבודה — Claude (10/11) |
 | T-12 | עמדה: Named Pipe מוגן, `CreateProcessAsUser`, Watchdog (הפעלה מחדש → אתחול → הסגר) | T-10 | internal/service/proc, internal/service/pipe | פתוח |
 | T-13 | Shell בפייתון: נעילה, אזור אישי, שעון, משגר, יציאה בסיסמה — רק מבקש דרך ה-Pipe | T-12 | kiosk/shell | פתוח |
 | T-14 | תוכנת ניהול מקומית בעמדה (שינוי סיסמת יציאה, מצב תחזוקה, אבחון) | T-05, T-12 | cmd/kiosk-local-admin | פתוח |
