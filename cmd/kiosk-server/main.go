@@ -25,6 +25,7 @@ import (
 	"strings"
 
 	"lab-monitor/internal/server/app"
+	"lab-monitor/internal/server/backup"
 	"lab-monitor/internal/server/httpapi"
 	"lab-monitor/internal/server/web"
 )
@@ -38,7 +39,24 @@ func main() {
 	devHTTP := flag.String("dev-http", "", "development only: also serve the admin panel over plain HTTP on this loopback address (e.g. 127.0.0.1:8080)")
 	install := flag.Bool("install-service", false, "register as the KioskServer Windows service (starts at boot, runs as SYSTEM) and start it")
 	uninstall := flag.Bool("uninstall-service", false, "stop and remove the KioskServer service")
+	restore := flag.String("restore", "", "restore the database from this backup file (stop the service first)")
 	flag.Parse()
+
+	if *restore != "" {
+		// an encrypted copy (from Drive) needs the backup password: KIOSK_BACKUP_PASSWORD or typed
+		pw := os.Getenv("KIOSK_BACKUP_PASSWORD")
+		if pw == "" && backup.IsEncrypted(*restore) {
+			fmt.Fprint(os.Stderr, "backup password: ")
+			line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+			pw = strings.TrimRight(line, "\r\n")
+		}
+		if err := backup.RestoreFile(*dataDir, *restore, pw); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		fmt.Println("restored. The previous database was kept next to it as kiosk.db.before-restore-*. Start the service again.")
+		return
+	}
 
 	if *uninstall {
 		if err := uninstallService(); err != nil {

@@ -192,6 +192,20 @@ func Compute(t *store.Tx, stationID string, userID int64) (Effective, error) {
 	if len(cat) > 0 {
 		e.Sources = append(e.Sources, "קטלוג תוכנות")
 	}
+	// the website catalog: sites open to everyone + the ones opened for this user
+	sites, err := t.SitesForUser(userID)
+	if err != nil {
+		return Effective{}, err
+	}
+	for _, s := range sites {
+		if !seenAllow[s.Domain] {
+			seenAllow[s.Domain] = true
+			e.AllowURLs = append(e.AllowURLs, s.Domain)
+		}
+	}
+	if len(sites) > 0 {
+		e.Sources = append(e.Sources, "אתרים מותרים")
+	}
 	return e, nil
 }
 

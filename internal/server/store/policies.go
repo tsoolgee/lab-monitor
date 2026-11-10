@@ -157,6 +157,13 @@ func (t *Tx) AssignmentsFor(targets map[string]string) ([]Assignment, error) {
 	return out, rows.Err()
 }
 
+// BumpPolicyVersions raises every station's policy counter (after a restore
+// from backup, so stations accept new policies again).
+func (t *Tx) BumpPolicyVersions(by int64) error {
+	_, err := t.exec(`UPDATE station_policy_versions SET version = version + ?`, by)
+	return err
+}
+
 // NextStationPolicyVersion returns a strictly increasing version for the station's next signed policy.
 func (t *Tx) NextStationPolicyVersion(stationID string) (int64, error) {
 	var v int64

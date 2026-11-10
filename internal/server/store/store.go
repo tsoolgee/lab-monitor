@@ -18,6 +18,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -70,6 +71,15 @@ func Open(path string) (*Store, error) {
 
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
+
+// BackupTo writes a consistent copy of the whole database to path (SQLite VACUUM INTO).
+func (s *Store) BackupTo(path string) error {
+	if _, err := os.Stat(path); err == nil {
+		return fmt.Errorf("%s already exists", path)
+	}
+	_, err := s.db.Exec(`VACUUM INTO ?`, path)
+	return err
+}
 
 // DB exposes the raw handle for read-only reporting queries.
 func (s *Store) DB() *sql.DB { return s.db }

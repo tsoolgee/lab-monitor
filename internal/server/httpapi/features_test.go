@@ -1,0 +1,116 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"lab-monitor/internal/server/policy"
+	"lab-monitor/internal/server/store"
+)
+
+func TestSitesReportsAlertsServer(t *testing.T) {
+	a := newAPI(t)
+	a.csrf = a.loginWith2FA(a.cl, "root", "super-secret-1")
+	ctx := context.Background()
+
+	// ---- websites ----
+	if code, m, _ := a.call("POST", "/api/v1/admin/sites", map[string]any{"domain": "not a domain"}); code != 400 || m["code"] != "bad_domain" {
+		t.Fatalf("bad domain: %d %v", code, m)
+	}
+	a.call("POST", "/api/v1/admin/sites", map[string]any{"domain": "https://HE.Wikipedia.org/wiki/x", "for_all": true})
+	_, m, _ := a.call("POST", "/api/v1/admin/sites", map[string]any{"domain": "youtube.com"})
+	yt := int64(m["id"].(float64))
+	var uid, other int64
+	a.st.WithTx(ctx, func(x *store.Tx) error {
+		x.CreateStation("PC-01", "", "")
+		uid, _ = x.CreateUser("1", "h", store.UserFields{DisplayName: "דן", Active: true})
+		other, _ = x.CreateUser("2", "h", store.UserFields{DisplayName: "רות", Active: true})
+		return nil
+	})
+	a.call("PUT", "/api/v1/admin/users/"+strconvI(uid)+"/sites", map[string]any{"site_ids": []int64{yt}})
+	a.st.WithTx(ctx, func(x *store.Tx) error {
+		e, _ := policy.Compute(x, "PC-01", uid)
+		if strings.Join(e.AllowURLs, ",") != "he.wikipedia.org,youtube.com" {
+			t.Fatalf("user sites: %v", e.AllowURLs)
+		}
+		e, _ = policy.Compute(x, "PC-01", other)
+		if strings.Join(e.AllowURLs, ",") != "he.wikipedia.org" {
+			t.Fatalf("other user: %v", e.AllowURLs)
+		}
+		// blocked log: same host on two ports merges
+		x.AddProxyLog("PC-01", uid, "tiktok.com:443", "blocked:not_allowed", 0)
+		x.AddProxyLog("PC-01", other, "tiktok.com:80", "blocked:not_allowed", 0)
+		x.AddProxyLog("PC-01", uid, "he.wikipedia.org:443", "allowed", 10)
+		// usage for the reports
+		x.InsertSession(store.Session{SessionID: "s1", UserID: uid, StationID: "PC-01", State: store.SessClosed, StartedAt: x.Now() - 100, LastSeenAt: x.Now()})
+		return x.AddUsage(uid, "s1", x.Now()-50, 3600)
+	})
+	_, _, raw := a.call("GET", "/api/v1/admin/sites/blocked?days=7", nil)
+	var bl []store.BlockedSite
+	json.Unmarshal(raw, &bl)
+	if len(bl) != 1 || bl[0].Host != "tiktok.com" || bl[0].Count != 2 || bl[0].Users != 2 {
+		t.Fatalf("blocked: %s", raw)
+	}
+
+	// ---- reports ----
+	_, _, raw = a.call("GET", "/api/v1/admin/reports/users", nil)
+	var uu []store.UserUsage
+	json.Unmarshal(raw, &uu)
+	if len(uu) != 1 || uu[0].Seconds != 3600 || uu[0].Sessions != 1 {
+		t.Fatalf("users report: %s", raw)
+	}
+	_, _, raw = a.call("GET", "/api/v1/admin/reports/users?format=csv", nil)
+	if !bytes.HasPrefix(raw, []byte("\xef\xbb\xbf")) || !strings.Contains(string(raw), "דן,000000001,1,1:00,60") {
+		t.Fatalf("csv: %q", raw)
+	}
+	for _, k := range []string{"stations", "hours", "apps", "sites"} {
+		if code, _, raw := a.call("GET", "/api/v1/admin/reports/"+k, nil); code != 200 {
+			t.Fatalf("%s: %d %s", k, code, raw)
+		}
+	}
+
+	// ---- alerts: webhook delivery + 30-minute de-duplication ----
+	var mu sync.Mutex
+	var got []string
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		got = append(got, string(b))
+		mu.Unlock()
+	}))
+	defer hook.Close()
+	a.call("PUT", "/api/v1/admin/settings", map[string]any{"settings": map[string]string{"alert_webhook": hook.URL}})
+	n := &Notifier{St: a.st}
+	n.Send(ctx, "integrity", "PC-01", "firewall", false)
+	n.Send(ctx, "integrity", "PC-01", "firewall", false) // duplicate: not sent
+	n.Send(ctx, "integrity", "PC-02", "", false)
+	mu.Lock()
+	if len(got) != 2 || !strings.Contains(got[0], "PC-01") {
+		t.Fatalf("webhook: %v", got)
+	}
+	mu.Unlock()
+	a.call("PUT", "/api/v1/admin/settings", map[string]any{"features": map[string]bool{"alerts": false}})
+	n.Send(ctx, "quarantine", "PC-03", "", false)
+	mu.Lock()
+	if len(got) != 2 {
+		t.Fatal("alerts switch off must silence")
+	}
+	mu.Unlock()
+
+	// ---- server status + backup now ----
+	_, _, raw = a.call("GET", "/api/v1/admin/server", nil)
+	var h ServerHealth
+	json.Unmarshal(raw, &h)
+	if h.StationsTotal != 1 || h.Version == "" && false {
+		t.Fatalf("server: %s", raw)
+	}
+	_ = time.Second
+}

@@ -129,6 +129,19 @@ CREATE TABLE IF NOT EXISTS user_apps (
   PRIMARY KEY (user_id, app_id)
 );
 
+-- allowed websites: open to everyone (for_all) or per user (user_sites)
+CREATE TABLE IF NOT EXISTS site_catalog (
+  id      INTEGER PRIMARY KEY,
+  domain  TEXT UNIQUE NOT NULL,          -- also allows its subdomains
+  note    TEXT NOT NULL DEFAULT '',
+  for_all INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS user_sites (
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  site_id INTEGER NOT NULL REFERENCES site_catalog(id),
+  PRIMARY KEY (user_id, site_id)
+);
+
 CREATE TABLE IF NOT EXISTS policies (
   id          INTEGER PRIMARY KEY,
   name        TEXT UNIQUE NOT NULL,
@@ -293,3 +306,5 @@ CREATE TRIGGER IF NOT EXISTS ledger_no_update BEFORE UPDATE ON ledger
 BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS ledger_no_delete BEFORE DELETE ON ledger
 BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
+
+CREATE INDEX IF NOT EXISTS proxy_logs_ts ON proxy_logs(ts);

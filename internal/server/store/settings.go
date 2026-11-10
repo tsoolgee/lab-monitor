@@ -27,6 +27,7 @@ const (
 	FeatUserLoginLockout = "user_login_lockout"  // lock a user after repeated bad passwords
 	FeatAutoLockOnTamper = "auto_lock_on_tamper" // a failed integrity check locks the station (FR-T4)
 	FeatRemoteScripts    = "remote_scripts"      // admins may run PowerShell on stations (off by default)
+	FeatAlerts           = "alerts"              // send alerts by e-mail / webhook
 	FeatAutoUpdate       = "auto_update"         // server pulls new releases; everyone updates at their next restart
 )
 
@@ -48,6 +49,7 @@ var DefaultFeatures = map[string]bool{
 	FeatAutoLockOnTamper: true,
 	FeatAutoUpdate:       true,
 	FeatRemoteScripts:    false,
+	FeatAlerts:           true,
 }
 
 // Numeric settings with defaults.
@@ -58,6 +60,17 @@ const (
 	SetOfflineAfterSec      = "offline_after_sec"   // no heartbeat for this long = Offline
 	SetSessionGraceSec      = "session_grace_sec"   // extra billable seconds after the last heartbeat when a station drops (FR-ACC2)
 	SetNetLossRebootSec     = "net_loss_reboot_sec" // station reboots after this long without the server (0 = never)
+	SetBackupDir            = "backup_dir"          // "" = <data>\backups (another drive is better)
+	SetBackupHour           = "backup_hour"         // 0-23, -1 = off
+	SetBackupKeepDays       = "backup_keep_days"
+	SetAlertEmailTo         = "alert_email_to" // comma-separated
+	SetSMTPHost             = "smtp_host"
+	SetSMTPPort             = "smtp_port"
+	SetSMTPUser             = "smtp_user"
+	SetSMTPFrom             = "smtp_from"
+	SetAlertWebhook         = "alert_webhook" // POST {"subject","text"} — e.g. to a worker that rings a phone line
+	SetDiskLowMB            = "disk_low_mb"
+	SetBackupOffsiteDir     = "backup_offsite_dir"  // e.g. a Google Drive for Desktop folder; "" = off. Copies are encrypted
 	SetLobbyMaxSec          = "lobby_max_sec"       // personal-area limit for everyone (0 = none); users may override
 	SetConcurrentPolicy     = "concurrent_policy"   // ask | reject | takeover: login while already logged in elsewhere (FR-ACC3)
 	SetPolicyValiditySec    = "policy_validity_sec" // valid_until of signed policies
@@ -77,6 +90,17 @@ var DefaultSettings = map[string]string{
 	SetOfflineAfterSec:      "30",
 	SetSessionGraceSec:      "0",
 	SetLobbyMaxSec:          "0",
+	SetBackupDir:            "",
+	SetBackupHour:           "3",
+	SetBackupKeepDays:       "14",
+	SetBackupOffsiteDir:     "",
+	SetAlertEmailTo:         "",
+	SetSMTPHost:             "",
+	SetSMTPPort:             "587",
+	SetSMTPUser:             "",
+	SetSMTPFrom:             "",
+	SetAlertWebhook:         "",
+	SetDiskLowMB:            "2048",
 	SetNetLossRebootSec:     "180",
 	SetConcurrentPolicy:     "ask",
 	SetPolicyValiditySec:    "86400",
@@ -197,6 +221,15 @@ func (t *Tx) SetSetting(key, val string) error {
 	}
 	return t.setRaw(key, val)
 }
+
+// Meta values: internal state shown in the panel (last backup...), not settings.
+func (t *Tx) Meta(name string) (string, error) {
+	v, _, err := t.getRaw("meta." + name)
+	return v, err
+}
+
+// SetMeta stores a meta value.
+func (t *Tx) SetMeta(name, val string) error { return t.setRaw("meta."+name, val) }
 
 // Secret values (keys, CA) are kept in settings under "secret." and never shown in the panel.
 func (t *Tx) Secret(name string) (string, bool, error) { return t.getRaw("secret." + name) }

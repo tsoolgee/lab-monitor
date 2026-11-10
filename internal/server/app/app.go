@@ -18,6 +18,7 @@ import (
 
 	"lab-monitor/internal/pki"
 	"lab-monitor/internal/server/accounting"
+	"lab-monitor/internal/server/backup"
 	"lab-monitor/internal/server/httpapi"
 	"lab-monitor/internal/server/hub"
 	"lab-monitor/internal/server/identity"
@@ -142,6 +143,8 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 	}
 	adm.Updates, adm.ServerVersion, adm.SelfUpdate = us, Version, SelfUpdate
+	adm.DataDir, adm.Started = cfg.DataDir, time.Now()
+	adm.Notifier = &httpapi.Notifier{St: st, Log: lg}
 
 	mux := http.NewServeMux()
 	httpapi.StationRoutes(mux, id, h.ServeStation)
@@ -175,6 +178,39 @@ func Run(ctx context.Context, cfg Config) error {
 	defer cancel()
 	go h.Run(runCtx, 2*time.Second)
 	go autoDownload(runCtx, st, us, lg)
+	go backup.Run(runCtx, st, cfg.DataDir, lg, func(err error) { adm.Notify("backup_failed", "", err.Error()) })
+	// every alert the panel gets is also sent by e-mail / webhook
+	go func() {
+		ch, stop := h.Subscribe()
+		defer stop()
+		for {
+			select {
+			case <-runCtx.Done():
+				return
+			case e := <-ch:
+				if e.Kind == "alert" {
+					adm.Notify(e.Detail, e.StationID, "")
+				}
+			}
+		}
+	}()
+	// low disk space on the server
+	go func() {
+		t := time.NewTicker(time.Hour)
+		defer t.Stop()
+		for {
+			var lowMB int64
+			st.WithTx(runCtx, func(x *store.Tx) error { lowMB, _ = x.SettingInt(store.SetDiskLowMB); return nil })
+			if free := httpapi.DiskFree(cfg.DataDir); free > 0 && lowMB > 0 && free < lowMB<<20 {
+				adm.Notify("disk_low", "", fmt.Sprintf("נשארו %d MB פנויים בכונן של %s", free>>20, cfg.DataDir))
+			}
+			select {
+			case <-runCtx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}()
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(tln) }()

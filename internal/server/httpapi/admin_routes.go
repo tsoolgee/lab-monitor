@@ -94,6 +94,10 @@ func (a *Admin) AdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+p+"users/{id}/apps", a.authed(PermView, a.userApps))
 	mux.HandleFunc("PUT "+p+"users/{id}/apps", a.authed(PermUsers, a.setUserApps))
 	a.InstallRoutes(mux)
+	a.ServerRoutes(mux)
+	a.AlertRoutes(mux)
+	a.ReportRoutes(mux)
+	a.SiteRoutes(mux)
 	a.RemoteRoutes(mux)
 	a.UpdateRoutes(mux)
 }
@@ -136,6 +140,8 @@ func writeErrMapped(w http.ResponseWriter, err error) {
 		fail(w, http.StatusConflict, "conflict")
 	case errors.Is(err, store.ErrInsufficient):
 		fail(w, http.StatusConflict, "insufficient_balance")
+	case errors.Is(err, store.ErrBadDomain):
+		fail(w, http.StatusBadRequest, "bad_domain")
 	case errors.Is(err, store.ErrBadAppPath):
 		fail(w, http.StatusBadRequest, "bad_app_path")
 	case errors.Is(err, store.ErrBadNationalID):

@@ -73,6 +73,10 @@ type Admin struct {
 	ServerVersion string
 	SelfUpdate    func(newExe string) error
 	GitHubAPI     string
+	// DataDir and Started feed the server-status page; Notify sends alerts (alerts.go).
+	DataDir  string
+	Started  time.Time
+	Notifier *Notifier
 
 	loginLim *Limiter
 	mu       sync.Mutex
