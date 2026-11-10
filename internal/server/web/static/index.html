@@ -122,7 +122,7 @@
         </div>
         <div class="card" data-perm="exit_password">
           <h3>סיסמת יציאה מהקיוסק</h3>
-          <p class="muted small">העמדה מקבלת את הסיסמה בכל עלייה ובכל רענון. גם מי שמחזיק בסיסמה הנוכחית יכול לשנות אותה מכלי הניהול שבעמדה. הקובע הוא השינוי האחרון.</p>
+          <p class="muted small">בכל עמדה עובדות שתי סיסמאות במקביל. <b>סיסמת השרת</b> משותפת לכל העמדות, ואפשר לקבוע סיסמה אחרת לעמדה מסוימת. <b>הסיסמה המקומית</b> נקבעת בהתקנה או בכלי הניהול שבעמדה, ואפשר לשנות אותה גם מכאן. בסיסמה המקומית, השינוי האחרון קובע. שתיהן נשלחות לעמדה רק כ-hash. יוצאים מהקיוסק רק ב-F8.</p>
           <form id="exit-form">
             <label>חלה על<select name="scope" id="exit-scope"></select></label>
             <label>סיסמה חדשה<input name="password" type="password" minlength="6" required autocomplete="new-password"></label>

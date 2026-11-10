@@ -194,7 +194,8 @@ func (s *Station) snapshotLocked() Snapshot {
 		}
 	}
 	sn.CanLogin = s.connected && !s.p.Locked && s.p.Session == nil
-	sn.ExitEnabled = s.exitLocked() != nil
+	sv, lc := s.exitLocked()
+	sn.ExitEnabled = sv != nil || lc != nil
 	if s.remote != nil {
 		sn.RemoteActive, sn.RemoteLevel = true, s.remote.level
 	}
@@ -248,7 +249,7 @@ func (s *Station) applyPolicy(sg protocol.Signed) error {
 	}
 	s.policy, s.p.Policy, s.p.PolicyVer = &pol, &sg, pol.Version
 	// a pending local exit-password change is confirmed once the server's is at least as new
-	if s.p.PendingExit != nil && pol.ExitPassword != nil && pol.ExitPassword.SetAt >= s.p.PendingExit.SetAt {
+	if s.p.PendingExit != nil && pol.LocalExitPassword != nil && pol.LocalExitPassword.SetAt >= s.p.PendingExit.SetAt {
 		s.p.PendingExit = nil
 	}
 	s.saveLocked()
@@ -259,12 +260,14 @@ func (s *Station) applyPolicy(sg protocol.Signed) error {
 
 // ---- exit password ----
 
-func (s *Station) exitLocked() *protocol.ExitPassword {
+// exitLocked returns the two exit passwords that work in parallel: the server
+// one, and the local one (the newer of the server's copy and a change not synced yet).
+func (s *Station) exitLocked() (server, local *protocol.ExitPassword) {
 	var fromPolicy *protocol.ExitPassword
 	if s.policy != nil {
-		fromPolicy = s.policy.ExitPassword
+		server, fromPolicy = s.policy.ExitPassword, s.policy.LocalExitPassword
 	}
-	return protocol.NewerExit(fromPolicy, s.p.PendingExit)
+	return server, protocol.NewerExit(fromPolicy, s.p.PendingExit)
 }
 
 var ErrExitDisabled = errors.New("exit_disabled")
@@ -273,15 +276,17 @@ var ErrBadExitPassword = errors.New("bad_exit_password")
 // VerifyExit checks the exit password (in the service, never in the Shell).
 func (s *Station) VerifyExit(pw string) error {
 	s.mu.Lock()
-	ep := s.exitLocked()
+	server, local := s.exitLocked()
 	s.mu.Unlock()
-	if ep == nil {
+	if server == nil && local == nil {
 		return ErrExitDisabled
 	}
-	if !passwd.Verify(pw, ep.Hash) {
-		return ErrBadExitPassword
+	for _, ep := range []*protocol.ExitPassword{server, local} {
+		if ep != nil && passwd.Verify(pw, ep.Hash) {
+			return nil
+		}
 	}
-	return nil
+	return ErrBadExitPassword
 }
 
 // ExitKiosk verifies the password and leaves the kiosk (audited on the server).

@@ -399,10 +399,11 @@ func TestExitPassword(t *testing.T) {
 		t.Fatalf("local change refused: %s", m.Body)
 	}
 	p = policy()
-	if !passwd.Verify("מקומי22", p.ExitPassword.Hash) {
-		t.Fatal("local change not adopted")
+	// two passwords side by side: the server one is untouched, the local one is new
+	if !passwd.Verify("גלובלי1", p.ExitPassword.Hash) || p.LocalExitPassword == nil || !passwd.Verify("מקומי22", p.LocalExitPassword.Hash) {
+		t.Fatal("local change must go to the local slot only")
 	}
-	// a stale local report (older than what the server has) is refused
+	// a stale local report (older than the local password the server has) is refused
 	old, _ := passwd.Hash("ישן333", weak)
 	id = s.send(protocol.MsgExitPassword, protocol.ExitPasswordBody{Hash: old, SetAt: time.Now().Add(-time.Hour).Unix()})
 	var eb protocol.ErrorBody
@@ -415,21 +416,26 @@ func TestExitPassword(t *testing.T) {
 	if eb.Code != "weak_hash" {
 		t.Fatalf("garbage hash: %+v", eb)
 	}
-	// 2. reconnect (reboot) delivers the current password again
+	// reconnect (reboot) delivers both again
 	s.ws.Close(websocket.StatusNormalClosure, "")
 	s, _ = r.dial(cert)
 	s.next(protocol.MsgWelcome)
-	if p := policy(); !passwd.Verify("מקומי22", p.ExitPassword.Hash) {
+	if p := policy(); !passwd.Verify("גלובלי1", p.ExitPassword.Hash) || !passwd.Verify("מקומי22", p.LocalExitPassword.Hash) {
 		t.Fatal("not delivered on reconnect")
 	}
-	// a newer global change by the admin wins over the older local one
+	// a new server password does not touch the local one
 	r.st.Now = func() time.Time { return time.Now().Add(20 * time.Second) }
 	r.h.SetExitPassword(ctx, store.ExitScopeAll, "חדש4444", "1", "")
-	if p := policy(); !passwd.Verify("חדש4444", p.ExitPassword.Hash) {
-		t.Fatal("newer global must win")
+	if p := policy(); !passwd.Verify("חדש4444", p.ExitPassword.Hash) || !passwd.Verify("מקומי22", p.LocalExitPassword.Hash) {
+		t.Fatal("server change must leave the local password")
 	}
-	// per-station password from the panel, then cleared back to global
+	// the admin changes this station's LOCAL password from the panel: newest wins in that slot
 	r.st.Now = func() time.Time { return time.Now().Add(30 * time.Second) }
+	r.h.SetExitPassword(ctx, store.LocalScope("LAB-01"), "מקומימהשרת", "1", "")
+	if p := policy(); !passwd.Verify("מקומימהשרת", p.LocalExitPassword.Hash) || !passwd.Verify("חדש4444", p.ExitPassword.Hash) {
+		t.Fatal("panel change of the local password")
+	}
+	// a per-station server password, then cleared back to the global one
 	r.h.SetExitPassword(ctx, "LAB-01", "רקלעמדה", "1", "")
 	if p := policy(); !passwd.Verify("רקלעמדה", p.ExitPassword.Hash) {
 		t.Fatal("station password")

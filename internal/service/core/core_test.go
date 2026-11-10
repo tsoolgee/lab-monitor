@@ -187,9 +187,15 @@ func TestStationLifecycle(t *testing.T) {
 	if st.VerifyExit("local-pw-2") != nil {
 		t.Fatal("local change not effective immediately")
 	}
+	if st.VerifyExit("admin-pw-1") != nil {
+		t.Fatal("the server password must keep working next to the local one")
+	}
+	if st.VerifyExit("nope-nope") == nil {
+		t.Fatal("wrong password accepted")
+	}
 	eventually(t, "local change synced to server", func() bool {
 		var src string
-		db.WithTx(ctx, func(x *store.Tx) error { e, err := x.ExitPasswordScope("LAB-01"); src = e.Source; return err })
+		db.WithTx(ctx, func(x *store.Tx) error { e, err := x.LocalExitPasswordFor("LAB-01"); src = e.Source; return err })
 		return src == store.ExitSourceStation
 	})
 
@@ -317,7 +323,7 @@ func TestInstallExitPasswordAndF8Exit(t *testing.T) {
 	go st.Run(ctx)
 	eventually(t, "install password synced", func() bool {
 		var e store.ExitPassword
-		db.WithTx(context.Background(), func(x *store.Tx) error { e, _ = x.ExitPasswordScope("LAB-01"); return nil })
+		db.WithTx(context.Background(), func(x *store.Tx) error { e, _ = x.LocalExitPasswordFor("LAB-01"); return nil })
 		return e.Source == store.ExitSourceStation && passwd.Verify("install-pw", e.Hash)
 	})
 }

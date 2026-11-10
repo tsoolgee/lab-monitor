@@ -562,11 +562,14 @@ loaders.settings = async () => {
     return `<label>${esc(SETTING[k][0])}${input}${SETTING[k][1] ? `<span class="muted small">${esc(SETTING[k][1])}</span>` : ""}</label>`;
   }).join("");
   $$("[data-set]").forEach(i => i.disabled = !editable);
-  $("#exit-scope").innerHTML = `<option value="*">כל העמדות</option>` + sts.map(x => `<option value="${esc(x.StationID)}">עמדה ${esc(x.StationID)} בלבד</option>`).join("");
+  $("#exit-scope").innerHTML = `<option value="*">סיסמת שרת — כל העמדות</option>` +
+    sts.map(x => `<option value="${esc(x.StationID)}">סיסמת שרת — עמדה ${esc(x.StationID)} בלבד</option>`).join("") +
+    sts.map(x => `<option value="local:${esc(x.StationID)}">הסיסמה המקומית של עמדה ${esc(x.StationID)}</option>`).join("");
+  const scopeName = sc => sc === "*" ? "סיסמת שרת — כל העמדות" : sc.startsWith("local:") ? `מקומית — עמדה ${esc(sc.slice(6))}` : `סיסמת שרת — עמדה ${esc(sc)}`;
   const src = { admin: "לוח הניהול", station: "בעמדה עצמה" };
-  $("#exit-table").innerHTML = table([["חלה על", e => e.scope === "*" ? "כל העמדות" : esc(e.scope)], ["עודכן", e => fmtTime(e.set_at)], ["מקור", e => src[e.source] || esc(e.source)], ["על ידי", e => esc(e.set_by)],
-    ["", e => e.scope !== "*" && can("exit_password") ? `<button class="link" data-exclear="${esc(e.scope)}">חזרה לסיסמה הכללית</button>` : ""]], exits, "לא הוגדרה סיסמה — אי אפשר לצאת מהקיוסק");
-  $$("[data-exclear]").forEach(b => b.onclick = () => run(() => api("DELETE", `exit-password/${b.dataset.exclear}`), "העמדה חזרה לסיסמה הכללית").then(loaders.settings));
+  $("#exit-table").innerHTML = table([["סיסמה", e => scopeName(e.scope)], ["עודכן", e => fmtTime(e.set_at)], ["מקור", e => src[e.source] || esc(e.source)], ["על ידי", e => esc(e.set_by)],
+    ["", e => e.scope !== "*" && can("exit_password") ? `<button class="link" data-exclear="${esc(e.scope)}">${e.scope.startsWith("local:") ? "מחיקה" : "חזרה לסיסמה הכללית"}</button>` : ""]], exits, "לא הוגדרה סיסמה — אי אפשר לצאת מהקיוסק");
+  $$("[data-exclear]").forEach(b => b.onclick = () => run(() => api("DELETE", `exit-password/${encodeURIComponent(b.dataset.exclear)}`), "עודכן").then(loaders.settings));
 };
 $("#btn-save-settings").onclick = () => {
   const settings = {};

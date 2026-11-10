@@ -3,10 +3,21 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"strings"
 )
 
 // ExitScopeAll is the scope of the global exit password.
 const ExitScopeAll = "*"
+
+// Exit password slots. Two passwords work side by side on every station:
+//   - the SERVER password: scope "*" (all stations) or "<station>" (override);
+//   - the LOCAL password: scope "local:<station>" — set at install or with the
+//     local tool on the station, or from the panel for that station. The newest
+//     change of the local password wins; it never replaces the server one.
+const LocalPrefix = "local:"
+
+// LocalScope is the scope of a station's local password.
+func LocalScope(stationID string) string { return LocalPrefix + stationID }
 
 // Exit password sources.
 const (
@@ -26,7 +37,7 @@ type ExitPassword struct {
 // SetExitPassword stores (replaces) the exit password for a scope.
 func (t *Tx) SetExitPassword(scope, hash string, setAt int64, setBy, source string) error {
 	if scope != ExitScopeAll {
-		if _, err := t.StationByID(scope); err != nil {
+		if _, err := t.StationByID(strings.TrimPrefix(scope, LocalPrefix)); err != nil {
 			return err
 		}
 	}
@@ -78,6 +89,11 @@ func (t *Tx) ExitPasswordFor(stationID string) (ExitPassword, error) {
 	default:
 		return ExitPassword{}, errA
 	}
+}
+
+// LocalExitPasswordFor returns the station's local password (ErrNotFound = none).
+func (t *Tx) LocalExitPasswordFor(stationID string) (ExitPassword, error) {
+	return t.ExitPasswordScope(LocalScope(stationID))
 }
 
 // ListExitPasswords returns every stored scope (hashes included; the admin panel shows only metadata).

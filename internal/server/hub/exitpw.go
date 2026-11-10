@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"unicode/utf8"
 
+	"strings"
+
 	"lab-monitor/internal/protocol"
 	"lab-monitor/internal/server/passwd"
 	"lab-monitor/internal/server/store"
@@ -80,7 +82,7 @@ func (h *Hub) refreshScope(scope string) {
 	if scope == store.ExitScopeAll {
 		h.RefreshPolicy("")
 	} else {
-		h.RefreshPolicy(scope)
+		h.RefreshPolicy(strings.TrimPrefix(scope, store.LocalPrefix))
 	}
 }
 
@@ -96,19 +98,19 @@ func (h *Hub) stationExitPassword(c *conn, b protocol.ExitPasswordBody) (string,
 		if setAt > t.Now() || setAt <= 0 {
 			setAt = t.Now() // never trust a station clock that is ahead
 		}
-		cur, err := t.ExitPasswordFor(c.stationID)
+		cur, err := t.LocalExitPasswordFor(c.stationID)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
 		if err == nil && cur.SetAt >= setAt {
-			code = "stale" // an admin changed it after this local change; the station will get the newer one
+			code = "stale" // the local password was changed from the panel after this; the station gets that one
 			return nil
 		}
 		by := b.SetBy
 		if len(by) > 100 {
 			by = by[:100]
 		}
-		if err := t.SetExitPassword(c.stationID, b.Hash, setAt, "station:"+c.stationID+" "+by, store.ExitSourceStation); err != nil {
+		if err := t.SetExitPassword(store.LocalScope(c.stationID), b.Hash, setAt, "station:"+c.stationID+" "+by, store.ExitSourceStation); err != nil {
 			return err
 		}
 		if err := t.AddSecurityEvent(c.stationID, "exit_password_changed_locally", "info", "{}"); err != nil {

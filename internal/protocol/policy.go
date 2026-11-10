@@ -24,6 +24,9 @@ type Policy struct {
 	Timezone   string             `json:"timezone,omitempty"`
 	// ExitPassword unlocks the kiosk to the Windows desktop (break-glass). nil = exit disabled.
 	ExitPassword *ExitPassword `json:"exit_password,omitempty"`
+	// LocalExitPassword is the station's own exit password (set at install, by the
+	// local admin tool, or for this station from the panel). Both passwords work.
+	LocalExitPassword *ExitPassword `json:"local_exit_password,omitempty"`
 }
 
 // ExitPassword is the argon2id hash of the kiosk exit password and when it was set.
