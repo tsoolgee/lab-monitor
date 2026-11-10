@@ -10,7 +10,27 @@ from . import logic
 FONT = "Segoe UI"
 
 
+def verify_exit() -> int:
+    """Used by the uninstaller: ask for the exit password, check it, exit 0 if right."""
+    import os
+    import subprocess
+    import sys
+    from tkinter import simpledialog
+    root = tk.Tk()
+    root.withdraw()
+    pw = simpledialog.askstring("הסרת הקיוסק", "סיסמת יציאה:", show="●", parent=root)
+    if not pw:
+        return 1
+    exe = os.path.join(os.path.dirname(sys.executable), "kiosk-service.exe")
+    env = dict(os.environ, KIOSK_EXIT_PASSWORD=pw)
+    r = subprocess.run([exe, "verify-exit"], env=env, capture_output=True, creationflags=0x08000000)
+    return r.returncode
+
+
 def main() -> None:
+    import sys
+    if "--verify-exit" in sys.argv:
+        sys.exit(verify_exit())
     client = PipeClient()
     root = tk.Tk()
     root.title("ניהול עמדה")

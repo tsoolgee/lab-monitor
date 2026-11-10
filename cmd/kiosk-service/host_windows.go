@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"lab-monitor/internal/service/netguard"
 	"lab-monitor/internal/service/pipe"
 	"lab-monitor/internal/service/proc"
+	"lab-monitor/internal/service/screen"
 	"lab-monitor/internal/service/userlock"
 )
 
@@ -90,6 +92,7 @@ func startHost(ctx context.Context, st *core.Station, cfg core.Config) error {
 		}
 	}
 	st.Actions = winActions{kioskSID: sid, shellPath: shellPath}
+	st.Screen = &winScreen{exe: exe}
 
 	l := &pipe.Listener{KioskSID: sid, ShellPath: shellPath, Policy: pipe.Policy{RequireShellImage: true},
 		Backend: core.PipeBackend{S: st, Launcher: proc.WinLauncher{}},
@@ -233,3 +236,55 @@ func startDevPipe(ctx context.Context, st *core.Station) {
 	go l.Serve(ctx)
 	st.Log.Printf("DEV: shell pipe open for the current user")
 }
+
+// winScreen runs the screen-helper as SYSTEM in the active console session.
+type winScreen struct {
+	exe string
+	mu  sync.Mutex
+	h   *screen.Helper
+	ses uint32
+}
+
+func (w *winScreen) helper() (*screen.Helper, error) {
+	sess := windows.WTSGetActiveConsoleSessionId()
+	if w.h != nil && w.ses == sess {
+		return w.h, nil
+	}
+	if w.h != nil {
+		w.h.Close()
+		w.h = nil
+	}
+	h, err := screen.StartHelper(w.exe, sess)
+	if err != nil {
+		return nil, err
+	}
+	w.h, w.ses = h, sess
+	return h, nil
+}
+
+func (w *winScreen) Frame(maxW, q int) ([]byte, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	h, err := w.helper()
+	if err != nil {
+		return nil, err
+	}
+	b, err := h.Frame(maxW, q)
+	if err != nil { // helper died (session switch, crash): start a new one next time
+		h.Close()
+		w.h = nil
+	}
+	return b, err
+}
+
+func (w *winScreen) Input(in screen.Input) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	h, err := w.helper()
+	if err != nil {
+		return err
+	}
+	return h.Input(in)
+}
+
+func screenHelperMain() error { return screen.RunHelper(os.Stdin, os.Stdout) }

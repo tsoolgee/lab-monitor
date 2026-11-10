@@ -1,0 +1,200 @@
+package hub
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"lab-monitor/internal/protocol"
+	"lab-monitor/internal/server/store"
+)
+
+// Screenshots and built-in remote control (T-15). Frames and screenshots come
+// from the station over its mTLS link; the admin's browser watches through the
+// admin API. Input from the browser is relayed only for a "control" session the
+// server itself opened with a signed StartRemoteSession command.
+
+const maxScreenshot = 4 << 20
+
+// Remote is one live remote-control session.
+type Remote struct {
+	ID        string
+	StationID string
+	AdminID   int64
+	Level     string // view | control
+	Frames    chan []byte
+	done      chan struct{}
+	once      sync.Once
+}
+
+func (r *Remote) close() { r.once.Do(func() { close(r.done) }) }
+
+// Done is closed when the session ends.
+func (r *Remote) Done() <-chan struct{} { return r.done }
+
+type remotes struct {
+	mu sync.Mutex
+	m  map[string]*Remote
+}
+
+func (h *Hub) rem() *remotes {
+	h.remOnce.Do(func() { h.remotes = &remotes{m: map[string]*Remote{}} })
+	return h.remotes
+}
+
+// saveScreenshot stores a JPEG under DataDir/screenshots/<station>/.
+func (h *Hub) saveScreenshot(c *conn, b protocol.ScreenshotBody) error {
+	if len(b.JPEG) < 4 || len(b.JPEG) > maxScreenshot || b.JPEG[0] != 0xFF || b.JPEG[1] != 0xD8 {
+		return h.st.WithTx(c.ctx, func(t *store.Tx) error {
+			return t.AddSecurityEvent(c.stationID, "bad_screenshot", "warning", "{}")
+		})
+	}
+	if h.DataDir == "" {
+		return nil
+	}
+	c.mu.Lock()
+	if time.Since(c.lastShot) < time.Second { // a station can't flood the disk
+		c.mu.Unlock()
+		return nil
+	}
+	c.lastShot = time.Now()
+	uid := c.userID
+	c.mu.Unlock()
+	rel := filepath.Join("screenshots", c.stationID, fmt.Sprintf("%s-%s.jpg", time.Now().Format("20060102-150405"), randHex(3)))
+	full := filepath.Join(h.DataDir, rel)
+	if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(full, b.JPEG, 0o600); err != nil {
+		return err
+	}
+	return h.st.WithTx(c.ctx, func(t *store.Tx) error {
+		id, err := t.AddScreenshot(c.stationID, uid, rel, int64(len(b.JPEG)))
+		if err == nil {
+			h.publish(Event{Kind: "screenshot", StationID: c.stationID, Detail: fmt.Sprint(id)})
+		}
+		return err
+	})
+}
+
+// pruneScreenshots deletes files past retention.
+func (h *Hub) pruneScreenshots(ctx context.Context) {
+	var files []string
+	h.st.WithTx(ctx, func(t *store.Tx) error {
+		var err error
+		files, err = t.ExpiredScreenshots()
+		return err
+	})
+	for _, f := range files {
+		os.Remove(filepath.Join(h.DataDir, f))
+	}
+}
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+var ErrStationOffline = errors.New("station_offline")
+
+// StartRemote opens a remote session: records it, sends the signed command.
+func (h *Hub) StartRemote(ctx context.Context, stationID string, adminID int64, level, ip string) (*Remote, error) {
+	if level != "view" && level != "control" {
+		return nil, errors.New("bad level")
+	}
+	h.mu.Lock()
+	_, online := h.conns[stationID]
+	h.mu.Unlock()
+	if !online {
+		return nil, ErrStationOffline
+	}
+	r := &Remote{ID: randHex(12), StationID: stationID, AdminID: adminID, Level: level, Frames: make(chan []byte, 4), done: make(chan struct{})}
+	if err := h.st.WithTx(ctx, func(t *store.Tx) error {
+		if err := t.StartRemote(r.ID, adminID, stationID, level); err != nil {
+			return err
+		}
+		_, err := t.Audit(store.ActorAdmin, fmt.Sprint(adminID), "remote.start", "station:"+stationID, map[string]string{"remote": r.ID, "level": level}, ip)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	rs := h.rem()
+	rs.mu.Lock()
+	rs.m[r.ID] = r
+	rs.mu.Unlock()
+	if _, err := h.Enqueue(ctx, stationID, protocol.CmdStartRemote, protocol.RemoteParams{RemoteID: r.ID, Level: level, FPS: 4, MaxW: 1280}, time.Minute, fmt.Sprintf("admin:%d", adminID)); err != nil {
+		h.StopRemote(context.Background(), r.ID, ip)
+		return nil, err
+	}
+	return r, nil
+}
+
+// StopRemote ends a session (browser closed, admin pressed stop, station gone).
+func (h *Hub) StopRemote(ctx context.Context, id, ip string) {
+	rs := h.rem()
+	rs.mu.Lock()
+	r := rs.m[id]
+	delete(rs.m, id)
+	rs.mu.Unlock()
+	if r == nil {
+		return
+	}
+	r.close()
+	h.Enqueue(ctx, r.StationID, protocol.CmdStopRemote, protocol.RemoteParams{RemoteID: id}, time.Minute, fmt.Sprintf("admin:%d", r.AdminID))
+	h.st.WithTx(ctx, func(t *store.Tx) error {
+		if err := t.EndRemote(id); err != nil {
+			return err
+		}
+		_, err := t.Audit(store.ActorAdmin, fmt.Sprint(r.AdminID), "remote.stop", "station:"+r.StationID, map[string]string{"remote": id}, ip)
+		return err
+	})
+}
+
+// remoteFrame forwards a station frame to the viewer (dropped if the viewer is slow).
+func (h *Hub) remoteFrame(c *conn, b protocol.RemoteFrameBody) {
+	rs := h.rem()
+	rs.mu.Lock()
+	r := rs.m[b.RemoteID]
+	rs.mu.Unlock()
+	if r == nil || r.StationID != c.stationID || len(b.JPEG) > maxScreenshot {
+		return
+	}
+	select {
+	case r.Frames <- b.JPEG:
+	default:
+	}
+}
+
+// RemoteInput relays one input event from the viewer (control sessions only).
+func (h *Hub) RemoteInput(r *Remote, input json.RawMessage) error {
+	if r.Level != "control" {
+		return errors.New("view_only")
+	}
+	if len(input) > 1024 {
+		return errors.New("too_large")
+	}
+	h.mu.Lock()
+	c := h.conns[r.StationID]
+	h.mu.Unlock()
+	if c == nil {
+		return ErrStationOffline
+	}
+	c.reply("", protocol.MsgRemoteInput, protocol.RemoteInputBody{RemoteID: r.ID, Input: input})
+	return nil
+}
+
+// Remote returns a live session by id (nil if none).
+func (h *Hub) Remote(id string) *Remote {
+	rs := h.rem()
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	return rs.m[id]
+}

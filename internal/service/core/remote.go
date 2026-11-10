@@ -1,0 +1,143 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"lab-monitor/internal/protocol"
+	"lab-monitor/internal/service/screen"
+)
+
+// Screen captures frames and injects input in the user's session (T-15).
+// The Windows host implements it with the screen-helper process.
+type Screen interface {
+	Frame(maxW, quality int) ([]byte, error)
+	Input(in screen.Input) error
+}
+
+type remoteSession struct {
+	id     string
+	level  string
+	cancel context.CancelFunc
+}
+
+// MaxRemote is the longest a remote session may run without being restarted.
+const MaxRemote = 30 * time.Minute
+
+func (s *Station) screenshot(commandID string) (bool, string) {
+	if s.Screen == nil {
+		return false, ErrNotImplemented.Error()
+	}
+	jpg, err := s.Screen.Frame(1280, 60)
+	if err != nil {
+		return false, "capture_failed"
+	}
+	s.mu.Lock()
+	l := s.link
+	s.mu.Unlock()
+	if l == nil {
+		return false, ErrOffline.Error()
+	}
+	l.send(protocol.MsgScreenshot, "", protocol.ScreenshotBody{CommandID: commandID, JPEG: jpg})
+	return true, "sent"
+}
+
+func (s *Station) startRemote(p protocol.RemoteParams) (bool, string) {
+	if s.Screen == nil {
+		return false, ErrNotImplemented.Error()
+	}
+	if p.RemoteID == "" || (p.Level != "view" && p.Level != "control") {
+		return false, "bad_params"
+	}
+	fps := p.FPS
+	if fps <= 0 || fps > 10 {
+		fps = 4
+	}
+	maxW := p.MaxW
+	if maxW <= 0 || maxW > 1920 {
+		maxW = 1280
+	}
+	s.stopRemote("")
+	ctx, cancel := context.WithTimeout(context.Background(), MaxRemote)
+	s.mu.Lock()
+	s.remote = &remoteSession{id: p.RemoteID, level: p.Level, cancel: cancel}
+	s.mu.Unlock()
+	s.changed() // the Shell shows "someone is viewing this screen"
+	go func() {
+		defer s.stopRemote(p.RemoteID)
+		t := time.NewTicker(time.Second / time.Duration(fps))
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+			s.mu.Lock()
+			l := s.link
+			s.mu.Unlock()
+			if l == nil {
+				return
+			}
+			jpg, err := s.Screen.Frame(maxW, 50)
+			if err != nil {
+				continue
+			}
+			l.send(protocol.MsgRemoteFrame, "", protocol.RemoteFrameBody{RemoteID: p.RemoteID, JPEG: jpg})
+		}
+	}()
+	return true, "started"
+}
+
+// stopRemote ends the session with this id ("" = any).
+func (s *Station) stopRemote(id string) {
+	s.mu.Lock()
+	r := s.remote
+	if r == nil || (id != "" && r.id != id) {
+		s.mu.Unlock()
+		return
+	}
+	s.remote = nil
+	s.mu.Unlock()
+	r.cancel()
+	s.changed()
+}
+
+var errNoRemote = errors.New("no remote session")
+
+// remoteInput applies input only for the active control session started by a signed command.
+func (s *Station) remoteInput(b protocol.RemoteInputBody) error {
+	s.mu.Lock()
+	r := s.remote
+	s.mu.Unlock()
+	if r == nil || r.id != b.RemoteID || r.level != "control" || s.Screen == nil {
+		return errNoRemote
+	}
+	var in screen.Input
+	if err := json.Unmarshal(b.Input, &in); err != nil || !in.Valid() {
+		return errors.New("bad input")
+	}
+	return s.Screen.Input(in)
+}
+
+// periodicShots sends a screenshot every `every` while a user is in a session (feature "screenshots").
+func (s *Station) periodicShots(ctx context.Context, every time.Duration) {
+	if every <= 0 {
+		return
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		sn := s.Snapshot()
+		if sn.Session != nil && !sn.Session.Lobby && !sn.Maintenance {
+			s.screenshot("")
+		}
+	}
+}

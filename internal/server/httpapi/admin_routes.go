@@ -85,6 +85,7 @@ func (a *Admin) AdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+p+"admins", a.authed(PermAdmins, a.createAdmin))
 	mux.HandleFunc("PUT "+p+"admins/{id}", a.authed(PermAdmins, a.updateAdmin))
 	mux.HandleFunc("POST "+p+"admins/{id}/reset-2fa", a.authed(PermAdmins, a.reset2FA))
+	a.RemoteRoutes(mux)
 }
 
 // tx runs fn and maps known errors to HTTP codes; on success writes out.

@@ -114,6 +114,11 @@ func main() {
 			fail(err)
 		}
 		fmt.Println("exit password set")
+	case "screen-helper":
+		// started by the service as SYSTEM inside the user's session (T-15); not for humans
+		if err := screenHelperMain(); err != nil {
+			os.Exit(1)
+		}
 	case "verify-exit":
 		// used by the uninstaller: exit code 0 only with the right exit password (env KIOSK_EXIT_PASSWORD)
 		fs.Parse(os.Args[2:])

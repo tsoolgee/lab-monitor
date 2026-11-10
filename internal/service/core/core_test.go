@@ -23,6 +23,7 @@ import (
 	"lab-monitor/internal/server/identity"
 	"lab-monitor/internal/server/passwd"
 	"lab-monitor/internal/server/store"
+	"lab-monitor/internal/service/screen"
 )
 
 var weak = passwd.Params{MemoryKiB: 1024, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}
@@ -45,6 +46,7 @@ func startServer(t *testing.T, st *store.Store, addr string) *srv {
 	}
 	h := hub.New(st, id, accounting.New(st))
 	h.Log = log.New(io.Discard, "", 0)
+	h.DataDir = t.TempDir()
 	mux := http.NewServeMux()
 	httpapi.StationRoutes(mux, id, h.ServeStation)
 	mux.HandleFunc("GET /ca.pem", func(w http.ResponseWriter, r *http.Request) { w.Write(id.CA.CertPEM()) })
@@ -315,4 +317,73 @@ func TestInstallExitPasswordAndF8Exit(t *testing.T) {
 		db.WithTx(context.Background(), func(x *store.Tx) error { e, _ = x.ExitPasswordScope("LAB-01"); return nil })
 		return e.Source == store.ExitSourceStation && passwd.Verify("install-pw", e.Hash)
 	})
+}
+
+
+type fakeScreen struct {
+	inputs chan screen.Input
+}
+
+var tinyJPEG = []byte{0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, 'J', 'F', 'I', 'F', 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xFF, 0xD9}
+
+func (f *fakeScreen) Frame(int, int) ([]byte, error) { return tinyJPEG, nil }
+func (f *fakeScreen) Input(in screen.Input) error   { f.inputs <- in; return nil }
+
+func TestScreenshotsAndRemote(t *testing.T) {
+	s, f, db := setup(t)
+	ctx := context.Background()
+	enrollStation(t, s, f)
+	st, _ := run(t, f)
+	fs := &fakeScreen{inputs: make(chan screen.Input, 4)}
+	st.Screen = fs
+	eventually(t, "online", func() bool { return st.Snapshot().Mode == ModeOnline })
+
+	cid, _ := s.h.Enqueue(ctx, "LAB-01", protocol.CmdScreenshot, nil, time.Minute, "admin:1")
+	eventually(t, "screenshot stored", func() bool {
+		var n int
+		db.WithTx(ctx, func(x *store.Tx) error { l, _ := x.Screenshots("LAB-01", 10); n = len(l); return nil })
+		return n == 1
+	})
+	eventually(t, "command success", func() bool {
+		var c store.CommandRow
+		db.WithTx(ctx, func(x *store.Tx) error { c, _ = x.CommandByID(cid); return nil })
+		return c.Status == store.CmdSuccess
+	})
+
+	// view-only: frames flow, input is refused
+	rv, err := s.h.StartRemote(ctx, "LAB-01", 1, "view", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case fr := <-rv.Frames:
+		if fr[0] != 0xFF {
+			t.Fatal("frame")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no frames")
+	}
+	eventually(t, "shell sees remote", func() bool { return st.Snapshot().RemoteActive })
+	if err := s.h.RemoteInput(rv, json.RawMessage(`{"type":"move","x":0.5,"y":0.5}`)); err == nil {
+		t.Fatal("input accepted on a view session")
+	}
+	s.h.StopRemote(ctx, rv.ID, "")
+	eventually(t, "remote stopped on station", func() bool { return !st.Snapshot().RemoteActive })
+
+	// control: input reaches the screen; a forged remote id does not
+	rc, _ := s.h.StartRemote(ctx, "LAB-01", 1, "control", "")
+	eventually(t, "control active", func() bool { return st.Snapshot().RemoteLevel == "control" })
+	s.h.RemoteInput(rc, json.RawMessage(`{"type":"down","x":0.1,"y":0.2,"button":0}`))
+	select {
+	case in := <-fs.inputs:
+		if in.Type != "down" || in.X != 0.1 {
+			t.Fatalf("%+v", in)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("input not delivered")
+	}
+	if err := st.remoteInput(protocol.RemoteInputBody{RemoteID: "forged", Input: json.RawMessage(`{"type":"move"}`)}); err == nil {
+		t.Fatal("forged remote id accepted")
+	}
+	s.h.StopRemote(ctx, rc.ID, "")
 }

@@ -122,6 +122,7 @@ func Run(ctx context.Context, cfg Config) error {
 	acct := accounting.New(st)
 	h := hub.New(st, id, acct)
 	h.Log = lg
+	h.DataDir = cfg.DataDir
 	adm := httpapi.NewAdmin(st, id, h, acct)
 
 	mux := http.NewServeMux()

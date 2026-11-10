@@ -218,6 +218,8 @@ func (s *Station) connectOnce(ctx context.Context) error {
 		go s.pushExit(lctx, "local")
 	}
 	go s.renewIfNeeded(l)
+	go s.periodicShots(lctx, time.Duration(w.ScreenshotEverySec)*time.Second)
+	defer s.stopRemote("") // a remote session never outlives the connection
 
 	hb := time.Duration(max(w.HeartbeatSec, 1)) * time.Second
 	t := time.NewTicker(hb)
@@ -348,6 +350,11 @@ func (s *Station) reader(l *link, welcome chan<- protocol.WelcomeBody) error {
 				}
 				l.send(protocol.MsgAck, "", protocol.AckBody{CommandID: c.ID, Status: st, Result: res})
 			}(c)
+		case protocol.MsgRemoteInput:
+			var b protocol.RemoteInputBody
+			if json.Unmarshal(m.Body, &b) == nil {
+				s.remoteInput(b)
+			}
 		case protocol.MsgTick:
 			var t protocol.TickBody
 			if json.Unmarshal(m.Body, &t) == nil {

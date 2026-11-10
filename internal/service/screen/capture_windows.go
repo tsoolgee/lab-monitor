@@ -1,0 +1,308 @@
+//go:build windows
+
+package screen
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"image"
+	"image/jpeg"
+	"io"
+	"os"
+	"os/exec"
+	"sync"
+	"syscall"
+	"unsafe"
+
+	"golang.org/x/image/draw"
+	"golang.org/x/sys/windows"
+)
+
+var (
+	user32                   = windows.NewLazySystemDLL("user32.dll")
+	gdi32                    = windows.NewLazySystemDLL("gdi32.dll")
+	pGetDC                   = user32.NewProc("GetDC")
+	pReleaseDC               = user32.NewProc("ReleaseDC")
+	pGetSystemMetrics        = user32.NewProc("GetSystemMetrics")
+	pOpenInputDesktop        = user32.NewProc("OpenInputDesktop")
+	pSetThreadDesktop        = user32.NewProc("SetThreadDesktop")
+	pCloseDesktop            = user32.NewProc("CloseDesktop")
+	pOpenWindowStation       = user32.NewProc("OpenWindowStationW")
+	pSetProcessWindowStation = user32.NewProc("SetProcessWindowStation")
+	pSendInput               = user32.NewProc("SendInput")
+	pSetProcessDPIAware      = user32.NewProc("SetProcessDPIAware")
+	pCreateCompatibleDC      = gdi32.NewProc("CreateCompatibleDC")
+	pCreateCompatibleBitmap  = gdi32.NewProc("CreateCompatibleBitmap")
+	pSelectObject            = gdi32.NewProc("SelectObject")
+	pBitBlt                  = gdi32.NewProc("BitBlt")
+	pGetDIBits               = gdi32.NewProc("GetDIBits")
+	pDeleteObject            = gdi32.NewProc("DeleteObject")
+	pDeleteDC                = gdi32.NewProc("DeleteDC")
+)
+
+const (
+	smCXScreen = 0
+	smCYScreen = 1
+	srccopy    = 0x00CC0020
+	captureblt = 0x40000000
+)
+
+// attachInputDesktop follows the desktop that currently receives input
+// (normal desktop, lock screen or UAC prompt).
+func attachInputDesktop() {
+	ws, _ := windows.UTF16PtrFromString("WinSta0")
+	if h, _, _ := pOpenWindowStation.Call(uintptr(unsafe.Pointer(ws)), 0, 0x37F); h != 0 {
+		pSetProcessWindowStation.Call(h)
+	}
+	if d, _, _ := pOpenInputDesktop.Call(0, 0, 0x10000000 /* GENERIC_ALL */); d != 0 {
+		pSetThreadDesktop.Call(d)
+		// the previous thread desktop handle is not closed: it may still be in use
+	}
+}
+
+type bitmapInfoHeader struct {
+	Size          uint32
+	Width         int32
+	Height        int32
+	Planes        uint16
+	BitCount      uint16
+	Compression   uint32
+	SizeImage     uint32
+	XPelsPerMeter int32
+	YPelsPerMeter int32
+	ClrUsed       uint32
+	ClrImportant  uint32
+}
+
+// Capture grabs the whole primary screen as RGBA.
+func Capture() (*image.RGBA, error) {
+	attachInputDesktop()
+	w, _, _ := pGetSystemMetrics.Call(smCXScreen)
+	h, _, _ := pGetSystemMetrics.Call(smCYScreen)
+	if w == 0 || h == 0 {
+		return nil, errors.New("no screen")
+	}
+	src, _, _ := pGetDC.Call(0)
+	if src == 0 {
+		return nil, errors.New("GetDC failed")
+	}
+	defer pReleaseDC.Call(0, src)
+	mem, _, _ := pCreateCompatibleDC.Call(src)
+	defer pDeleteDC.Call(mem)
+	bmp, _, _ := pCreateCompatibleBitmap.Call(src, w, h)
+	defer pDeleteObject.Call(bmp)
+	old, _, _ := pSelectObject.Call(mem, bmp)
+	defer pSelectObject.Call(mem, old)
+	if r, _, _ := pBitBlt.Call(mem, 0, 0, w, h, src, 0, 0, srccopy|captureblt); r == 0 {
+		return nil, errors.New("BitBlt failed")
+	}
+	hdr := bitmapInfoHeader{Size: 40, Width: int32(w), Height: -int32(h), Planes: 1, BitCount: 32}
+	img := image.NewRGBA(image.Rect(0, 0, int(w), int(h)))
+	if r, _, _ := pGetDIBits.Call(mem, bmp, 0, h, uintptr(unsafe.Pointer(&img.Pix[0])), uintptr(unsafe.Pointer(&hdr)), 0); r == 0 {
+		return nil, errors.New("GetDIBits failed")
+	}
+	for i := 0; i < len(img.Pix); i += 4 { // BGRA -> RGBA
+		img.Pix[i], img.Pix[i+2], img.Pix[i+3] = img.Pix[i+2], img.Pix[i], 255
+	}
+	return img, nil
+}
+
+// JPEG encodes img scaled to at most maxW wide.
+func JPEG(img *image.RGBA, maxW, quality int) ([]byte, error) {
+	var out image.Image = img
+	if b := img.Bounds(); maxW > 0 && b.Dx() > maxW {
+		dst := image.NewRGBA(image.Rect(0, 0, maxW, b.Dy()*maxW/b.Dx()))
+		draw.ApproxBiLinear.Scale(dst, dst.Bounds(), img, b, draw.Src, nil)
+		out = dst
+	}
+	if quality <= 0 || quality > 95 {
+		quality = 60
+	}
+	var buf bytes.Buffer
+	err := jpeg.Encode(&buf, out, &jpeg.Options{Quality: quality})
+	return buf.Bytes(), err
+}
+
+// --- input ---
+
+type mouseInput struct {
+	Type      uint32
+	_         uint32
+	Dx, Dy    int32
+	MouseData uint32
+	Flags     uint32
+	Time      uint32
+	ExtraInfo uintptr
+}
+
+type keybdInput struct {
+	Type      uint32
+	_         uint32
+	VK, Scan  uint16
+	Flags     uint32
+	Time      uint32
+	ExtraInfo uintptr
+	_         [8]byte // pad to the size of the INPUT union
+}
+
+func send(p unsafe.Pointer, size uintptr) { pSendInput.Call(1, uintptr(p), size) }
+
+// Inject performs one validated input event on the input desktop.
+func Inject(in Input) error {
+	if !in.Valid() {
+		return errors.New("bad input")
+	}
+	attachInputDesktop()
+	const (
+		inputMouse, inputKeyboard = 0, 1
+		moveAbs                   = 0x0001 | 0x8000
+		wheel                     = 0x0800
+		keyUp, unicode            = 0x0002, 0x0004
+	)
+	downFlags := []uint32{0x0002, 0x0020, 0x0008}
+	upFlags := []uint32{0x0004, 0x0040, 0x0010}
+	switch in.Type {
+	case "move", "down", "up":
+		m := mouseInput{Type: inputMouse, Dx: int32(in.X * 65535), Dy: int32(in.Y * 65535), Flags: moveAbs}
+		if in.Type == "down" {
+			m.Flags |= downFlags[in.Button]
+		} else if in.Type == "up" {
+			m.Flags |= upFlags[in.Button]
+		}
+		send(unsafe.Pointer(&m), unsafe.Sizeof(m))
+	case "wheel":
+		m := mouseInput{Type: inputMouse, MouseData: uint32(int32(in.Delta)), Flags: wheel}
+		send(unsafe.Pointer(&m), unsafe.Sizeof(m))
+	case "key_down", "key_up":
+		k := keybdInput{Type: inputKeyboard, VK: in.VK}
+		if in.Type == "key_up" {
+			k.Flags = keyUp
+		}
+		send(unsafe.Pointer(&k), unsafe.Sizeof(mouseInput{}))
+	case "text":
+		for _, r := range syscall.StringToUTF16(in.Text) {
+			if r == 0 {
+				break
+			}
+			for _, f := range []uint32{unicode, unicode | keyUp} {
+				k := keybdInput{Type: inputKeyboard, Scan: r, Flags: f}
+				send(unsafe.Pointer(&k), unsafe.Sizeof(mouseInput{}))
+			}
+		}
+	}
+	return nil
+}
+
+// RunHelper is the screen-helper process: the stdin/stdout protocol loop.
+func RunHelper(in io.Reader, out io.Writer) error {
+	pSetProcessDPIAware.Call()
+	sc := bufio.NewScanner(in)
+	sc.Buffer(make([]byte, 64<<10), 64<<10)
+	w := bufio.NewWriter(out)
+	for sc.Scan() {
+		var op Op
+		if json.Unmarshal(sc.Bytes(), &op) != nil {
+			continue
+		}
+		switch op.Op {
+		case "frame":
+			var data []byte
+			if img, err := Capture(); err == nil {
+				data, _ = JPEG(img, op.MaxW, op.Quality)
+			}
+			binary.Write(w, binary.BigEndian, uint32(len(data)))
+			w.Write(data)
+			w.Flush()
+		case "input":
+			if op.Input != nil {
+				Inject(*op.Input)
+			}
+		}
+	}
+	return sc.Err()
+}
+
+// Helper drives a screen-helper process in a user session.
+type Helper struct {
+	mu   sync.Mutex
+	cmd  *exec.Cmd
+	in   io.WriteCloser
+	out  *bufio.Reader
+	exe  string
+	sess uint32
+}
+
+// StartHelper launches `exe screen-helper` as SYSTEM in the given session.
+func StartHelper(exe string, session uint32) (*Helper, error) {
+	var self windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ALL_ACCESS, &self); err != nil {
+		return nil, err
+	}
+	defer self.Close()
+	var tok windows.Token
+	if err := windows.DuplicateTokenEx(self, windows.MAXIMUM_ALLOWED, nil, windows.SecurityImpersonation, windows.TokenPrimary, &tok); err != nil {
+		return nil, err
+	}
+	if err := windows.SetTokenInformation(tok, windows.TokenSessionId, (*byte)(unsafe.Pointer(&session)), 4); err != nil {
+		tok.Close()
+		return nil, err
+	}
+	cmd := exec.Command(exe, "screen-helper")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Token: syscall.Token(tok), HideWindow: true}
+	in, _ := cmd.StdinPipe()
+	outp, _ := cmd.StdoutPipe()
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		tok.Close()
+		return nil, err
+	}
+	tok.Close()
+	return &Helper{cmd: cmd, in: in, out: bufio.NewReaderSize(outp, 1<<20), exe: exe, sess: session}, nil
+}
+
+// Frame asks for one JPEG frame.
+func (h *Helper) Frame(maxW, quality int) ([]byte, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	b, _ := json.Marshal(Op{Op: "frame", MaxW: maxW, Quality: quality})
+	if _, err := h.in.Write(append(b, '\n')); err != nil {
+		return nil, err
+	}
+	var n uint32
+	if err := binary.Read(h.out, binary.BigEndian, &n); err != nil {
+		return nil, err
+	}
+	if n > 16<<20 {
+		return nil, errors.New("frame too large")
+	}
+	data := make([]byte, n)
+	_, err := io.ReadFull(h.out, data)
+	if n == 0 {
+		return nil, errors.New("capture failed")
+	}
+	return data, err
+}
+
+// Input forwards one event.
+func (h *Helper) Input(in Input) error {
+	if !in.Valid() {
+		return errors.New("bad input")
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	b, _ := json.Marshal(Op{Op: "input", Input: &in})
+	_, err := h.in.Write(append(b, '\n'))
+	return err
+}
+
+// Close stops the helper.
+func (h *Helper) Close() {
+	h.in.Close()
+	if h.cmd.Process != nil {
+		h.cmd.Process.Kill()
+	}
+	h.cmd.Wait()
+}

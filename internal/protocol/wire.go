@@ -22,16 +22,19 @@ const (
 	MsgRenew        = "renew"
 	MsgEvent        = "event"         // app/proxy/security events reported by the service
 	MsgExitPassword = "exit_password" // exit password changed locally on the station
+	MsgScreenshot   = "screenshot"    // a JPEG (on command or periodic)
+	MsgRemoteFrame  = "remote_frame"  // one frame of a remote-control session
 )
 
 // Server -> station.
 const (
-	MsgWelcome = "welcome"
-	MsgTick    = "tick"
-	MsgCommand = "command" // Body is a Signed command
-	MsgPolicy  = "policy"  // Body is a Signed policy
-	MsgReply   = "reply"
-	MsgError   = "error"
+	MsgWelcome     = "welcome"
+	MsgTick        = "tick"
+	MsgCommand     = "command" // Body is a Signed command
+	MsgPolicy      = "policy"  // Body is a Signed policy
+	MsgReply       = "reply"
+	MsgRemoteInput = "remote_input" // input event for an active remote-control session
+	MsgError       = "error"
 )
 
 // NewMsg builds an envelope.
@@ -154,6 +157,32 @@ type EventBody struct {
 	Data     map[string]any `json:"data,omitempty"`
 }
 
+// ScreenshotBody carries one JPEG (encoding/json base64-encodes []byte).
+type ScreenshotBody struct {
+	CommandID string `json:"command_id,omitempty"`
+	JPEG      []byte `json:"jpeg"`
+}
+
+// RemoteFrameBody is one frame of a remote session.
+type RemoteFrameBody struct {
+	RemoteID string `json:"remote_id"`
+	JPEG     []byte `json:"jpeg"`
+}
+
+// RemoteInputBody is forwarded from the admin's browser to the station.
+type RemoteInputBody struct {
+	RemoteID string          `json:"remote_id"`
+	Input    json.RawMessage `json:"input"`
+}
+
+// RemoteParams are the params of StartRemoteSession / StopRemoteSession.
+type RemoteParams struct {
+	RemoteID string `json:"remote_id"`
+	Level    string `json:"level,omitempty"` // view | control
+	FPS      int    `json:"fps,omitempty"`
+	MaxW     int    `json:"max_w,omitempty"`
+}
+
 // WelcomeBody is the first message after the station connects.
 type WelcomeBody struct {
 	StationID    string          `json:"station_id"`
@@ -161,6 +190,8 @@ type WelcomeBody struct {
 	HeartbeatSec int64           `json:"heartbeat_sec"`
 	SigningKeys  []string        `json:"signing_keys"`
 	Features     map[string]bool `json:"features"`
+	// ScreenshotEverySec: periodic screenshots during a session (0 = off)
+	ScreenshotEverySec int64 `json:"screenshot_every_sec,omitempty"`
 }
 
 // TickBody is the server's answer to a heartbeat with a session.

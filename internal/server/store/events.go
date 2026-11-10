@@ -59,3 +59,94 @@ func clip(s string, n int) string {
 	}
 	return s
 }
+
+// Screenshot is a row of screenshots.
+type Screenshot struct {
+	ID        int64
+	StationID string
+	UserID    int64
+	TS        int64
+	File      string // relative to the data dir
+	Bytes     int64
+}
+
+// AddScreenshot records a stored screenshot file.
+func (t *Tx) AddScreenshot(stationID string, userID int64, file string, size int64) (int64, error) {
+	var uid any
+	if userID > 0 {
+		uid = userID
+	}
+	res, err := t.exec(`INSERT INTO screenshots (station_id, user_id, ts, file, bytes) VALUES (?,?,?,?,?)`, stationID, uid, t.now, file, size)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+// Screenshots lists the newest screenshots (all stations when stationID is "").
+func (t *Tx) Screenshots(stationID string, limit int) ([]Screenshot, error) {
+	q := `SELECT id, station_id, COALESCE(user_id,0), ts, file, bytes FROM screenshots`
+	args := []any{}
+	if stationID != "" {
+		q += ` WHERE station_id=?`
+		args = append(args, stationID)
+	}
+	rows, err := t.query(q+` ORDER BY id DESC LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Screenshot{}
+	for rows.Next() {
+		var s Screenshot
+		if err := rows.Scan(&s.ID, &s.StationID, &s.UserID, &s.TS, &s.File, &s.Bytes); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// ScreenshotByID loads one screenshot row.
+func (t *Tx) ScreenshotByID(id int64) (Screenshot, error) {
+	var s Screenshot
+	err := t.queryRow(`SELECT id, station_id, COALESCE(user_id,0), ts, file, bytes FROM screenshots WHERE id=?`, id).
+		Scan(&s.ID, &s.StationID, &s.UserID, &s.TS, &s.File, &s.Bytes)
+	if err != nil {
+		return s, ErrNotFound
+	}
+	return s, nil
+}
+
+// ExpiredScreenshots removes rows older than the retention setting and returns their files.
+func (t *Tx) ExpiredScreenshots() ([]string, error) {
+	days, err := t.SettingInt(SetRetainScreenshotDays)
+	if err != nil {
+		return nil, err
+	}
+	cut := t.now - days*86400
+	rows, err := t.query(`SELECT file FROM screenshots WHERE ts < ?`, cut)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for rows.Next() {
+		var f string
+		rows.Scan(&f)
+		files = append(files, f)
+	}
+	rows.Close()
+	_, err = t.exec(`DELETE FROM screenshots WHERE ts < ?`, cut)
+	return files, err
+}
+
+// StartRemote / EndRemote record remote-control sessions.
+func (t *Tx) StartRemote(id string, adminID int64, stationID, level string) error {
+	_, err := t.exec(`INSERT INTO remote_sessions (id, admin_id, station_id, level, started_at) VALUES (?,?,?,?,?)`, id, adminID, stationID, level, t.now)
+	return err
+}
+
+func (t *Tx) EndRemote(id string) error {
+	_, err := t.exec(`UPDATE remote_sessions SET ended_at=? WHERE id=? AND ended_at IS NULL`, t.now, id)
+	return err
+}

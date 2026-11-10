@@ -262,8 +262,11 @@ loaders.overview = async () => {
       <div class="meta">${esc(st.DisplayName && st.DisplayName !== st.StationID ? st.DisplayName : "")} ${st.GroupName ? "· " + esc(st.GroupName) : ""}</div>
       <div><span class="pill ${esc(st.Status)}">${STATUS[st.Status] || esc(st.Status)}</span> <span class="meta">${ago(st.LastHeartbeat)}</span></div>
       <div class="user">${s ? `👤 ${esc(userName(s.UserID))} <span class="meta">${s.State === "lobby" ? "באזור האישי" : fmtDur(s.SecondsUsed)}</span>` : `<span class="meta">פנויה</span>`}</div>
+      <div class="st-actions"><button class="link" data-shots>צילומים</button>${can("remote_view") && st.connected ? `<button class="link" data-remote>מסך חי</button>` : ""}</div>
     </div>`);
     el.onclick = () => { toggleSel(st.StationID); loaders.overview(); };
+    const sb = $("[data-shots]", el); if (sb) sb.onclick = e => { e.stopPropagation(); showShots(st.StationID); };
+    const rb = $("[data-remote]", el); if (rb) rb.onclick = e => { e.stopPropagation(); openRemote(st.StationID); };
     grid.append(el);
   }
   updateSelCount();
@@ -300,6 +303,46 @@ $$("[data-cmd]").forEach(b => b.onclick = () => {
   if (danger) return dialog(`${CMD[type]} — ${ids.length} עמדות`, [{ html: `<p>לבצע "${CMD[type]}" ב: ${esc(ids.join(", "))}?</p>` }], () => send(), CMD[type]);
   run(() => send());
 });
+
+// ---------- screenshots & remote (T-15) ----------
+async function showShots(station) {
+  const list = await run(() => api("GET", `screenshots?station=${encodeURIComponent(station)}`));
+  const imgs = (list || []).slice(0, 12).map(x => `<figure class="shot"><a href="${API}screenshots/${x.ID}/image" target="_blank" rel="noopener"><img loading="lazy" src="${API}screenshots/${x.ID}/image" alt=""></a><figcaption>${fmtTime(x.TS)}</figcaption></figure>`).join("");
+  dialog(`צילומי מסך — ${station}`, [{ html: `<div class="shots">${imgs || '<p class="muted">אין צילומים</p>'}</div>` }],
+    async () => { await api("POST", "commands", { station_ids: [station], type: "Screenshot" }); toast("התבקש צילום חדש"); setTimeout(() => showShots(station), 2500); }, "צלם עכשיו");
+}
+
+async function openRemote(station) {
+  const control = can("remote_control");
+  let r;
+  try { r = await api("POST", "remote", { station_id: station, level: control ? "control" : "view" }); }
+  catch (e) { toast(e.code === "station_offline" ? "העמדה לא מחוברת" : e.code === "remote_disabled" ? "שליטה מרחוק כבויה בהגדרות" : e.message, true); return; }
+  const dlg = h(`<dialog class="remote"><div class="toolbar"><b>${esc(station)}</b><span class="muted">${control ? "שליטה" : "צפייה בלבד"} · נרשם ביומן</span><span class="spacer"></span><button data-close>סגירה</button></div>
+    <img alt="" tabindex="0" draggable="false"><p class="muted small" data-status>מתחבר…</p></dialog>`);
+  document.body.append(dlg);
+  const img = $("img", dlg), status = $("[data-status]", dlg);
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${API}remote/${r.remote_id}/ws`);
+  ws.binaryType = "blob";
+  let last = null;
+  ws.onmessage = m => { const u = URL.createObjectURL(m.data); img.src = u; if (last) URL.revokeObjectURL(last); last = u; status.textContent = ""; };
+  ws.onclose = () => { status.textContent = "החיבור נסגר"; };
+  const send = ev => { if (control && ws.readyState === 1) ws.send(JSON.stringify(ev)); };
+  const pos = e => { const b = img.getBoundingClientRect(); return { x: Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)), y: Math.min(1, Math.max(0, (e.clientY - b.top) / b.height)) }; };
+  if (control) {
+    let lastMove = 0;
+    img.onmousemove = e => { if (Date.now() - lastMove > 50) { lastMove = Date.now(); send({ type: "move", ...pos(e) }); } };
+    img.onmousedown = e => { e.preventDefault(); img.focus(); send({ type: "down", button: e.button, ...pos(e) }); };
+    img.onmouseup = e => send({ type: "up", button: e.button, ...pos(e) });
+    img.oncontextmenu = e => e.preventDefault();
+    img.onwheel = e => { e.preventDefault(); send({ type: "wheel", delta: e.deltaY > 0 ? -120 : 120 }); };
+    img.onkeydown = e => { e.preventDefault(); if (e.key.length === 1 && !e.ctrlKey && !e.altKey) send({ type: "text", text: e.key }); else send({ type: "key_down", vk: e.keyCode }); };
+    img.onkeyup = e => { e.preventDefault(); if (!(e.key.length === 1 && !e.ctrlKey && !e.altKey)) send({ type: "key_up", vk: e.keyCode }); };
+  }
+  const close = () => { try { ws.close(); } catch { } api("POST", `remote/${r.remote_id}/stop`).catch(() => { }); if (last) URL.revokeObjectURL(last); dlg.remove(); };
+  $("[data-close]", dlg).onclick = close;
+  dlg.addEventListener("cancel", e => { e.preventDefault(); close(); });
+  dlg.showModal();
+}
 
 // ---------- users ----------
 loaders.users = async () => {

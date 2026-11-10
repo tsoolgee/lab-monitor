@@ -113,6 +113,10 @@ class Shell:
         if state and state.get("message") and state["message"] != self.last_message:
             self.last_message = state["message"]
             self.popup(state["message"])
+        remote = bool(state and state.get("remote_active"))
+        if remote and not getattr(self, "remote_shown", False):
+            self.popup("האחראי מתחבר למסך הזה" + (" ושולט בו" if state.get("remote_level") == "control" else ""))
+        self.remote_shown = remote
         screen = texts.screen_for(state)
         if screen != self.screen:
             self.screen = screen

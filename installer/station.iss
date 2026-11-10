@@ -98,18 +98,13 @@ begin
 end;
 
 function InitializeUninstall: Boolean;
-var pw: string; rc: Integer;
+var rc: Integer;
 begin
-  // removing the kiosk requires the exit password (FR-I5)
-  Result := False;
-  pw := '';
-  if not InputQuery('הסרת הקיוסק', 'סיסמת יציאה:', pw) then Exit;
-  SetEnvironmentVariable('KIOSK_EXIT_PASSWORD', pw);
-  if Exec(ExpandConstant('{app}\kiosk-service.exe'), 'verify-exit', '', SW_HIDE, ewWaitUntilTerminated, rc) and (rc = 0) then
-    Result := True
-  else
-    MsgBox('סיסמה שגויה.', mbError, MB_OK);
-  SetEnvironmentVariable('KIOSK_EXIT_PASSWORD', '');
+  // removing the kiosk requires the exit password (FR-I5); the local admin tool
+  // asks for it and checks it with the service files
+  Result := Exec(ExpandConstant('{app}\kiosk-local-admin.exe'), '--verify-exit', '', SW_SHOW, ewWaitUntilTerminated, rc) and (rc = 0);
+  if not Result then
+    MsgBox('ההסרה בוטלה: נדרשת סיסמת היציאה.', mbError, MB_OK);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

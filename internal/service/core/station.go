@@ -98,6 +98,9 @@ type Snapshot struct {
 	Session     *Session `json:"session,omitempty"`
 	Remaining   int64    `json:"remaining_sec"`
 	Message     string   `json:"message,omitempty"`
+	// RemoteActive: an administrator is viewing (or controlling) this screen
+	RemoteActive bool   `json:"remote_active"`
+	RemoteLevel  string `json:"remote_level,omitempty"`
 }
 
 // Station is the running service core.
@@ -126,6 +129,9 @@ type Station struct {
 	message   string
 	version   int64
 	notify    chan struct{}
+	remote    *remoteSession
+	// Screen is set by the Windows host (screenshots + remote control).
+	Screen Screen
 }
 
 // Open loads the identity and the persisted state. A cached policy is re-verified.
@@ -184,6 +190,9 @@ func (s *Station) snapshotLocked() Snapshot {
 	}
 	sn.CanLogin = s.connected && !s.p.Locked && s.p.Session == nil
 	sn.ExitEnabled = s.exitLocked() != nil
+	if s.remote != nil {
+		sn.RemoteActive, sn.RemoteLevel = true, s.remote.level
+	}
 	if s.p.Session != nil {
 		c := *s.p.Session
 		sn.Session = &c
@@ -624,11 +633,15 @@ func (s *Station) execute(c protocol.Command) (bool, string) {
 		s.endSession("admin_forced")
 		return res(s.Actions.Power(c.Type == protocol.CmdRebootHost))
 	case protocol.CmdScreenshot:
-		ref, err := s.Actions.Screenshot()
-		if err != nil {
-			return false, err.Error()
+		return s.screenshot(c.ID)
+	case protocol.CmdStartRemote, protocol.CmdStopRemote:
+		var rp protocol.RemoteParams
+		json.Unmarshal(c.Params, &rp)
+		if c.Type == protocol.CmdStopRemote {
+			s.stopRemote(rp.RemoteID)
+			return true, "stopped"
 		}
-		return true, ref
+		return s.startRemote(rp)
 	default:
 		return false, ErrNotImplemented.Error()
 	}

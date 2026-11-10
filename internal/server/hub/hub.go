@@ -38,6 +38,11 @@ type Hub struct {
 
 	subMu sync.Mutex
 	subs  map[chan Event]struct{}
+
+	// DataDir is where screenshots are stored ("" = not stored).
+	DataDir string
+	remOnce sync.Once
+	remotes *remotes
 }
 
 // Event is pushed to live subscribers (the admin panel).
@@ -67,6 +72,7 @@ type conn struct {
 	lastFailed     string
 	drifted        bool
 	logins         []int64 // login attempt times, for rate limiting
+	lastShot       time.Time
 }
 
 // CloseAll drops every station connection (server shutdown).
@@ -133,7 +139,7 @@ func (h *Hub) ServeStation(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	ws.SetReadLimit(1 << 20)
+	ws.SetReadLimit(8 << 20) // screenshots / remote frames (base64 JPEG)
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &conn{stationID: sid, ip: clientIP(r), ws: ws, out: make(chan protocol.Msg, 64), ctx: ctx, cancel: cancel}
 
@@ -153,6 +159,14 @@ func (h *Hub) ServeStation(w http.ResponseWriter, r *http.Request) {
 		h.mu.Unlock()
 		ws.Close(websocket.StatusNormalClosure, "")
 		h.audit(store.ActorStation, sid, "station.disconnected", nil, c.ip)
+		rs := h.rem()
+		rs.mu.Lock()
+		for _, r := range rs.m {
+			if r.StationID == sid {
+				r.close()
+			}
+		}
+		rs.mu.Unlock()
 		h.publish(Event{Kind: "station", StationID: sid, Detail: "disconnected"})
 	}()
 
@@ -202,7 +216,7 @@ func (c *conn) reply(id, typ string, body any) {
 func (c *conn) fail(id, code string) { c.reply(id, protocol.MsgError, protocol.ErrorBody{Code: code}) }
 
 func (h *Hub) onConnect(c *conn) error {
-	var hb int64
+	var hb, shotEvery int64
 	var feats map[string]bool
 	err := h.st.WithTx(c.ctx, func(t *store.Tx) error {
 		if err := t.ResetHeartbeatSeq(c.stationID); err != nil {
@@ -214,6 +228,11 @@ func (h *Hub) onConnect(c *conn) error {
 		}
 		if feats, err = t.Features(); err != nil {
 			return err
+		}
+		if feats[store.FeatScreenshots] {
+			if shotEvery, err = t.SettingInt(store.SetScreenshotEverySec); err != nil {
+				return err
+			}
 		}
 		// resume a session that is still open on this station (service restart, FR-ACC5)
 		open, err := t.OpenSessionsForStation(c.stationID)
@@ -230,7 +249,7 @@ func (h *Hub) onConnect(c *conn) error {
 		return err
 	}
 	c.reply("", protocol.MsgWelcome, protocol.WelcomeBody{StationID: c.stationID, ServerTime: h.st.Now().Unix(),
-		HeartbeatSec: hb, SigningKeys: h.id.TrustedSigningKeys(), Features: feats})
+		HeartbeatSec: hb, SigningKeys: h.id.TrustedSigningKeys(), Features: feats, ScreenshotEverySec: shotEvery})
 	if err := h.sendPolicy(c); err != nil {
 		return err
 	}
@@ -390,6 +409,18 @@ func (h *Hub) handle(c *conn, m protocol.Msg) error {
 		}
 		c.reply(m.ID, protocol.MsgReply, map[string]bool{"ok": true})
 		return h.sendPolicy(c)
+	case protocol.MsgScreenshot:
+		var b protocol.ScreenshotBody
+		if decode(m, &b) != nil {
+			return nil
+		}
+		return h.saveScreenshot(c, b)
+	case protocol.MsgRemoteFrame:
+		var b protocol.RemoteFrameBody
+		if decode(m, &b) == nil {
+			h.remoteFrame(c, b)
+		}
+		return nil
 	case protocol.MsgEvent:
 		var b protocol.EventBody
 		if decode(m, &b) != nil {
@@ -750,6 +781,7 @@ func (h *Hub) Run(ctx context.Context, every time.Duration) {
 		if time.Since(lastPrune) > time.Hour {
 			lastPrune = time.Now()
 			h.st.WithTx(ctx, func(t *store.Tx) error { return t.PruneOld() })
+			h.pruneScreenshots(ctx)
 		}
 	}
 }
