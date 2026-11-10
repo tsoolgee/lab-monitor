@@ -1,0 +1,14 @@
+[project]
+name = "kiosk"
+version = "0.1.0.dev0"
+description = "Secure kiosk system for a computer room (spec v2)"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+service = ["pywin32", "psutil", "mss", "Pillow", "requests", "truststore"]
+server = ["fastapi", "uvicorn[standard]", "argon2-cffi", "cryptography"]
+dev = ["pytest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

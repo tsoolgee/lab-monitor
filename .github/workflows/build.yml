@@ -22,6 +22,11 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt pyinstaller
       - run: python test_matcher.py
+      - name: Tests (new kiosk package)
+        working-directory: .
+        run: |
+          pip install pytest
+          python -m pytest -q
       - run: python build.py
       - name: Package
         shell: pwsh
