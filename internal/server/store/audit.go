@@ -73,7 +73,9 @@ type AuditBroken struct {
 	Reason string
 }
 
-func (b *AuditBroken) Error() string { return fmt.Sprintf("audit chain broken at id %d: %s", b.ID, b.Reason) }
+func (b *AuditBroken) Error() string {
+	return fmt.Sprintf("audit chain broken at id %d: %s", b.ID, b.Reason)
+}
 
 // VerifyAudit walks the whole chain. Returns the row count, or *AuditBroken.
 func (t *Tx) VerifyAudit() (int64, error) {

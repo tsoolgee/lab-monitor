@@ -166,11 +166,13 @@ CREATE TABLE IF NOT EXISTS admins (
   password_hash  TEXT NOT NULL,
   totp_secret    TEXT NOT NULL DEFAULT '',   -- base32; empty until enrolled
   totp_confirmed INTEGER NOT NULL DEFAULT 0,
+  totp_last_step INTEGER NOT NULL DEFAULT 0,  -- last accepted TOTP time step (no code reuse)
   role           TEXT NOT NULL,              -- SuperAdmin|Operator|Support|ReadOnly
   allowed_ips    TEXT NOT NULL DEFAULT '',   -- comma separated CIDRs; empty = any admin IP
   failed_logins  INTEGER NOT NULL DEFAULT 0,
   locked_until   INTEGER,
   last_login     INTEGER,
+  disabled       INTEGER NOT NULL DEFAULT 0,
   created_at     INTEGER NOT NULL
 );
 
@@ -180,6 +182,7 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
   csrf       TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
+  last_used  INTEGER NOT NULL DEFAULT 0,
   source_ip  TEXT NOT NULL
 );
 

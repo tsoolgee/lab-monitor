@@ -1,4 +1,4 @@
-package hub
+package hub_test
 
 import (
 	"bytes"
@@ -18,6 +18,7 @@ import (
 	"lab-monitor/internal/protocol"
 	"lab-monitor/internal/server/accounting"
 	"lab-monitor/internal/server/httpapi"
+	"lab-monitor/internal/server/hub"
 	"lab-monitor/internal/server/identity"
 	"lab-monitor/internal/server/passwd"
 	"lab-monitor/internal/server/store"
@@ -27,7 +28,7 @@ type rig struct {
 	t   *testing.T
 	st  *store.Store
 	id  *identity.Identity
-	h   *Hub
+	h   *hub.Hub
 	srv *httptest.Server
 	ca  []byte
 }
@@ -42,7 +43,7 @@ func newRig(t *testing.T) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := New(st, id, accounting.New(st))
+	h := hub.New(st, id, accounting.New(st))
 	mux := http.NewServeMux()
 	httpapi.StationRoutes(mux, id, h.ServeStation)
 	srv := httptest.NewUnstartedServer(mux)
@@ -351,8 +352,8 @@ func TestNoClientCertRejected(t *testing.T) {
 
 func TestExitPassword(t *testing.T) {
 	weak := passwd.Params{MemoryKiB: 1024, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}
-	ExitHashMin, ExitHashParams = weak, weak
-	defer func() { ExitHashMin, ExitHashParams = passwd.Strong, passwd.Strong }()
+	hub.ExitHashMin, hub.ExitHashParams = weak, weak
+	defer func() { hub.ExitHashMin, hub.ExitHashParams = passwd.Strong, passwd.Strong }()
 
 	r := newRig(t)
 	ctx := context.Background()
@@ -379,7 +380,7 @@ func TestExitPassword(t *testing.T) {
 	if p := policy(); p.ExitPassword != nil {
 		t.Fatal("exit should be disabled by default")
 	}
-	if err := r.h.SetExitPassword(ctx, store.ExitScopeAll, "123", "1", ""); err != ErrExitPasswordTooShort {
+	if err := r.h.SetExitPassword(ctx, store.ExitScopeAll, "123", "1", ""); err != hub.ErrExitPasswordTooShort {
 		t.Fatalf("short: %v", err)
 	}
 	// 1. admin sets a global password -> pushed at once

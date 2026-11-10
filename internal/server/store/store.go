@@ -93,8 +93,8 @@ func (s *Store) read(ctx context.Context, fn func(*Tx) error) error {
 }
 
 func (t *Tx) exec(q string, args ...any) (sql.Result, error) { return t.tx.Exec(q, args...) }
-func (t *Tx) queryRow(q string, args ...any) *sql.Row         { return t.tx.QueryRow(q, args...) }
-func (t *Tx) query(q string, args ...any) (*sql.Rows, error)   { return t.tx.Query(q, args...) }
+func (t *Tx) queryRow(q string, args ...any) *sql.Row        { return t.tx.QueryRow(q, args...) }
+func (t *Tx) query(q string, args ...any) (*sql.Rows, error) { return t.tx.Query(q, args...) }
 
 // schema version, bumped by future migrations.
 const schemaVersion = 1

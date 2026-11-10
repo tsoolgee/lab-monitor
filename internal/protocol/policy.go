@@ -11,15 +11,15 @@ import (
 // Policy is the signed effective policy for one station (FR-E1, FR-E2, FR-E3).
 type Policy struct {
 	StationID  string             `json:"station_id"`
-	Version    int64              `json:"version"`     // strictly increasing per station (anti-rollback)
+	Version    int64              `json:"version"` // strictly increasing per station (anti-rollback)
 	IssuedAt   int64              `json:"issued_at"`
 	ValidUntil int64              `json:"valid_until"` // offline cache lifetime
 	FailMode   string             `json:"fail_mode"`   // FailLock | FailGrace
 	Apps       matcher.AppProfile `json:"apps"`
 	AllowURLs  []string           `json:"allow_urls"`
 	BlockURLs  []string           `json:"block_urls"`
-	Features   map[string]bool    `json:"features"` // on/off switch for every feature
-	UserID     int64              `json:"user_id,omitempty"` // 0 = lock screen / no user
+	Features   map[string]bool    `json:"features"`           // on/off switch for every feature
+	UserID     int64              `json:"user_id,omitempty"`  // 0 = lock screen / no user
 	Schedule   []Window           `json:"schedule,omitempty"` // empty = any time
 	Timezone   string             `json:"timezone,omitempty"`
 	// ExitPassword unlocks the kiosk to the Windows desktop (break-glass). nil = exit disabled.

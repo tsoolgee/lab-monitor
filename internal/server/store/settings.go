@@ -12,19 +12,19 @@ import (
 // (decision 8 in PLAN-v2.md). Unknown names are rejected so a typo can't
 // silently create a switch nobody reads.
 const (
-	FeatTimeBilling      = "time_billing"       // charge remaining_time_sec while in a session
-	FeatCreditBilling    = "credit_billing"     // charge credit_agorot per minute
-	FeatQuotas           = "quotas"             // daily/weekly/monthly/total quotas
-	FeatLobby            = "lobby"              // personal area between login and entering
-	FeatLobbyCountsTime  = "lobby_counts_time"  // time in the personal area is billable
-	FeatScreenshots      = "screenshots"        // periodic screenshots
-	FeatProxy            = "proxy"              // local whitelist proxy (off = no web at all, never open)
-	FeatRemoteControl    = "remote_control"     // built-in remote view/control
-	FeatAppControl       = "app_control"        // process allow-list enforcement
-	FeatOfflineGrace     = "offline_grace"      // open sessions may continue offline until local balance ends
-	FeatStationIDOnLock  = "station_id_on_lock" // show the station ID on the lock screen
-	FeatAdmin2FA         = "admin_2fa"          // require TOTP for admins
-	FeatUserLoginLockout = "user_login_lockout" // lock a user after repeated bad passwords
+	FeatTimeBilling      = "time_billing"        // charge remaining_time_sec while in a session
+	FeatCreditBilling    = "credit_billing"      // charge credit_agorot per minute
+	FeatQuotas           = "quotas"              // daily/weekly/monthly/total quotas
+	FeatLobby            = "lobby"               // personal area between login and entering
+	FeatLobbyCountsTime  = "lobby_counts_time"   // time in the personal area is billable
+	FeatScreenshots      = "screenshots"         // periodic screenshots
+	FeatProxy            = "proxy"               // local whitelist proxy (off = no web at all, never open)
+	FeatRemoteControl    = "remote_control"      // built-in remote view/control
+	FeatAppControl       = "app_control"         // process allow-list enforcement
+	FeatOfflineGrace     = "offline_grace"       // open sessions may continue offline until local balance ends
+	FeatStationIDOnLock  = "station_id_on_lock"  // show the station ID on the lock screen
+	FeatAdmin2FA         = "admin_2fa"           // require TOTP for admins
+	FeatUserLoginLockout = "user_login_lockout"  // lock a user after repeated bad passwords
 	FeatAutoLockOnTamper = "auto_lock_on_tamper" // a failed integrity check locks the station (FR-T4)
 )
 
@@ -50,11 +50,11 @@ var DefaultFeatures = map[string]bool{
 const (
 	SetPricePerMinuteAgorot = "price_per_minute_agorot"
 	SetHeartbeatSec         = "heartbeat_sec"
-	SetDegradedAfterSec     = "degraded_after_sec"    // no heartbeat for this long = Degraded (FR-T3)
-	SetOfflineAfterSec      = "offline_after_sec"     // no heartbeat for this long = Offline
-	SetSessionGraceSec      = "session_grace_sec"     // extra billable seconds after the last heartbeat when a station drops (FR-ACC2)
-	SetConcurrentPolicy     = "concurrent_policy"     // reject | takeover: login while the user already has max sessions (FR-ACC3)
-	SetPolicyValiditySec    = "policy_validity_sec"   // valid_until of signed policies
+	SetDegradedAfterSec     = "degraded_after_sec"  // no heartbeat for this long = Degraded (FR-T3)
+	SetOfflineAfterSec      = "offline_after_sec"   // no heartbeat for this long = Offline
+	SetSessionGraceSec      = "session_grace_sec"   // extra billable seconds after the last heartbeat when a station drops (FR-ACC2)
+	SetConcurrentPolicy     = "concurrent_policy"   // reject | takeover: login while the user already has max sessions (FR-ACC3)
+	SetPolicyValiditySec    = "policy_validity_sec" // valid_until of signed policies
 	SetUserMaxFails         = "user_max_fails"
 	SetUserLockSec          = "user_lock_sec"
 	SetScreenshotEverySec   = "screenshot_every_sec"

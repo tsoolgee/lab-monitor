@@ -142,9 +142,9 @@ func (t *Tx) LedgerForUser(userID int64, limit int) ([]LedgerEntry, error) {
 
 // Mismatch is a user whose stored balance differs from the ledger sum.
 type Mismatch struct {
-	UserID                 int64
-	StoredSec, LedgerSec   int64
-	StoredAg, LedgerAg     int64
+	UserID               int64
+	StoredSec, LedgerSec int64
+	StoredAg, LedgerAg   int64
 }
 
 // ReconcileBalances checks every user's balance against the sum of their ledger (FR-ACC4).

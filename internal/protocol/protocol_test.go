@@ -37,7 +37,10 @@ func TestCommandHappyPathAndReplay(t *testing.T) {
 
 func TestCommandRejections(t *testing.T) {
 	priv, kr := keys(t)
-	_, otherPriv := func() (ed25519.PublicKey, ed25519.PrivateKey) { p, q, _ := ed25519.GenerateKey(rand.Reader); return p, q }()
+	_, otherPriv := func() (ed25519.PublicKey, ed25519.PrivateKey) {
+		p, q, _ := ed25519.GenerateKey(rand.Reader)
+		return p, q
+	}()
 	now := time.Now()
 	g := NewReplayGuard()
 

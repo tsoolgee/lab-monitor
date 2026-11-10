@@ -26,13 +26,13 @@ import (
 
 // Body is what an admin edits; stored as policies.body_json.
 type Body struct {
-	EnforceBlock *bool              `json:"enforce_block,omitempty"`
-	Apps         []matcher.AppRule  `json:"apps,omitempty"`
-	AllowURLs    []string           `json:"allow_urls,omitempty"`
-	BlockURLs    []string           `json:"block_urls,omitempty"`
-	FailMode     string             `json:"fail_mode,omitempty"`
-	Schedule     []protocol.Window  `json:"schedule,omitempty"`
-	Features     map[string]bool    `json:"features,omitempty"`
+	EnforceBlock *bool             `json:"enforce_block,omitempty"`
+	Apps         []matcher.AppRule `json:"apps,omitempty"`
+	AllowURLs    []string          `json:"allow_urls,omitempty"`
+	BlockURLs    []string          `json:"block_urls,omitempty"`
+	FailMode     string            `json:"fail_mode,omitempty"`
+	Schedule     []protocol.Window `json:"schedule,omitempty"`
+	Features     map[string]bool   `json:"features,omitempty"`
 }
 
 // Parse validates a body.

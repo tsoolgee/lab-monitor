@@ -20,7 +20,7 @@ const (
 	MsgAck          = "ack"
 	MsgOfflineUsage = "offline_usage"
 	MsgRenew        = "renew"
-	MsgEvent        = "event" // app/proxy/security events reported by the service
+	MsgEvent        = "event"         // app/proxy/security events reported by the service
 	MsgExitPassword = "exit_password" // exit password changed locally on the station
 )
 
@@ -139,9 +139,9 @@ type RenewBody struct {
 
 // EventBody is an app/proxy/security event from the service.
 type EventBody struct {
-	Kind     string `json:"kind"`     // app | proxy | security
-	Severity string `json:"severity"` // info | warning | critical
-	UserID   int64  `json:"user_id,omitempty"`
+	Kind     string         `json:"kind"`     // app | proxy | security
+	Severity string         `json:"severity"` // info | warning | critical
+	UserID   int64          `json:"user_id,omitempty"`
 	Data     map[string]any `json:"data,omitempty"`
 }
 
@@ -171,7 +171,7 @@ type ErrorBody struct {
 // ExitPasswordBody reports a local change of the exit password. Only the hash
 // travels; the local tool verified the old password before allowing the change.
 type ExitPasswordBody struct {
-	Hash   string `json:"hash"`
-	SetAt  int64  `json:"set_at"`
-	SetBy  string `json:"set_by"` // free text from the local tool (who changed it)
+	Hash  string `json:"hash"`
+	SetAt int64  `json:"set_at"`
+	SetBy string `json:"set_by"` // free text from the local tool (who changed it)
 }

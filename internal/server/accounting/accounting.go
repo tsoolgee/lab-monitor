@@ -112,11 +112,11 @@ func newSessionID() string {
 
 // Quota is one quota's state.
 type Quota struct {
-	Kind      string `json:"kind"` // daily|weekly|monthly|total
-	LimitSec  int64  `json:"limit_sec"`
-	UsedSec   int64  `json:"used_sec"`
-	ResetsAt  int64  `json:"resets_at,omitempty"` // 0 for total
-	LeftSec   int64  `json:"left_sec"`
+	Kind     string `json:"kind"` // daily|weekly|monthly|total
+	LimitSec int64  `json:"limit_sec"`
+	UsedSec  int64  `json:"used_sec"`
+	ResetsAt int64  `json:"resets_at,omitempty"` // 0 for total
+	LeftSec  int64  `json:"left_sec"`
 }
 
 // windows returns the start/end of the day, week and month containing now.
@@ -178,9 +178,9 @@ type LoginResult struct {
 	SessionID   string  `json:"session_id"`
 	UserID      int64   `json:"user_id"`
 	DisplayName string  `json:"display_name"`
-	Lobby       bool    `json:"lobby"`         // show the personal area first
-	AllowedSec  int64   `json:"allowed_sec"`   // billable seconds left
-	TimeSec     int64   `json:"time_sec"`      // balances, for the personal area
+	Lobby       bool    `json:"lobby"`       // show the personal area first
+	AllowedSec  int64   `json:"allowed_sec"` // billable seconds left
+	TimeSec     int64   `json:"time_sec"`    // balances, for the personal area
 	CreditAg    int64   `json:"credit_agorot"`
 	Quotas      []Quota `json:"quotas,omitempty"`
 }
@@ -592,12 +592,12 @@ func (e *Engine) ReportOfflineUsage(ctx context.Context, sessionID, stationID st
 
 // PersonalArea is what the user sees between login and entering (decision 8).
 type PersonalArea struct {
-	DisplayName string             `json:"display_name"`
-	TimeSec     int64              `json:"time_sec"`
-	CreditAg    int64              `json:"credit_agorot"`
-	AllowedSec  int64              `json:"allowed_sec"`
-	Quotas      []Quota            `json:"quotas,omitempty"`
-	Sessions    []store.Session    `json:"sessions"`
+	DisplayName string              `json:"display_name"`
+	TimeSec     int64               `json:"time_sec"`
+	CreditAg    int64               `json:"credit_agorot"`
+	AllowedSec  int64               `json:"allowed_sec"`
+	Quotas      []Quota             `json:"quotas,omitempty"`
+	Sessions    []store.Session     `json:"sessions"`
 	Ledger      []store.LedgerEntry `json:"ledger"`
 }
 

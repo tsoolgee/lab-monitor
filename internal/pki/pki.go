@@ -80,7 +80,9 @@ func NewCA(now time.Time) (*CA, error) {
 }
 
 // CertPEM returns the CA certificate (installed on every station).
-func (c *CA) CertPEM() []byte { return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.DER}) }
+func (c *CA) CertPEM() []byte {
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.DER})
+}
 
 // KeyPEM returns the CA private key (kept on the server only).
 func (c *CA) KeyPEM() ([]byte, error) { return keyPEM(c.Key) }

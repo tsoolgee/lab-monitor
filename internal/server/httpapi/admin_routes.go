@@ -1,0 +1,1039 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"time"
+	"unicode/utf8"
+
+	"lab-monitor/internal/protocol"
+	"lab-monitor/internal/server/accounting"
+	"lab-monitor/internal/server/hub"
+	"lab-monitor/internal/server/passwd"
+	"lab-monitor/internal/server/policy"
+	"lab-monitor/internal/server/store"
+)
+
+func strconvI(n int64) string { return strconv.FormatInt(n, 10) }
+
+func clip(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+// AdminRoutes registers every admin endpoint under /api/v1/admin/.
+func (a *Admin) AdminRoutes(mux *http.ServeMux) {
+	p := "/api/v1/admin/"
+	mux.HandleFunc("POST "+p+"login", a.login)
+	mux.HandleFunc("POST "+p+"login/totp", a.loginTOTP)
+	mux.HandleFunc("POST "+p+"logout", a.authed("", a.logout))
+	mux.HandleFunc("GET "+p+"me", a.authed("", a.me))
+	mux.HandleFunc("POST "+p+"me/password", a.authed("", a.changeOwnPassword))
+
+	mux.HandleFunc("GET "+p+"overview", a.authed(PermView, a.overview))
+	mux.HandleFunc("GET "+p+"events", a.authed(PermView, a.liveEvents))
+
+	mux.HandleFunc("GET "+p+"stations", a.authed(PermView, a.listStations))
+	mux.HandleFunc("POST "+p+"stations", a.authed(PermStations, a.createStation))
+	mux.HandleFunc("PUT "+p+"stations/{id}", a.authed(PermStations, a.updateStation))
+	mux.HandleFunc("POST "+p+"stations/{id}/token", a.authed(PermStations, a.stationToken))
+	mux.HandleFunc("POST "+p+"stations/{id}/revoke", a.authed(PermStations, a.revokeStation))
+	mux.HandleFunc("POST "+p+"stations/{id}/quarantine", a.authed(PermPower, a.quarantineStation))
+
+	mux.HandleFunc("POST "+p+"commands", a.authed(PermCommands, a.sendCommands))
+	mux.HandleFunc("GET "+p+"commands", a.authed(PermView, a.listCommands))
+
+	mux.HandleFunc("GET "+p+"users", a.authed(PermView, a.listUsers))
+	mux.HandleFunc("POST "+p+"users", a.authed(PermUsers, a.createUser))
+	mux.HandleFunc("PUT "+p+"users/{id}", a.authed(PermUsers, a.updateUser))
+	mux.HandleFunc("POST "+p+"users/{id}/password", a.authed(PermUsers, a.setUserPassword))
+	mux.HandleFunc("POST "+p+"users/{id}/ledger", a.authed(PermBalance, a.addLedger))
+	mux.HandleFunc("GET "+p+"users/{id}/ledger", a.authed(PermView, a.userLedger))
+	mux.HandleFunc("GET "+p+"sessions", a.authed(PermView, a.openSessions))
+	mux.HandleFunc("POST "+p+"sessions/{id}/end", a.authed(PermCommands, a.endSession))
+	mux.HandleFunc("GET "+p+"groups", a.authed(PermView, a.listGroups))
+	mux.HandleFunc("POST "+p+"groups", a.authed(PermPolicy, a.createGroup))
+
+	mux.HandleFunc("GET "+p+"policies", a.authed(PermView, a.listPolicies))
+	mux.HandleFunc("POST "+p+"policies", a.authed(PermPolicy, a.createPolicy))
+	mux.HandleFunc("PUT "+p+"policies/{id}", a.authed(PermPolicy, a.updatePolicy))
+	mux.HandleFunc("POST "+p+"policies/{id}/rollback", a.authed(PermPolicy, a.rollbackPolicy))
+	mux.HandleFunc("POST "+p+"assignments", a.authed(PermPolicy, a.assign))
+	mux.HandleFunc("DELETE "+p+"assignments", a.authed(PermPolicy, a.unassign))
+	mux.HandleFunc("GET "+p+"policy-preview", a.authed(PermView, a.previewPolicy))
+
+	mux.HandleFunc("GET "+p+"settings", a.authed(PermView, a.getSettings))
+	mux.HandleFunc("PUT "+p+"settings", a.authed(PermSettings, a.putSettings))
+
+	mux.HandleFunc("GET "+p+"exit-password", a.authed(PermView, a.listExitPasswords))
+	mux.HandleFunc("PUT "+p+"exit-password", a.authed(PermExitPassword, a.setExitPassword))
+	mux.HandleFunc("DELETE "+p+"exit-password/{station}", a.authed(PermExitPassword, a.clearExitPassword))
+
+	mux.HandleFunc("GET "+p+"alerts", a.authed(PermView, a.listAlerts))
+	mux.HandleFunc("POST "+p+"alerts/{id}/ack", a.authed(PermCommands, a.ackAlert))
+	mux.HandleFunc("GET "+p+"audit", a.authed(PermAudit, a.listAudit))
+	mux.HandleFunc("GET "+p+"audit/verify", a.authed(PermAudit, a.verifyAudit))
+
+	mux.HandleFunc("GET "+p+"admins", a.authed(PermAdmins, a.listAdmins))
+	mux.HandleFunc("POST "+p+"admins", a.authed(PermAdmins, a.createAdmin))
+	mux.HandleFunc("PUT "+p+"admins/{id}", a.authed(PermAdmins, a.updateAdmin))
+	mux.HandleFunc("POST "+p+"admins/{id}/reset-2fa", a.authed(PermAdmins, a.reset2FA))
+}
+
+// tx runs fn and maps known errors to HTTP codes; on success writes out.
+func (a *Admin) tx(w http.ResponseWriter, r *http.Request, fn func(*store.Tx) (any, error)) {
+	var out any
+	err := a.St.WithTx(r.Context(), func(t *store.Tx) error {
+		var err error
+		out, err = fn(t)
+		return err
+	})
+	if err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	if out == nil {
+		out = map[string]bool{"ok": true}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+type apiErr struct {
+	status int
+	code   string
+}
+
+func (e apiErr) Error() string { return e.code }
+
+func bad(code string) error { return apiErr{http.StatusBadRequest, code} }
+
+func writeErrMapped(w http.ResponseWriter, err error) {
+	var ae apiErr
+	switch {
+	case errors.As(err, &ae):
+		fail(w, ae.status, ae.code)
+	case errors.Is(err, store.ErrNotFound):
+		fail(w, http.StatusNotFound, "not_found")
+	case errors.Is(err, store.ErrConflict):
+		fail(w, http.StatusConflict, "conflict")
+	case errors.Is(err, store.ErrInsufficient):
+		fail(w, http.StatusConflict, "insufficient_balance")
+	case errors.Is(err, store.ErrBadNationalID):
+		fail(w, http.StatusBadRequest, "bad_national_id")
+	case errors.Is(err, store.ErrBadStationID):
+		fail(w, http.StatusBadRequest, "bad_station_id")
+	case errors.Is(err, store.ErrUnknownSetting), errors.Is(err, store.ErrBadRole):
+		fail(w, http.StatusBadRequest, "bad_request")
+	default:
+		fail(w, http.StatusInternalServerError, "internal")
+	}
+}
+
+func pathID(r *http.Request) (int64, error) {
+	n, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		return 0, bad("bad_id")
+	}
+	return n, nil
+}
+
+func (s *Session) aid() string { return strconvI(s.Admin.ID) }
+
+func (s *Session) aidPtr() *int64 { v := s.Admin.ID; return &v }
+
+func (s *Session) audit(t *store.Tx, action, target string, details any) error {
+	_, err := t.Audit(store.ActorAdmin, s.aid(), action, target, details, s.IP)
+	return err
+}
+
+// ---- own account ----
+
+func (a *Admin) changeOwnPassword(w http.ResponseWriter, r *http.Request, s *Session) {
+	var req struct {
+		Old string `json:"old"`
+		New string `json:"new"`
+	}
+	if !readJSON(w, r, 2<<10, &req) {
+		return
+	}
+	if !passwd.Verify(req.Old, s.Admin.PasswordHash) {
+		fail(w, http.StatusForbidden, "bad_credentials")
+		return
+	}
+	if utf8.RuneCountInString(req.New) < 10 {
+		fail(w, http.StatusBadRequest, "password_too_short")
+		return
+	}
+	h, err := passwd.Hash(req.New, passwd.Default)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "internal")
+		return
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		if err := t.SetAdminPassword(s.Admin.ID, h); err != nil {
+			return nil, err
+		}
+		if err := t.DeleteAdminSessions(s.Admin.ID); err != nil { // log out everywhere
+			return nil, err
+		}
+		return nil, s.audit(t, "admin.password_changed", "admin:"+s.Admin.Username, nil)
+	})
+}
+
+// ---- overview & live ----
+
+type stationView struct {
+	store.Station
+	Connected bool `json:"connected"`
+}
+
+func (a *Admin) overview(w http.ResponseWriter, r *http.Request, s *Session) {
+	conn := a.Hub.Connected()
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		sts, err := t.ListStations()
+		if err != nil {
+			return nil, err
+		}
+		views := make([]stationView, 0, len(sts))
+		for _, st := range sts {
+			views = append(views, stationView{st, conn[st.StationID]})
+		}
+		open, err := t.OpenSessions()
+		if err != nil {
+			return nil, err
+		}
+		alerts, err := t.RecentSecurityEvents(true, 50)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"stations": views, "sessions": open, "alerts": alerts, "server_time": t.Now()}, nil
+	})
+}
+
+// liveEvents streams hub events as Server-Sent Events.
+func (a *Admin) liveEvents(w http.ResponseWriter, r *http.Request, s *Session) {
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		fail(w, http.StatusInternalServerError, "no_stream")
+		return
+	}
+	ch, stop := a.Hub.Subscribe()
+	defer stop()
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	fl.Flush()
+	ping := time.NewTicker(20 * time.Second)
+	defer ping.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ping.C:
+			fmt.Fprint(w, ": ping\n\n")
+			fl.Flush()
+		case e := <-ch:
+			b, _ := json.Marshal(e)
+			fmt.Fprintf(w, "data: %s\n\n", b)
+			fl.Flush()
+		}
+	}
+}
+
+// ---- stations ----
+
+func (a *Admin) listStations(w http.ResponseWriter, r *http.Request, s *Session) {
+	conn := a.Hub.Connected()
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		sts, err := t.ListStations()
+		views := make([]stationView, 0, len(sts))
+		for _, st := range sts {
+			views = append(views, stationView{st, conn[st.StationID]})
+		}
+		return views, err
+	})
+}
+
+type stationReq struct {
+	StationID   string `json:"station_id"`
+	DisplayName string `json:"display_name"`
+	Group       string `json:"group"`
+	ReservedIP  string `json:"reserved_ip"`
+	Notes       string `json:"notes"`
+}
+
+func (a *Admin) createStation(w http.ResponseWriter, r *http.Request, s *Session) {
+	var req stationReq
+	if !readJSON(w, r, 4<<10, &req) {
+		return
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		if err := t.CreateStation(req.StationID, req.DisplayName, req.Group); err != nil {
+			return nil, err
+		}
+		return nil, s.audit(t, "station.create", "station:"+req.StationID, req)
+	})
+}
+
+func (a *Admin) updateStation(w http.ResponseWriter, r *http.Request, s *Session) {
+	var req stationReq
+	if !readJSON(w, r, 4<<10, &req) {
+		return
+	}
+	id := r.PathValue("id")
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		if err := t.UpdateStationInfo(id, req.DisplayName, req.Group, req.ReservedIP, clip(req.Notes, 2000)); err != nil {
+			return nil, err
+		}
+		return nil, s.audit(t, "station.update", "station:"+id, req)
+	})
+	a.Hub.RefreshPolicy(id) // group may have changed
+}
+
+func (a *Admin) stationToken(w http.ResponseWriter, r *http.Request, s *Session) {
+	id := r.PathValue("id")
+	if !store.ValidStationID(id) {
+		fail(w, http.StatusBadRequest, "bad_station_id")
+		return
+	}
+	tok, err := a.ID.NewEnrollmentToken(r.Context(), id, s.aidPtr(), s.IP)
+	if err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"token": tok, "station_id": id, "expires_in_sec": 24 * 3600})
+}
+
+func (a *Admin) revokeStation(w http.ResponseWriter, r *http.Request, s *Session) {
+	if err := a.ID.Revoke(r.Context(), r.PathValue("id"), s.aid(), s.IP); err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (a *Admin) quarantineStation(w http.ResponseWriter, r *http.Request, s *Session) {
+	var req struct {
+		On bool `json:"on"`
+	}
+	if !readJSON(w, r, 1<<10, &req) {
+		return
+	}
+	id := r.PathValue("id")
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		st := store.StationOffline
+		if req.On {
+			st = store.StationQuarantined
+		}
+		if err := t.SetStationStatus(id, st); err != nil {
+			return nil, err
+		}
+		return nil, s.audit(t, "station.quarantine", "station:"+id, req)
+	})
+	if req.On {
+		a.Hub.Enqueue(r.Context(), id, protocol.CmdLockStation, nil, 10*time.Minute, "admin:"+s.aid())
+	}
+}
+
+// ---- commands ----
+
+// powerCommands need PermPower on top of PermCommands.
+var powerCommands = map[string]bool{protocol.CmdRebootHost: true, protocol.CmdShutdownHost: true,
+	protocol.CmdUpdateAgent: true, protocol.CmdRevokeCredentials: true, protocol.CmdEnterMaintenance: true,
+	protocol.CmdExitMaintenance: true, protocol.CmdCollectDiag: true}
+
+// remoteCommands go through the remote-control flow (T-15), not this endpoint.
+var remoteCommands = map[string]bool{protocol.CmdStartRemote: true, protocol.CmdStopRemote: true}
+
+// default TTLs: safety-critical commands expire fast (FR-C7).
+var commandTTL = map[string]time.Duration{protocol.CmdRebootHost: 2 * time.Minute, protocol.CmdShutdownHost: 2 * time.Minute}
+
+type commandReq struct {
+	StationIDs []string        `json:"station_ids"`
+	Type       string          `json:"type"`
+	Params     json.RawMessage `json:"params,omitempty"`
+	TTLSec     int64           `json:"ttl_sec,omitempty"`
+}
+
+func (a *Admin) sendCommands(w http.ResponseWriter, r *http.Request, s *Session) {
+	var req commandReq
+	if !readJSON(w, r, 32<<10, &req) {
+		return
+	}
+	if len(req.StationIDs) == 0 || len(req.StationIDs) > 500 {
+		fail(w, http.StatusBadRequest, "bad_station_ids")
+		return
+	}
+	if _, err := protocol.NewMsg(req.Type, "", nil); err != nil || remoteCommands[req.Type] || !knownCommand(req.Type) {
+		fail(w, http.StatusBadRequest, "bad_command")
+		return
+	}
+	if powerCommands[req.Type] && !s.can(PermPower) {
+		fail(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	ttl := 10 * time.Minute
+	if d, ok := commandTTL[req.Type]; ok {
+		ttl = d
+	}
+	if req.TTLSec > 0 && req.TTLSec <= 24*3600 {
+		ttl = time.Duration(req.TTLSec) * time.Second
+	}
+	var params any
+	if len(req.Params) > 0 {
+		params = req.Params
+	}
+	type res struct {
+		StationID string `json:"station_id"`
+		CommandID string `json:"command_id,omitempty"`
+		Error     string `json:"error,omitempty"`
+	}
+	out := []res{}
+	for _, id := range req.StationIDs {
+		cid, err := a.Hub.Enqueue(r.Context(), id, req.Type, params, ttl, "admin:"+s.aid())
+		x := res{StationID: id, CommandID: cid}
+		if err != nil {
+			x.Error = "failed"
+			if errors.Is(err, store.ErrNotFound) {
+				x.Error = "not_found"
+			}
+		}
+		// ForceLogoff also ends the session on the server: the server is the authority (FR-ACC1)
+		if err == nil && req.Type == protocol.CmdForceLogoff {
+			var ids []string
+			a.St.WithTx(r.Context(), func(t *store.Tx) error {
+				open, err := t.OpenSessionsForStation(id)
+				for _, ss := range open {
+					ids = append(ids, ss.SessionID)
+				}
+				return err
+			})
+			// outside the transaction: the store has one connection, nesting would deadlock
+			for _, sid := range ids {
+				a.Acct.End(r.Context(), sid, "", store.EndAdminForced, "admin:"+s.aid(), s.IP)
+			}
+		}
+		out = append(out, x)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func knownCommand(t string) bool {
+	for _, c := range []string{protocol.CmdLockStation, protocol.CmdUnlockStation, protocol.CmdForceLogoff,
+		protocol.CmdRebootHost, protocol.CmdShutdownHost, protocol.CmdSyncPolicy, protocol.CmdUpdateAgent,
+		protocol.CmdEnterMaintenance, protocol.CmdExitMaintenance, protocol.CmdStartRemote, protocol.CmdStopRemote,
+		protocol.CmdScreenshot, protocol.CmdSendMessage, protocol.CmdCollectDiag, protocol.CmdRevokeCredentials} {
+		if c == t {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *Admin) listCommands(w http.ResponseWriter, r *http.Request, s *Session) {
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		return t.RecentCommands(r.URL.Query().Get("station"), 200)
+	})
+}
+
+// ---- users & balances ----
+
+type userView struct {
+	ID            int64  `json:"id"`
+	NationalID    string `json:"national_id"`
+	DisplayName   string `json:"display_name"`
+	RoleGroupID   *int64 `json:"role_group_id"`
+	TimeSec       int64  `json:"time_sec"`
+	CreditAgorot  int64  `json:"credit_agorot"`
+	Active        bool   `json:"active"`
+	ValidFrom     *int64 `json:"valid_from"`
+	ValidUntil    *int64 `json:"valid_until"`
+	MaxConcurrent int64  `json:"max_concurrent"`
+	QuotaDaily    *int64 `json:"quota_daily_sec"`
+	QuotaWeekly   *int64 `json:"quota_weekly_sec"`
+	QuotaMonthly  *int64 `json:"quota_monthly_sec"`
+	QuotaTotal    *int64 `json:"quota_total_sec"`
+	Locked        bool   `json:"locked"`
+}
+
+func view(u store.User, now int64) userView {
+	return userView{ID: u.ID, NationalID: u.NationalID, DisplayName: u.DisplayName, RoleGroupID: u.RoleGroupID,
+		TimeSec: u.RemainingTimeSec, CreditAgorot: u.CreditAgorot, Active: u.Active, ValidFrom: u.ValidFrom,
+		ValidUntil: u.ValidUntil, MaxConcurrent: u.MaxConcurrent, QuotaDaily: u.QuotaDaily, QuotaWeekly: u.QuotaWeekly,
+		QuotaMonthly: u.QuotaMonthly, QuotaTotal: u.QuotaTotal, Locked: u.LockedUntil != nil && *u.LockedUntil > now}
+}
+
+func (a *Admin) listUsers(w http.ResponseWriter, r *http.Request, s *Session) {
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		us, err := t.ListUsers()
+		out := make([]userView, 0, len(us))
+		for _, u := range us {
+			out = append(out, view(u, t.Now())) // never the password hash
+		}
+		return out, err
+	})
+}
+
+type userReq struct {
+	NationalID    string `json:"national_id"`
+	Password      string `json:"password"`
+	DisplayName   string `json:"display_name"`
+	RoleGroupID   *int64 `json:"role_group_id"`
+	Active        *bool  `json:"active"`
+	ValidFrom     *int64 `json:"valid_from"`
+	ValidUntil    *int64 `json:"valid_until"`
+	MaxConcurrent int64  `json:"max_concurrent"`
+	QuotaDaily    *int64 `json:"quota_daily_sec"`
+	QuotaWeekly   *int64 `json:"quota_weekly_sec"`
+	QuotaMonthly  *int64 `json:"quota_monthly_sec"`
+	QuotaTotal    *int64 `json:"quota_total_sec"`
+}
+
+func (u userReq) fields() store.UserFields {
+	active := u.Active == nil || *u.Active
+	return store.UserFields{DisplayName: clip(u.DisplayName, 100), RoleGroupID: u.RoleGroupID, Active: active,
+		ValidFrom: u.ValidFrom, ValidUntil: u.ValidUntil, MaxConcurrent: u.MaxConcurrent, QuotaDaily: u.QuotaDaily,
+		QuotaWeekly: u.QuotaWeekly, QuotaMonthly: u.QuotaMonthly, QuotaTotal: u.QuotaTotal}
+}
+
+func (a *Admin) createUser(w http.ResponseWriter, r *http.Request, s *Session) {
+	var req userReq
+	if !readJSON(w, r, 8<<10, &req) {
+		return
+	}
+	if utf8.RuneCountInString(req.Password) < 4 {
+		fail(w, http.StatusBadRequest, "password_too_short")
+		return
+	}
+	h, err := passwd.Hash(req.Password, passwd.Default)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "internal")
+		return
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		id, err := t.CreateUser(req.NationalID, h, req.fields())
+		if err != nil {
+			return nil, err
+		}
+		return map[string]int64{"id": id}, s.audit(t, "user.create", "user:"+strconvI(id), map[string]string{"name": req.DisplayName})
+	})
+}
+
+func (a *Admin) updateUser(w http.ResponseWriter, r *http.Request, s *Session) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	var req userReq
+	if !readJSON(w, r, 8<<10, &req) {
+		return
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		if err := t.UpdateUser(id, req.fields()); err != nil {
+			return nil, err
+		}
+		return nil, s.audit(t, "user.update", "user:"+strconvI(id), req.fields())
+	})
+}
+
+func (a *Admin) setUserPassword(w http.ResponseWriter, r *http.Request, s *Session) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	var req struct {
+		Password string `json:"password"`
+	}
+	if !readJSON(w, r, 2<<10, &req) {
+		return
+	}
+	if utf8.RuneCountInString(req.Password) < 4 {
+		fail(w, http.StatusBadRequest, "password_too_short")
+		return
+	}
+	h, err := passwd.Hash(req.Password, passwd.Default)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "internal")
+		return
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		if err := t.SetPasswordHash(id, h); err != nil {
+			return nil, err
+		}
+		if err := t.ResetLoginFailures(id); err != nil {
+			return nil, err
+		}
+		return nil, s.audit(t, "user.password_set", "user:"+strconvI(id), nil)
+	})
+}
+
+type ledgerReq struct {
+	DeltaTimeSec int64  `json:"delta_time_sec"`
+	DeltaAgorot  int64  `json:"delta_agorot"`
+	Reason       string `json:"reason"`
+	Note         string `json:"note"`
+	IdemKey      string `json:"idem_key"` // required: a retried click never charges twice (FR-A1)
+}
+
+func (a *Admin) addLedger(w http.ResponseWriter, r *http.Request, s *Session) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	var req ledgerReq
+	if !readJSON(w, r, 4<<10, &req) {
+		return
+	}
+	if req.IdemKey == "" || len(req.IdemKey) > 100 {
+		fail(w, http.StatusBadRequest, "idem_key_required")
+		return
+	}
+	if req.Reason != store.ReasonTopup && req.Reason != store.ReasonRefund && req.Reason != store.ReasonAdjust {
+		fail(w, http.StatusBadRequest, "bad_reason")
+		return
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		res, err := t.ApplyLedger(store.LedgerEntry{UserID: id, DeltaTime: req.DeltaTimeSec, DeltaAgorot: req.DeltaAgorot,
+			Reason: req.Reason, AdminID: s.aidPtr(), Note: clip(req.Note, 500), IdemKey: "admin:" + req.IdemKey})
+		if err != nil {
+			return nil, err
+		}
+		if !res.Duplicate {
+			if err := s.audit(t, "ledger."+req.Reason, "user:"+strconvI(id), req); err != nil {
+				return nil, err
+			}
+		}
+		return res, nil
+	})
+}
+
+func (a *Admin) userLedger(w http.ResponseWriter, r *http.Request, s *Session) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		l, err := t.LedgerForUser(id, 500)
+		if err != nil {
+			return nil, err
+		}
+		ss, err := t.RecentSessions(id, 100)
+		return map[string]any{"ledger": l, "sessions": ss}, err
+	})
+}
+
+func (a *Admin) openSessions(w http.ResponseWriter, r *http.Request, s *Session) {
+	a.tx(w, r, func(t *store.Tx) (any, error) { return t.OpenSessions() })
+}
+
+func (a *Admin) endSession(w http.ResponseWriter, r *http.Request, s *Session) {
+	sid := r.PathValue("id")
+	var station string
+	err := a.St.WithTx(r.Context(), func(t *store.Tx) error {
+		ss, err := t.SessionByID(sid)
+		station = ss.StationID
+		return err
+	})
+	if err == nil {
+		err = a.Acct.End(r.Context(), sid, "", store.EndAdminForced, "admin:"+s.aid(), s.IP)
+	}
+	if err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	a.Hub.Enqueue(r.Context(), station, protocol.CmdForceLogoff, map[string]string{"session_id": sid}, 10*time.Minute, "admin:"+s.aid())
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (a *Admin) listGroups(w http.ResponseWriter, r *http.Request, s *Session) {
+	a.tx(w, r, func(t *store.Tx) (any, error) { return t.ListRoleGroups() })
+}
+
+func (a *Admin) createGroup(w http.ResponseWriter, r *http.Request, s *Session) {
+	var req struct {
+		Name          string `json:"name"`
+		DefaultPolicy *int64 `json:"default_policy_id"`
+	}
+	if !readJSON(w, r, 2<<10, &req) {
+		return
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		id, err := t.CreateRoleGroup(clip(req.Name, 100), req.DefaultPolicy)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]int64{"id": id}, s.audit(t, "group.create", "group:"+strconvI(id), req)
+	})
+}
+
+// ---- policies ----
+
+func (a *Admin) listPolicies(w http.ResponseWriter, r *http.Request, s *Session) {
+	a.tx(w, r, func(t *store.Tx) (any, error) { return t.ListPolicies() })
+}
+
+type policyReq struct {
+	Name string          `json:"name"`
+	Body json.RawMessage `json:"body"`
+}
+
+func (a *Admin) createPolicy(w http.ResponseWriter, r *http.Request, s *Session) {
+	var req policyReq
+	if !readJSON(w, r, 256<<10, &req) {
+		return
+	}
+	if _, err := policy.Parse(string(req.Body)); err != nil || req.Name == "" {
+		fail(w, http.StatusBadRequest, "bad_policy")
+		return
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		id, err := t.CreatePolicy(clip(req.Name, 100), string(req.Body), s.aidPtr())
+		if err != nil {
+			return nil, err
+		}
+		return map[string]int64{"id": id}, s.audit(t, "policy.create", "policy:"+strconvI(id), map[string]string{"name": req.Name})
+	})
+}
+
+func (a *Admin) updatePolicy(w http.ResponseWriter, r *http.Request, s *Session) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	var req policyReq
+	if !readJSON(w, r, 256<<10, &req) {
+		return
+	}
+	if _, err := policy.Parse(string(req.Body)); err != nil {
+		fail(w, http.StatusBadRequest, "bad_policy")
+		return
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		v, err := t.UpdatePolicy(id, string(req.Body), s.aidPtr())
+		if err != nil {
+			return nil, err
+		}
+		return map[string]int64{"version": v}, s.audit(t, "policy.update", "policy:"+strconvI(id), map[string]int64{"version": v})
+	})
+	a.Hub.RefreshPolicy("")
+}
+
+func (a *Admin) rollbackPolicy(w http.ResponseWriter, r *http.Request, s *Session) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	var req struct {
+		Version int64 `json:"version"`
+	}
+	if !readJSON(w, r, 1<<10, &req) {
+		return
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		body, err := t.PolicyVersionBody(id, req.Version)
+		if err != nil {
+			return nil, err
+		}
+		v, err := t.UpdatePolicy(id, body, s.aidPtr())
+		if err != nil {
+			return nil, err
+		}
+		return map[string]int64{"version": v}, s.audit(t, "policy.rollback", "policy:"+strconvI(id), map[string]int64{"to": req.Version, "new_version": v})
+	})
+	a.Hub.RefreshPolicy("")
+}
+
+type assignReq struct {
+	TargetType string `json:"target_type"`
+	TargetID   string `json:"target_id"`
+	PolicyID   int64  `json:"policy_id"`
+	Priority   int64  `json:"priority"`
+}
+
+func (a *Admin) assign(w http.ResponseWriter, r *http.Request, s *Session) {
+	var req assignReq
+	if !readJSON(w, r, 2<<10, &req) {
+		return
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		if _, err := t.PolicyByID(req.PolicyID); err != nil {
+			return nil, err
+		}
+		if err := t.Assign(req.TargetType, req.TargetID, req.PolicyID, req.Priority); err != nil {
+			return nil, bad("bad_target")
+		}
+		return nil, s.audit(t, "policy.assign", req.TargetType+":"+req.TargetID, req)
+	})
+	a.Hub.RefreshPolicy("")
+}
+
+func (a *Admin) unassign(w http.ResponseWriter, r *http.Request, s *Session) {
+	var req assignReq
+	if !readJSON(w, r, 2<<10, &req) {
+		return
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		if err := t.Unassign(req.TargetType, req.TargetID, req.PolicyID); err != nil {
+			return nil, err
+		}
+		return nil, s.audit(t, "policy.unassign", req.TargetType+":"+req.TargetID, req)
+	})
+	a.Hub.RefreshPolicy("")
+}
+
+// previewPolicy shows the effective policy before it is applied (spec 4.5).
+func (a *Admin) previewPolicy(w http.ResponseWriter, r *http.Request, s *Session) {
+	uid, _ := strconv.ParseInt(r.URL.Query().Get("user"), 10, 64)
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		return policy.Compute(t, r.URL.Query().Get("station"), uid)
+	})
+}
+
+// ---- settings & switches ----
+
+func (a *Admin) getSettings(w http.ResponseWriter, r *http.Request, s *Session) {
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		f, err := t.Features()
+		if err != nil {
+			return nil, err
+		}
+		set := map[string]string{}
+		for k := range store.DefaultSettings {
+			if set[k], err = t.Setting(k); err != nil {
+				return nil, err
+			}
+		}
+		return map[string]any{"features": f, "settings": set}, nil
+	})
+}
+
+func (a *Admin) putSettings(w http.ResponseWriter, r *http.Request, s *Session) {
+	var req struct {
+		Features map[string]bool   `json:"features"`
+		Settings map[string]string `json:"settings"`
+	}
+	if !readJSON(w, r, 16<<10, &req) {
+		return
+	}
+	if v, ok := req.Settings[store.SetConcurrentPolicy]; ok && v != "reject" && v != "takeover" {
+		fail(w, http.StatusBadRequest, "bad_request")
+		return
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		for k, v := range req.Features {
+			if err := t.SetFeature(k, v); err != nil {
+				return nil, err
+			}
+		}
+		for k, v := range req.Settings {
+			if err := t.SetSetting(k, v); err != nil {
+				return nil, bad("bad_setting")
+			}
+		}
+		return nil, s.audit(t, "settings.update", "", req)
+	})
+	a.Hub.RefreshPolicy("") // features travel inside the policy
+}
+
+// ---- exit password ----
+
+func (a *Admin) listExitPasswords(w http.ResponseWriter, r *http.Request, s *Session) {
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		eps, err := t.ListExitPasswords()
+		type meta struct {
+			Scope  string `json:"scope"`
+			SetAt  int64  `json:"set_at"`
+			SetBy  string `json:"set_by"`
+			Source string `json:"source"`
+		}
+		out := []meta{}
+		for _, e := range eps {
+			out = append(out, meta{e.Scope, e.SetAt, e.SetBy, e.Source}) // never the hash
+		}
+		return out, err
+	})
+}
+
+func (a *Admin) setExitPassword(w http.ResponseWriter, r *http.Request, s *Session) {
+	var req struct {
+		Scope    string `json:"scope"` // "*" or a station id
+		Password string `json:"password"`
+	}
+	if !readJSON(w, r, 2<<10, &req) {
+		return
+	}
+	if req.Scope == "" {
+		req.Scope = store.ExitScopeAll
+	}
+	err := a.Hub.SetExitPassword(r.Context(), req.Scope, req.Password, s.aid(), s.IP)
+	if errors.Is(err, hub.ErrExitPasswordTooShort) {
+		fail(w, http.StatusBadRequest, "password_too_short")
+		return
+	}
+	if err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (a *Admin) clearExitPassword(w http.ResponseWriter, r *http.Request, s *Session) {
+	if err := a.Hub.ClearStationExitPassword(r.Context(), r.PathValue("station"), s.aid(), s.IP); err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// ---- alerts & audit ----
+
+func (a *Admin) listAlerts(w http.ResponseWriter, r *http.Request, s *Session) {
+	a.tx(w, r, func(t *store.Tx) (any, error) { return t.RecentSecurityEvents(r.URL.Query().Get("all") == "", 200) })
+}
+
+func (a *Admin) ackAlert(w http.ResponseWriter, r *http.Request, s *Session) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		if err := t.AckSecurityEvent(id); err != nil {
+			return nil, err
+		}
+		return nil, s.audit(t, "alert.ack", "alert:"+strconvI(id), nil)
+	})
+}
+
+func (a *Admin) listAudit(w http.ResponseWriter, r *http.Request, s *Session) {
+	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+	a.tx(w, r, func(t *store.Tx) (any, error) { return t.AuditPage(before, 200) })
+}
+
+func (a *Admin) verifyAudit(w http.ResponseWriter, r *http.Request, s *Session) {
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		n, err := t.VerifyAudit()
+		var b *store.AuditBroken
+		if errors.As(err, &b) {
+			return map[string]any{"ok": false, "rows": n, "broken_at": b.ID, "reason": b.Reason}, nil
+		}
+		m, err2 := t.ReconcileBalances()
+		if err == nil {
+			err = err2
+		}
+		return map[string]any{"ok": true, "rows": n, "balance_mismatches": m}, err
+	})
+}
+
+// ---- admins ----
+
+func (a *Admin) listAdmins(w http.ResponseWriter, r *http.Request, s *Session) {
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		as, err := t.ListAdmins()
+		type v struct {
+			ID         int64  `json:"id"`
+			Username   string `json:"username"`
+			Role       string `json:"role"`
+			AllowedIPs string `json:"allowed_ips"`
+			TwoFA      bool   `json:"two_fa"`
+			Disabled   bool   `json:"disabled"`
+			LastLogin  *int64 `json:"last_login"`
+		}
+		out := []v{}
+		for _, x := range as {
+			out = append(out, v{x.ID, x.Username, x.Role, x.AllowedIPs, x.TOTPConfirmed, x.Disabled, x.LastLogin})
+		}
+		return out, err
+	})
+}
+
+func (a *Admin) createAdmin(w http.ResponseWriter, r *http.Request, s *Session) {
+	var req struct {
+		Username   string `json:"username"`
+		Password   string `json:"password"`
+		Role       string `json:"role"`
+		AllowedIPs string `json:"allowed_ips"`
+	}
+	if !readJSON(w, r, 4<<10, &req) {
+		return
+	}
+	if utf8.RuneCountInString(req.Password) < 10 {
+		fail(w, http.StatusBadRequest, "password_too_short")
+		return
+	}
+	h, err := passwd.Hash(req.Password, passwd.Default)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "internal")
+		return
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		id, err := t.CreateAdmin(req.Username, h, req.Role, req.AllowedIPs)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]int64{"id": id}, s.audit(t, "admin.create", "admin:"+req.Username, map[string]string{"role": req.Role})
+	})
+}
+
+func (a *Admin) updateAdmin(w http.ResponseWriter, r *http.Request, s *Session) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	var req struct {
+		Role       string `json:"role"`
+		AllowedIPs string `json:"allowed_ips"`
+		Disabled   bool   `json:"disabled"`
+	}
+	if !readJSON(w, r, 2<<10, &req) {
+		return
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		if err := t.UpdateAdmin(id, req.Role, req.AllowedIPs, req.Disabled); err != nil {
+			return nil, err
+		}
+		if n, err := t.CountActiveSuperAdmins(); err != nil || n == 0 {
+			if err == nil {
+				err = apiErr{http.StatusConflict, "last_superadmin"}
+			}
+			return nil, err
+		}
+		if req.Disabled {
+			if err := t.DeleteAdminSessions(id); err != nil {
+				return nil, err
+			}
+		}
+		return nil, s.audit(t, "admin.update", "admin:"+strconvI(id), req)
+	})
+}
+
+func (a *Admin) reset2FA(w http.ResponseWriter, r *http.Request, s *Session) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		if err := t.SetAdminTOTP(id, ""); err != nil {
+			return nil, err
+		}
+		if err := t.DeleteAdminSessions(id); err != nil {
+			return nil, err
+		}
+		return nil, s.audit(t, "admin.2fa_reset", "admin:"+strconvI(id), nil)
+	})
+}
+
+var _ = accounting.Unlimited

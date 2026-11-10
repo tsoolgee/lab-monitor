@@ -25,19 +25,19 @@ const (
 
 // Session is one row of sessions.
 type Session struct {
-	SessionID    string
-	UserID       int64
-	StationID    string
-	State        string
-	StartedAt    int64
-	EnteredAt    *int64
-	LastChargeAt *int64
-	LastSeenAt   int64
-	EndedAt      *int64
-	EndReason    string
-	SecondsUsed  int64
-	LobbySeconds int64
-	CostAgorot   int64
+	SessionID       string
+	UserID          int64
+	StationID       string
+	State           string
+	StartedAt       int64
+	EnteredAt       *int64
+	LastChargeAt    *int64
+	LastSeenAt      int64
+	EndedAt         *int64
+	EndReason       string
+	SecondsUsed     int64
+	LobbySeconds    int64
+	CostAgorot      int64
 	OfflineReported bool
 }
 

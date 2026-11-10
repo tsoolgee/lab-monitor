@@ -25,7 +25,7 @@
 | T-03 | שרת: חשבונאות זמן/קרדיט/מכסות, אזור אישי | T-01 | internal/server/accounting | גמור |
 | T-04 | שרת: Hub, דופק, תור פקודות, מדיניות חתומה | T-02, T-03 | internal/server/hub, internal/server/policy | גמור |
 | T-05 | סיסמת יציאה מהקיוסק: בשרת (לוח ניהול, לכל עמדה), נמשכת בכל עלייה, שינוי מקומי מהעמדה מסונכרן לשרת | T-04 | internal/server/..., internal/protocol | גמור (צד שרת; צד העמדה ב-T-10 וב-T-14) |
-| T-06 | שרת: API ניהול + כניסת מנהל עם 2FA (TOTP) והרשאות לפי תפקיד | T-04 | internal/server/httpapi | בעבודה — Claude (10/11) |
+| T-06 | שרת: API ניהול + כניסת מנהל עם 2FA (TOTP) והרשאות לפי תפקיד | T-04 | internal/server/httpapi | גמור |
 | T-07 | שרת: לוח ניהול בדפדפן (מוטמע ב-EXE), תצוגה חיה, משתמשים, מדיניות, עמדות, פקודות | T-06 | internal/server/web | פתוח |
 | T-08 | שרת: EXE `cmd/kiosk-server` (קונפיג, הפעלה, שירות Windows) | T-06 | cmd/kiosk-server | פתוח |
 | T-09 | שרת: ייבוא חד-פעמי מהגיליון הקיים (משתמשים, פרופילים) | T-01 | cmd/kiosk-import | פתוח |
@@ -45,3 +45,5 @@
 - **T-14:** כלי הניהול המקומי מבקש את הסיסמה הנוכחית, מאמת אותה בשירות דרך ה-Pipe, יוצר hash חדש עם `passwd.Strong`, והשירות שולח `exit_password` (רק את ה-hash) לשרת. אם השרת עונה `stale`, מנהל שינה אחרי זה, והעמדה מקבלת את החדשה במדיניות הבאה. אם אין שרת, השינוי נשמר מקומית ונשלח בחיבור הבא.
 - **T-13:** כפתור "יציאה" במסך הנעילה. הסיסמה נבדקת בשירות, לא ב-Shell, וכל יציאה נרשמת ביומן.
 - **T-06/T-07:** בלוח הניהול קוראים ל-`hub.SetExitPassword` (לכולם או לעמדה) ול-`ClearStationExitPassword`. מציגים רק מטא-דאטה: מתי, מי ומאיפה (`ListExitPasswords`).
+
+**API ניהול (T-06 → T-07).** כל הנקודות תחת `/api/v1/admin/` — רשימה מלאה ב-`AdminRoutes` (internal/server/httpapi/admin_routes.go). כניסה: `POST login` → `next` = `done` / `totp` / `enroll_totp` (מחזיר `secret` + `otpauth_url` להצגה כ-QR) → `POST login/totp`. העוגייה HttpOnly+SameSite=Strict; כל בקשה שאינה GET חייבת כותרת `X-CSRF-Token` (הערך מגיע בתשובת הכניסה וב-`GET me`). זרם חי: `GET events` (SSE). הרשאות לפי תפקיד ב-`RolePerms`. טעינת יתרה מחייבת `idem_key` (לחיצה כפולה לא מחייבת פעמיים). המנהל הראשון נוצר רק משורת הפקודה (`CreateFirstAdmin`, T-08).
