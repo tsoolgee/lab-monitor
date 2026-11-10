@@ -167,7 +167,8 @@ func (b PipeBackend) Launch(id string, c pipe.ClientInfo) error {
 			continue
 		}
 		// the same engine that kills processes decides here (always_block, user-writable dirs)
-		if d, _ := matcher.Decide(matcher.ProcInfo{Path: a.Path, FileName: filepath.Base(a.Path)}, p.Apps, nil, nil); d != matcher.Allowed {
+		h, _ := sha256File(a.Path) // pinned catalog apps must match their hash
+		if d, _ := matcher.Decide(matcher.ProcInfo{Path: a.Path, FileName: filepath.Base(a.Path), SHA256: h}, p.Apps, nil, nil); d != matcher.Allowed {
 			return ErrAppNotAllowed
 		}
 		if b.Launcher == nil {

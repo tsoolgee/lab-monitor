@@ -177,7 +177,7 @@ func enforceLoop(ctx context.Context, st *core.Station, sid, installDir string) 
 		}
 		wantHash := false
 		for _, r := range profile.Apps {
-			if r.Kind == matcher.KindHash {
+			if r.Kind == matcher.KindHash || r.SHA256 != "" {
 				wantHash = true
 			}
 		}

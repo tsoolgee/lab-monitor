@@ -115,6 +115,20 @@ CREATE TABLE IF NOT EXISTS exit_passwords (
   source  TEXT NOT NULL                  -- admin | station
 );
 
+-- approved programs: open to everyone (for_all) or opened per user (user_apps)
+CREATE TABLE IF NOT EXISTS app_catalog (
+  id      INTEGER PRIMARY KEY,
+  name    TEXT NOT NULL,
+  path    TEXT UNIQUE NOT NULL,          -- full path in a protected folder (never a bare name)
+  sha256  TEXT NOT NULL DEFAULT '',      -- optional pin: path AND hash must match
+  for_all INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS user_apps (
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  app_id  INTEGER NOT NULL REFERENCES app_catalog(id),
+  PRIMARY KEY (user_id, app_id)
+);
+
 CREATE TABLE IF NOT EXISTS policies (
   id          INTEGER PRIMARY KEY,
   name        TEXT UNIQUE NOT NULL,

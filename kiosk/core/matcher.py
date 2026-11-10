@@ -38,6 +38,7 @@ class AppRule:
     kind: str          # "path" | "hash" | "signature"
     value: str
     app_name: str = ""
+    sha256: str = ""   # path rules only: the file must ALSO have this hash
 
 
 @dataclass
@@ -83,7 +84,10 @@ def decide(proc: ProcInfo, profile: AppProfile, always_block=None, blocked_prefi
         if e.kind == "path":
             nv = normalize_path(e.value)
             is_folder = nv.endswith("\\")
-            if (np.startswith(nv) if is_folder else np == nv):
+            hit = np.startswith(nv) if is_folder else np == nv
+            if hit and e.sha256 and not (proc.sha256 and _eq_ci(proc.sha256, e.sha256)):
+                hit = False  # right path, wrong (or unknown) content
+            if hit:
                 return ("allowed", "path")
         elif e.kind == "hash":
             if proc.sha256 and _eq_ci(proc.sha256, e.value):

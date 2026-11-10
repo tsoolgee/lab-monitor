@@ -12,7 +12,7 @@ SPEC = json.loads((Path(__file__).parent.parent / "kiosk/core/spec/match-vectors
 
 def _profile(p):
     return AppProfile(enforce_block=p.get("enforce_block", True),
-                      apps=[AppRule(a["kind"], a["value"], a.get("app_name", "")) for a in p.get("apps", [])])
+                      apps=[AppRule(a["kind"], a["value"], a.get("app_name", ""), a.get("sha256", "")) for a in p.get("apps", [])])
 
 
 def _proc(p):

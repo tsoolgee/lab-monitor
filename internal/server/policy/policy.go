@@ -176,6 +176,22 @@ func Compute(t *store.Tx, stationID string, userID int64) (Effective, error) {
 			e.Features[k] = v
 		}
 	}
+	// the app catalog: programs open to everyone + the ones opened for this user
+	cat, err := t.AppsForUser(userID)
+	if err != nil {
+		return Effective{}, err
+	}
+	for _, a := range cat {
+		k := matcher.KindPath + "\x00" + strings.ToLower(a.Path)
+		if seenApp[k] {
+			continue
+		}
+		seenApp[k] = true
+		e.Apps.Apps = append(e.Apps.Apps, matcher.AppRule{Kind: matcher.KindPath, Value: a.Path, AppName: a.Name, SHA256: a.SHA256})
+	}
+	if len(cat) > 0 {
+		e.Sources = append(e.Sources, "קטלוג תוכנות")
+	}
 	return e, nil
 }
 

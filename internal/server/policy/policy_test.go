@@ -3,6 +3,7 @@ package policy
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,4 +88,50 @@ func TestScheduleAllowed(t *testing.T) {
 	if !protocol.Allowed(ws, tue10) || protocol.Allowed(ws, tue10.Add(11*time.Hour)) || protocol.Allowed(ws, tue10.AddDate(0, 0, 1)) || !protocol.Allowed(nil, tue10) {
 		t.Fatal("schedule")
 	}
+}
+
+func TestAppCatalog(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "k.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	st.WithTx(ctx, func(x *store.Tx) error {
+		for _, bad := range []store.CatalogApp{
+			{Name: "x", Path: "chrome.exe"},                          // a bare name
+			{Name: "x", Path: `C:\Users\kiosk\Downloads\chrome.exe`}, // user-writable
+			{Name: "x", Path: `C:\ProgramData\x\a.exe`},              // user-writable
+			{Name: "x", Path: `C:\Program Files\..\Users\a.exe`},     // escape
+			{Name: "x", Path: `C:\Program Files\Google\Chrome\chrome.exe`, SHA256: "zz"},
+			{Name: "", Path: `C:\Program Files\a.exe`},
+		} {
+			if _, err := x.CreateApp(bad); err == nil {
+				t.Errorf("accepted %+v", bad)
+			}
+		}
+		x.CreateStation("LAB-01", "", "")
+		uid, _ := x.CreateUser("1", "h", store.UserFields{Active: true})
+		other, _ := x.CreateUser("2", "h", store.UserFields{Active: true})
+		x.CreateApp(store.CatalogApp{Name: "Word", Path: `C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE`, ForAll: true})
+		chrome, err := x.CreateApp(store.CatalogApp{Name: "Chrome", Path: `C:\Program Files\Google\Chrome\Application\chrome.exe`, SHA256: strings.Repeat("ab", 32)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := x.SetUserApps(uid, []int64{chrome, 999}); err != nil {
+			t.Fatal(err)
+		}
+		e, _ := Compute(x, "LAB-01", uid)
+		if len(e.Apps.Apps) != 2 || e.Apps.Apps[0].SHA256 == "" && e.Apps.Apps[1].SHA256 == "" {
+			t.Fatalf("user with chrome: %+v", e.Apps.Apps)
+		}
+		e, _ = Compute(x, "LAB-01", other)
+		if len(e.Apps.Apps) != 1 || e.Apps.Apps[0].AppName != "Word" {
+			t.Fatalf("other user sees only the for-all app: %+v", e.Apps.Apps)
+		}
+		if ids, _ := x.UserAppIDs(uid); len(ids) != 1 {
+			t.Fatalf("unknown app id must be ignored: %v", ids)
+		}
+		return nil
+	})
 }

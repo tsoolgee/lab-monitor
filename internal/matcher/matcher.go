@@ -42,6 +42,9 @@ type AppRule struct {
 	Kind    string `json:"kind"`
 	Value   string `json:"value"`
 	AppName string `json:"app_name,omitempty"`
+	// SHA256 (path rules only): the file must ALSO have this hash, so a renamed
+	// or replaced file at the same path is not allowed.
+	SHA256 string `json:"sha256,omitempty"`
 }
 
 type AppProfile struct {
@@ -102,11 +105,16 @@ func Decide(proc ProcInfo, profile AppProfile, alwaysBlock, blockedPrefixes []st
 		switch e.Kind {
 		case KindPath:
 			nv := NormalizePath(e.Value)
+			hit := false
 			if strings.HasSuffix(nv, `\`) {
-				if strings.HasPrefix(np, nv) {
-					return Allowed, "path"
-				}
-			} else if np == nv {
+				hit = strings.HasPrefix(np, nv)
+			} else {
+				hit = np == nv
+			}
+			if hit && e.SHA256 != "" && !(proc.SHA256 != "" && eqCI(proc.SHA256, e.SHA256)) {
+				hit = false // right path, wrong (or unknown) content
+			}
+			if hit {
 				return Allowed, "path"
 			}
 		case KindHash:

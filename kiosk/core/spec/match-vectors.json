@@ -358,6 +358,83 @@
       },
       "expect": "blocked",
       "why": "SEC-A3: LOLBins are blocked for every user"
+    },
+    {
+      "name": "path + pinned hash: same file",
+      "profile": {
+        "enforce_block": true,
+        "apps": [
+          {
+            "kind": "path",
+            "value": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+            "sha256": "abababababababababababababababababababababababababababababababab"
+          }
+        ]
+      },
+      "proc": {
+        "path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+        "fileName": "chrome.exe",
+        "sha256": "abababababababababababababababababababababababababababababababab"
+      },
+      "expect": "allowed",
+      "why": "path and hash both match"
+    },
+    {
+      "name": "path + pinned hash: file replaced",
+      "profile": {
+        "enforce_block": true,
+        "apps": [
+          {
+            "kind": "path",
+            "value": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+            "sha256": "abababababababababababababababababababababababababababababababab"
+          }
+        ]
+      },
+      "proc": {
+        "path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+        "fileName": "chrome.exe",
+        "sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+      },
+      "expect": "blocked",
+      "why": "same path, different content"
+    },
+    {
+      "name": "path + pinned hash: hash unknown",
+      "profile": {
+        "enforce_block": true,
+        "apps": [
+          {
+            "kind": "path",
+            "value": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+            "sha256": "abababababababababababababababababababababababababababababababab"
+          }
+        ]
+      },
+      "proc": {
+        "path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+        "fileName": "chrome.exe"
+      },
+      "expect": "blocked",
+      "why": "a pinned rule never allows without the hash"
+    },
+    {
+      "name": "renamed copy with an allowed name elsewhere",
+      "profile": {
+        "enforce_block": true,
+        "apps": [
+          {
+            "kind": "path",
+            "value": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+          }
+        ]
+      },
+      "proc": {
+        "path": "C:\\Program Files\\Other\\chrome.exe",
+        "fileName": "chrome.exe"
+      },
+      "expect": "blocked",
+      "why": "names mean nothing; only the full path"
     }
   ]
 }

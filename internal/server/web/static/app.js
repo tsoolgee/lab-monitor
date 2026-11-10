@@ -397,13 +397,31 @@ function userBody(v) {
     role_group_id: v.role_group_id === "" ? null : +v.role_group_id, max_concurrent: +v.max_concurrent || 1, active: v.active,
     quota_daily_sec: minOrNull(v.qd), quota_weekly_sec: minOrNull(v.qw), quota_monthly_sec: minOrNull(v.qm), quota_total_sec: minOrNull(v.qt), lobby_max_sec: minOrNull(v.lm) };
 }
-$("#btn-add-user").onclick = () => dialog("משתמש חדש", userFields(), async v => {
-  await api("POST", "users", userBody(v)); toast("המשתמש נוסף"); loaders.users();
-});
-function editUser(u) {
-  dialog(`עריכה — ${u.display_name}`, userFields(u), async v => {
+$("#btn-add-user").onclick = async () => {
+  const ac = await appChoices(0);
+  dialog("משתמש חדש", [...userFields(), { html: ac.html }], async v => {
+    const r = await api("POST", "users", userBody(v));
+    const ids = ac.ids(v);
+    if (ids.length) await api("PUT", `users/${r.id}/apps`, { app_ids: ids });
+    toast("המשתמש נוסף"); loaders.users();
+  });
+};
+async function appChoices(userId) {
+  const [apps, mine] = await Promise.all([api("GET", "apps"), userId ? api("GET", `users/${userId}/apps`) : []]);
+  const own = apps.filter(a => !a.for_all);
+  const html = `<fieldset class="apps-pick"><legend>תוכנות פתוחות למשתמש</legend>` +
+    (apps.filter(a => a.for_all).length ? `<p class="muted small">פתוחות לכולם: ${apps.filter(a => a.for_all).map(a => esc(a.name)).join(", ")}</p>` : "") +
+    (own.length ? own.map(a => `<label class="check"><input type="checkbox" name="app_${a.id}" ${mine.includes(a.id) ? "checked" : ""}> ${esc(a.name)}</label>`).join("") : `<p class="muted small">אין בקטלוג תוכנות שנפתחות לפי משתמש</p>`) +
+    `</fieldset>`;
+  return { html, ids: v => own.filter(a => v["app_" + a.id]).map(a => a.id) };
+}
+async function editUser(u) {
+  const ac = await appChoices(u.id);
+  dialog(`עריכה — ${u.display_name}`, [...userFields(u), { html: ac.html }], async v => {
     const b = userBody(v); delete b.national_id; delete b.password;
-    await api("PUT", `users/${u.id}`, b); toast("נשמר"); loaders.users();
+    await api("PUT", `users/${u.id}`, b);
+    if (can("users")) await api("PUT", `users/${u.id}/apps`, { app_ids: ac.ids(v) });
+    toast("נשמר"); loaders.users();
   });
 }
 function topup(id) {
@@ -562,6 +580,12 @@ loaders.settings = async () => {
     return `<label>${esc(SETTING[k][0])}${input}${SETTING[k][1] ? `<span class="muted small">${esc(SETTING[k][1])}</span>` : ""}</label>`;
   }).join("");
   $$("[data-set]").forEach(i => i.disabled = !editable);
+  const apps = await api("GET", "apps");
+  $("#app-table").innerHTML = table([["שם", a => `<b>${esc(a.name)}</b>`], ["נתיב", a => `<span class="ltr small">${esc(a.path)}</span>${a.sha256 ? ' <span class="pill">🔒 hash</span>' : ""}`],
+    ["", a => a.for_all ? "פתוחה לכולם" : '<span class="muted">לפי משתמש</span>'],
+    ["", a => can("policy") ? `<button class="link" data-appedit="${a.id}">עריכה</button><button class="link danger" data-appdel="${a.id}">מחיקה</button>` : ""]], apps, "אין תוכנות — הכל חסום");
+  $$("[data-appedit]").forEach(b => b.onclick = () => editApp(apps.find(a => a.id === +b.dataset.appedit)));
+  $$("[data-appdel]").forEach(b => b.onclick = () => run(() => api("DELETE", `apps/${b.dataset.appdel}`), "נמחקה").then(loaders.settings));
   $("#exit-scope").innerHTML = `<option value="*">סיסמת שרת — כל העמדות</option>` +
     sts.map(x => `<option value="${esc(x.StationID)}">סיסמת שרת — עמדה ${esc(x.StationID)} בלבד</option>`).join("") +
     sts.map(x => `<option value="local:${esc(x.StationID)}">הסיסמה המקומית של עמדה ${esc(x.StationID)}</option>`).join("");
@@ -571,6 +595,19 @@ loaders.settings = async () => {
     ["", e => e.scope !== "*" && can("exit_password") ? `<button class="link" data-exclear="${esc(e.scope)}">${e.scope.startsWith("local:") ? "מחיקה" : "חזרה לסיסמה הכללית"}</button>` : ""]], exits, "לא הוגדרה סיסמה — אי אפשר לצאת מהקיוסק");
   $$("[data-exclear]").forEach(b => b.onclick = () => run(() => api("DELETE", `exit-password/${encodeURIComponent(b.dataset.exclear)}`), "עודכן").then(loaders.settings));
 };
+function editApp(a) {
+  dialog(a ? `עריכה — ${a.name}` : "תוכנה חדשה", [
+    { name: "name", label: "שם (כפי שיוצג במשגר)", value: a ? a.name : "", required: true },
+    { name: "path", label: "נתיב מלא לקובץ ה-EXE", value: a ? a.path : "", required: true, ltr: true, placeholder: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" },
+    { name: "sha256", label: "SHA-256 (לא חובה)", value: a ? a.sha256 : "", ltr: true, hint: "עם hash: רק הקובץ המדויק הזה מותר. שימו לב שעדכון של התוכנה משנה את ה-hash." },
+    { name: "for_all", label: "פתוחה לכל המשתמשים", type: "checkbox", value: a ? a.for_all : false },
+  ], async v => {
+    const body = { name: v.name, path: v.path.trim(), sha256: v.sha256.trim(), for_all: v.for_all };
+    if (a) await api("PUT", `apps/${a.id}`, body); else await api("POST", "apps", body);
+    toast("נשמר ונשלח לעמדות"); loaders.settings();
+  });
+}
+$("#btn-add-app").onclick = () => editApp(null);
 $("#btn-save-settings").onclick = () => {
   const settings = {};
   $$("[data-set]").forEach(i => settings[i.dataset.set] = i.value.trim());
@@ -672,6 +709,7 @@ $("#btn-upd-check").onclick = () => run(async () => {
     ["", r => `<button class="link" data-dl="${esc(r.version)}">הורדה לשרת</button>`]], rels, "אין גרסאות");
   $$("[data-dl]").forEach(b => b.onclick = () => run(async () => { b.disabled = true; b.textContent = "מוריד…"; await api("POST", "updates/download", { version: b.dataset.dl }); }, "הורד ונבדק").then(loaders.updates).catch(() => { b.disabled = false; b.textContent = "הורדה לשרת"; }));
 });
+Object.assign(ERRORS, { bad_app_path: "נתיב לא תקין: צריך נתיב מלא לקובץ EXE בתוך Program Files או Windows" });
 Object.assign(ERRORS, { github_error: "החיבור ל-GitHub נכשל (טוקן?)", download_failed: "ההורדה או הבדיקה נכשלו", not_downloaded: "הגרסה לא הורדה לשרת", bad_version: "גרסה לא תקינה" });
 
 // ---------- boot ----------

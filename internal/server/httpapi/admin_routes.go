@@ -85,6 +85,12 @@ func (a *Admin) AdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+p+"admins", a.authed(PermAdmins, a.createAdmin))
 	mux.HandleFunc("PUT "+p+"admins/{id}", a.authed(PermAdmins, a.updateAdmin))
 	mux.HandleFunc("POST "+p+"admins/{id}/reset-2fa", a.authed(PermAdmins, a.reset2FA))
+	mux.HandleFunc("GET "+p+"apps", a.authed(PermView, a.listApps))
+	mux.HandleFunc("POST "+p+"apps", a.authed(PermPolicy, a.createApp))
+	mux.HandleFunc("PUT "+p+"apps/{id}", a.authed(PermPolicy, a.updateApp))
+	mux.HandleFunc("DELETE "+p+"apps/{id}", a.authed(PermPolicy, a.deleteApp))
+	mux.HandleFunc("GET "+p+"users/{id}/apps", a.authed(PermView, a.userApps))
+	mux.HandleFunc("PUT "+p+"users/{id}/apps", a.authed(PermUsers, a.setUserApps))
 	a.RemoteRoutes(mux)
 	a.UpdateRoutes(mux)
 }
@@ -127,6 +133,8 @@ func writeErrMapped(w http.ResponseWriter, err error) {
 		fail(w, http.StatusConflict, "conflict")
 	case errors.Is(err, store.ErrInsufficient):
 		fail(w, http.StatusConflict, "insufficient_balance")
+	case errors.Is(err, store.ErrBadAppPath):
+		fail(w, http.StatusBadRequest, "bad_app_path")
 	case errors.Is(err, store.ErrBadNationalID):
 		fail(w, http.StatusBadRequest, "bad_national_id")
 	case errors.Is(err, store.ErrBadStationID):
@@ -1048,3 +1056,89 @@ func (a *Admin) reset2FA(w http.ResponseWriter, r *http.Request, s *Session) {
 }
 
 var _ = accounting.Unlimited
+
+// ---- app catalog ----
+
+func (a *Admin) listApps(w http.ResponseWriter, r *http.Request, s *Session) {
+	a.tx(w, r, func(t *store.Tx) (any, error) { return t.ListApps() })
+}
+
+func (a *Admin) createApp(w http.ResponseWriter, r *http.Request, s *Session) {
+	var req store.CatalogApp
+	if !readJSON(w, r, 4<<10, &req) {
+		return
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		id, err := t.CreateApp(req)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]int64{"id": id}, s.audit(t, "app.create", "app:"+strconvI(id), req)
+	})
+	a.Hub.RefreshPolicy("")
+}
+
+func (a *Admin) updateApp(w http.ResponseWriter, r *http.Request, s *Session) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	var req store.CatalogApp
+	if !readJSON(w, r, 4<<10, &req) {
+		return
+	}
+	req.ID = id
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		if err := t.UpdateApp(req); err != nil {
+			return nil, err
+		}
+		return nil, s.audit(t, "app.update", "app:"+strconvI(id), req)
+	})
+	a.Hub.RefreshPolicy("")
+}
+
+func (a *Admin) deleteApp(w http.ResponseWriter, r *http.Request, s *Session) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		if err := t.DeleteApp(id); err != nil {
+			return nil, err
+		}
+		return nil, s.audit(t, "app.delete", "app:"+strconvI(id), nil)
+	})
+	a.Hub.RefreshPolicy("")
+}
+
+func (a *Admin) userApps(w http.ResponseWriter, r *http.Request, s *Session) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) { return t.UserAppIDs(id) })
+}
+
+func (a *Admin) setUserApps(w http.ResponseWriter, r *http.Request, s *Session) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	var req struct {
+		AppIDs []int64 `json:"app_ids"`
+	}
+	if !readJSON(w, r, 16<<10, &req) {
+		return
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		if err := t.SetUserApps(id, req.AppIDs); err != nil {
+			return nil, err
+		}
+		return nil, s.audit(t, "user.apps", "user:"+strconvI(id), req.AppIDs)
+	})
+	a.Hub.RefreshPolicy("") // a station with this user logged in gets the new list now
+}
