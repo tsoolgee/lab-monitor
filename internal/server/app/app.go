@@ -187,6 +187,7 @@ func Run(ctx context.Context, cfg Config) error {
 	case <-ctx.Done():
 		sctx, c := context.WithTimeout(context.Background(), 5*time.Second)
 		defer c()
+		h.CloseAll() // WebSockets are hijacked: Shutdown doesn't close them
 		srv.Shutdown(sctx)
 		return nil
 	case err := <-errc:

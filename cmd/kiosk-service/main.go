@@ -1,0 +1,114 @@
+// kiosk-service is the SYSTEM service on every station (one EXE, no runtime).
+//
+//	kiosk-service enroll -server HOST:8443 -station LAB-01 -token XXXX-... -ca-fingerprint SHA256
+//	kiosk-service run          run in the console (development; Ctrl+C to stop)
+//	kiosk-service status       print the current state
+//
+// Installed as the Windows service "KioskService" (installer, T-16) it starts
+// automatically and runs the same core.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"os/signal"
+	"path/filepath"
+
+	"lab-monitor/internal/service/core"
+)
+
+// Version is set at build time.
+var Version = "dev"
+
+func dataDir() string {
+	pd := os.Getenv("ProgramData")
+	if pd == "" {
+		pd = os.TempDir()
+	}
+	return filepath.Join(pd, "TSOOL GEE", "KioskService")
+}
+
+func usage() {
+	fmt.Fprintln(os.Stderr, `usage:
+  kiosk-service enroll -server HOST:8443 -station ID -token TOKEN -ca-fingerprint SHA256 [-server-name NAME]
+  kiosk-service run
+  kiosk-service status
+common flag: -data DIR (default `+dataDir()+`)`)
+	os.Exit(2)
+}
+
+func main() {
+	if isService() {
+		if err := runService(core.Files{Dir: dataDir()}); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) < 2 {
+		usage()
+	}
+	cmd := os.Args[1]
+	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+	dir := fs.String("data", dataDir(), "data folder")
+	switch cmd {
+	case "enroll":
+		server := fs.String("server", "", "server host:port")
+		name := fs.String("server-name", "", "name/IP in the server certificate (default: host of -server)")
+		station := fs.String("station", "", "station id (as created in the admin panel)")
+		token := fs.String("token", "", "one-time enrollment token")
+		fp := fs.String("ca-fingerprint", "", "SHA-256 fingerprint of the server CA (admin panel)")
+		fs.Parse(os.Args[2:])
+		if *server == "" || *station == "" || *token == "" || *fp == "" {
+			usage()
+		}
+		ctx := context.Background()
+		ca, err := core.FetchCA(ctx, *server, *fp)
+		if err != nil {
+			fail(err)
+		}
+		cfg := core.Config{StationID: *station, Server: *server, ServerName: *name}
+		if err := core.Enroll(ctx, core.Files{Dir: *dir}, cfg, ca, *token); err != nil {
+			fail(err)
+		}
+		fmt.Println("enrolled as", *station)
+	case "run":
+		fs.Parse(os.Args[2:])
+		st, err := open(*dir, log.New(os.Stderr, "", log.LstdFlags))
+		if err != nil {
+			fail(err)
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		st.Run(ctx)
+	case "status":
+		fs.Parse(os.Args[2:])
+		st, err := open(*dir, log.New(io.Discard, "", 0))
+		if err != nil {
+			fail(err)
+		}
+		b, _ := json.MarshalIndent(st.Snapshot(), "", "  ")
+		fmt.Println(string(b))
+	default:
+		usage()
+	}
+}
+
+func open(dir string, lg *log.Logger) (*core.Station, error) {
+	st, err := core.Open(core.Files{Dir: dir})
+	if err != nil {
+		return nil, err
+	}
+	st.Version, st.Log = Version, lg
+	st.OnChange = func(s core.Snapshot) {} // the Pipe to the Shell plugs in here (T-12)
+	return st, nil
+}
+
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "error:", err)
+	os.Exit(1)
+}

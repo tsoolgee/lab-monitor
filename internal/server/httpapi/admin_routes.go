@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"lab-monitor/internal/pki"
 	"lab-monitor/internal/protocol"
 	"lab-monitor/internal/server/accounting"
 	"lab-monitor/internal/server/hub"
@@ -307,7 +308,8 @@ func (a *Admin) stationToken(w http.ResponseWriter, r *http.Request, s *Session)
 		writeErrMapped(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"token": tok, "station_id": id, "expires_in_sec": 24 * 3600})
+	writeJSON(w, http.StatusOK, map[string]any{"token": tok, "station_id": id, "expires_in_sec": 24 * 3600,
+		"ca_fingerprint": pki.Fingerprint(a.ID.CA.DER)})
 }
 
 func (a *Admin) revokeStation(w http.ResponseWriter, r *http.Request, s *Session) {

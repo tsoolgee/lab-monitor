@@ -69,6 +69,15 @@ type conn struct {
 	logins         []int64 // login attempt times, for rate limiting
 }
 
+// CloseAll drops every station connection (server shutdown).
+func (h *Hub) CloseAll() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, c := range h.conns {
+		c.cancel()
+	}
+}
+
 // Subscribe returns a channel of live events; call the func to stop.
 func (h *Hub) Subscribe() (<-chan Event, func()) {
 	ch := make(chan Event, 64)

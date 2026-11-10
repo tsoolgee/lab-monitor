@@ -1,0 +1,643 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"os"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"lab-monitor/internal/pki"
+	"lab-monitor/internal/protocol"
+	"lab-monitor/internal/server/passwd"
+)
+
+// Actions are what the service does to the machine. T-12/T-15 implement them;
+// a nil method result of ErrNotImplemented is reported to the server as failed.
+type Actions interface {
+	Lock(locked bool) error      // show/hide the lock screen (admin lock)
+	Logoff(reason string) error  // end the Windows session of the kiosk user
+	Message(text string) error   // show a message on the station
+	Power(reboot bool) error     // reboot or shut down
+	Maintenance(on bool) error   // admin maintenance mode
+	Screenshot() (string, error) // returns a reference to the uploaded image
+	ExitKiosk() error            // break-glass: leave the kiosk to the Windows desktop
+}
+
+var ErrNotImplemented = errors.New("not_implemented")
+
+// NopActions implements nothing (tests, early development).
+type NopActions struct{}
+
+func (NopActions) Lock(bool) error             { return nil }
+func (NopActions) Logoff(string) error         { return nil }
+func (NopActions) Message(string) error        { return ErrNotImplemented }
+func (NopActions) Power(bool) error            { return ErrNotImplemented }
+func (NopActions) Maintenance(bool) error      { return nil }
+func (NopActions) Screenshot() (string, error) { return "", ErrNotImplemented }
+func (NopActions) ExitKiosk() error            { return nil }
+
+// IntegrityFunc reports the station's self-checks for every heartbeat.
+type IntegrityFunc func() protocol.Integrity
+
+// DefaultIntegrity reports every check as not implemented yet (honest, not "ok").
+func DefaultIntegrity() protocol.Integrity {
+	return protocol.Integrity{Unchecked: []string{"service_hash", "shell_hash", "firewall", "proxy", "gpo"}}
+}
+
+// Mode of the station.
+const (
+	ModeOnline  = "online"
+	ModeOffline = "offline"
+)
+
+// Session as the station sees it.
+type Session struct {
+	ID          string `json:"id"`
+	UserID      int64  `json:"user_id"`
+	DisplayName string `json:"display_name"`
+	Lobby       bool   `json:"lobby"`
+	AllowedSec  int64  `json:"allowed_sec"` // from the last server tick
+	AllowedAt   int64  `json:"allowed_at"`  // unix time of that tick
+	OfflineFrom int64  `json:"offline_from,omitempty"`
+}
+
+// Remaining seconds at now.
+func (s *Session) Remaining(now int64) int64 {
+	if s.Lobby {
+		return s.AllowedSec
+	}
+	return max(0, s.AllowedSec-(now-s.AllowedAt))
+}
+
+// persisted is everything that must survive a service restart.
+type persisted struct {
+	Policy      *protocol.Signed       `json:"policy,omitempty"`
+	PolicyVer   int64                  `json:"policy_version"`
+	PendingExit *protocol.ExitPassword `json:"pending_exit,omitempty"`
+	Session     *Session               `json:"session,omitempty"`
+	// offline usage still to report: session id -> seconds
+	OfflineUsage map[string]int64 `json:"offline_usage,omitempty"`
+	Seen         map[string]int64 `json:"seen_commands,omitempty"` // command id -> expires_at
+	Locked       bool             `json:"locked"`
+	MaintUntil   int64            `json:"maintenance_until,omitempty"`
+}
+
+// Snapshot is what the Shell shows (via the Pipe, T-12).
+type Snapshot struct {
+	StationID   string   `json:"station_id"`
+	Mode        string   `json:"mode"`
+	Locked      bool     `json:"locked"`
+	Maintenance bool     `json:"maintenance"`
+	CanLogin    bool     `json:"can_login"`
+	ExitEnabled bool     `json:"exit_enabled"`
+	ShowID      bool     `json:"show_station_id"`
+	Session     *Session `json:"session,omitempty"`
+	Remaining   int64    `json:"remaining_sec"`
+	Message     string   `json:"message,omitempty"`
+}
+
+// Station is the running service core.
+type Station struct {
+	files     Files
+	cfg       Config
+	Actions   Actions
+	Integrity IntegrityFunc
+	Version   string
+	Log       *log.Logger
+	Now       func() time.Time
+	// OnChange is called (without locks held) whenever the snapshot may have changed.
+	OnChange func(Snapshot)
+	// DisconnectTolerance: how long a lost connection is tolerated before the
+	// fail mode applies (short network blips must not end sessions).
+	DisconnectTolerance time.Duration
+
+	mu        sync.Mutex
+	p         persisted
+	policy    *protocol.Policy
+	keyring   protocol.Keyring
+	keys      []string
+	connected bool
+	lostAt    time.Time
+	link      *link
+	message   string
+}
+
+// Open loads the identity and the persisted state. A cached policy is re-verified.
+func Open(files Files) (*Station, error) {
+	cfg, err := files.LoadConfig()
+	if err != nil {
+		return nil, err
+	}
+	_, _, keys, err := files.LoadIdentity()
+	if err != nil {
+		return nil, err
+	}
+	ring, err := pki.KeyringFrom(keys...)
+	if err != nil {
+		return nil, err
+	}
+	s := &Station{files: files, cfg: cfg, Actions: NopActions{}, Integrity: DefaultIntegrity, Version: "dev",
+		Log: log.Default(), Now: time.Now, keyring: ring, keys: keys, DisconnectTolerance: 30 * time.Second}
+	if err := files.readJSON("state.json", &s.p); err != nil && !os.IsNotExist(err) {
+		s.Log.Printf("state.json unreadable, starting clean: %v", err)
+		s.p = persisted{}
+	}
+	if s.p.Policy != nil {
+		// re-verify: a cached policy that was edited on disk is not trusted
+		if pol, err := protocol.VerifyPolicy(ring, *s.p.Policy, cfg.StationID, s.p.PolicyVer-1); err == nil && pol.Version == s.p.PolicyVer {
+			s.policy = &pol
+		} else {
+			s.Log.Printf("cached policy rejected: %v", err)
+			s.p.Policy = nil
+		}
+	}
+	s.lostAt = s.Now() // not connected yet
+	return s, nil
+}
+
+func (s *Station) saveLocked() {
+	if err := s.files.writeJSON("state.json", s.p); err != nil {
+		s.Log.Printf("save state: %v", err)
+	}
+}
+
+// StationID returns the configured ID.
+func (s *Station) StationID() string { return s.cfg.StationID }
+
+func (s *Station) snapshotLocked() Snapshot {
+	now := s.Now().Unix()
+	sn := Snapshot{StationID: s.cfg.StationID, Mode: ModeOffline, Locked: s.p.Locked,
+		Maintenance: s.p.MaintUntil > now, Message: s.message, ShowID: true}
+	if s.connected {
+		sn.Mode = ModeOnline
+	}
+	if s.policy != nil {
+		if v, ok := s.policy.Features["station_id_on_lock"]; ok {
+			sn.ShowID = v
+		}
+	}
+	sn.CanLogin = s.connected && !s.p.Locked && s.p.Session == nil
+	sn.ExitEnabled = s.exitLocked() != nil
+	if s.p.Session != nil {
+		c := *s.p.Session
+		sn.Session = &c
+		sn.Remaining = c.Remaining(now)
+	}
+	return sn
+}
+
+// Snapshot returns the current state.
+func (s *Station) Snapshot() Snapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.snapshotLocked()
+}
+
+func (s *Station) changed() {
+	if s.OnChange != nil {
+		s.OnChange(s.Snapshot())
+	}
+}
+
+// Policy returns the current verified policy (nil = none yet).
+func (s *Station) Policy() *protocol.Policy {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.policy == nil {
+		return nil
+	}
+	p := *s.policy
+	return &p
+}
+
+// PolicyUsable reports whether enforcement may rely on the cached policy now (FR-E3).
+func (s *Station) PolicyUsable() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.policy != nil && s.policy.Valid(s.Now())
+}
+
+// applyPolicy verifies and caches a signed policy from the server.
+func (s *Station) applyPolicy(sg protocol.Signed) error {
+	s.mu.Lock()
+	pol, err := protocol.VerifyPolicy(s.keyring, sg, s.cfg.StationID, s.p.PolicyVer)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	s.policy, s.p.Policy, s.p.PolicyVer = &pol, &sg, pol.Version
+	// a pending local exit-password change is confirmed once the server's is at least as new
+	if s.p.PendingExit != nil && pol.ExitPassword != nil && pol.ExitPassword.SetAt >= s.p.PendingExit.SetAt {
+		s.p.PendingExit = nil
+	}
+	s.saveLocked()
+	s.mu.Unlock()
+	s.changed()
+	return nil
+}
+
+// ---- exit password ----
+
+func (s *Station) exitLocked() *protocol.ExitPassword {
+	var fromPolicy *protocol.ExitPassword
+	if s.policy != nil {
+		fromPolicy = s.policy.ExitPassword
+	}
+	return protocol.NewerExit(fromPolicy, s.p.PendingExit)
+}
+
+var ErrExitDisabled = errors.New("exit_disabled")
+var ErrBadExitPassword = errors.New("bad_exit_password")
+
+// VerifyExit checks the exit password (in the service, never in the Shell).
+func (s *Station) VerifyExit(pw string) error {
+	s.mu.Lock()
+	ep := s.exitLocked()
+	s.mu.Unlock()
+	if ep == nil {
+		return ErrExitDisabled
+	}
+	if !passwd.Verify(pw, ep.Hash) {
+		return ErrBadExitPassword
+	}
+	return nil
+}
+
+// ExitKiosk verifies the password and leaves the kiosk (audited on the server).
+func (s *Station) ExitKiosk(pw string) error {
+	if err := s.VerifyExit(pw); err != nil {
+		s.event("security", "warning", map[string]any{"kind": "exit_failed"})
+		return err
+	}
+	s.event("security", "warning", map[string]any{"kind": "kiosk_exit"})
+	return s.Actions.ExitKiosk()
+}
+
+// ExitHashParams for local changes (tests lower it).
+var ExitHashParams = passwd.Strong
+
+// ChangeExitPassword changes the exit password locally (local admin tool, T-14).
+// It works offline too: the change is kept and sent when the server is reachable.
+func (s *Station) ChangeExitPassword(old, newPw, by string) error {
+	if err := s.VerifyExit(old); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(newPw) < 6 {
+		return errors.New("password_too_short")
+	}
+	h, err := passwd.Hash(newPw, ExitHashParams)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.p.PendingExit = &protocol.ExitPassword{Hash: h, SetAt: s.Now().Unix()}
+	s.saveLocked()
+	l := s.link
+	s.mu.Unlock()
+	if l != nil {
+		go s.pushExit(context.Background(), by)
+	}
+	s.changed()
+	return nil
+}
+
+func (s *Station) pushExit(ctx context.Context, by string) {
+	s.mu.Lock()
+	pe, l := s.p.PendingExit, s.link
+	s.mu.Unlock()
+	if pe == nil || l == nil {
+		return
+	}
+	_, err := l.request(ctx, protocol.MsgExitPassword, protocol.ExitPasswordBody{Hash: pe.Hash, SetAt: pe.SetAt, SetBy: by})
+	var re *RemoteError
+	if errors.As(err, &re) && re.Code == "stale" {
+		// an admin set a newer one; it arrives with the next policy
+		s.mu.Lock()
+		if s.p.PendingExit == pe {
+			s.p.PendingExit = nil
+			s.saveLocked()
+		}
+		s.mu.Unlock()
+	} else if err != nil {
+		s.Log.Printf("exit password sync: %v", err)
+	}
+}
+
+// ---- sessions ----
+
+// RemoteError is an error code returned by the server.
+type RemoteError struct{ Code string }
+
+func (e *RemoteError) Error() string { return e.Code }
+
+var ErrOffline = errors.New("offline")
+var ErrBusy = errors.New("station_busy")
+var ErrLocked = errors.New("station_locked")
+
+// LoginResult mirrors the server's reply.
+type LoginResult struct {
+	SessionID   string          `json:"session_id"`
+	UserID      int64           `json:"user_id"`
+	DisplayName string          `json:"display_name"`
+	Lobby       bool            `json:"lobby"`
+	AllowedSec  int64           `json:"allowed_sec"`
+	TimeSec     int64           `json:"time_sec"`
+	CreditAg    int64           `json:"credit_agorot"`
+	Quotas      json.RawMessage `json:"quotas,omitempty"`
+}
+
+// Login sends the credentials to the server; only the server decides (FR-K3).
+func (s *Station) Login(ctx context.Context, nationalID, password string) (LoginResult, error) {
+	s.mu.Lock()
+	l := s.link
+	switch {
+	case l == nil || !s.connected:
+		s.mu.Unlock()
+		return LoginResult{}, ErrOffline
+	case s.p.Locked || s.p.MaintUntil > s.Now().Unix():
+		s.mu.Unlock()
+		return LoginResult{}, ErrLocked
+	case s.p.Session != nil:
+		s.mu.Unlock()
+		return LoginResult{}, ErrBusy
+	}
+	s.mu.Unlock()
+	raw, err := l.request(ctx, protocol.MsgLogin, protocol.LoginBody{NationalID: nationalID, Password: password})
+	if err != nil {
+		return LoginResult{}, err
+	}
+	var r LoginResult
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return LoginResult{}, err
+	}
+	s.mu.Lock()
+	s.p.Session = &Session{ID: r.SessionID, UserID: r.UserID, DisplayName: r.DisplayName, Lobby: r.Lobby,
+		AllowedSec: r.AllowedSec, AllowedAt: s.Now().Unix()}
+	s.saveLocked()
+	s.mu.Unlock()
+	s.changed()
+	return r, nil
+}
+
+// Enter leaves the personal area and starts the billed session.
+func (s *Station) Enter(ctx context.Context) error {
+	s.mu.Lock()
+	sess, l := s.p.Session, s.link
+	s.mu.Unlock()
+	if sess == nil {
+		return errors.New("no_session")
+	}
+	if l == nil {
+		return ErrOffline
+	}
+	raw, err := l.request(ctx, protocol.MsgEnter, protocol.SessionRef{SessionID: sess.ID})
+	if err != nil {
+		return err
+	}
+	var t protocol.TickBody
+	json.Unmarshal(raw, &t)
+	t.SessionID = sess.ID
+	s.mu.Lock()
+	if s.p.Session != nil && s.p.Session.ID == sess.ID {
+		s.p.Session.Lobby = false
+	}
+	s.mu.Unlock()
+	s.applyTick(t)
+	return nil
+}
+
+// Personal returns the personal-area data from the server.
+func (s *Station) Personal(ctx context.Context) (json.RawMessage, error) {
+	s.mu.Lock()
+	sess, l := s.p.Session, s.link
+	s.mu.Unlock()
+	if sess == nil {
+		return nil, errors.New("no_session")
+	}
+	if l == nil {
+		return nil, ErrOffline
+	}
+	return l.request(ctx, protocol.MsgPersonal, protocol.SessionRef{SessionID: sess.ID})
+}
+
+// Logout ends the session (user pressed "exit"). Works offline too: the session
+// is closed locally and the server closes its side from the missing heartbeats.
+func (s *Station) Logout(ctx context.Context) error {
+	s.mu.Lock()
+	sess, l := s.p.Session, s.link
+	s.mu.Unlock()
+	if sess == nil {
+		return nil
+	}
+	if l != nil {
+		if _, err := l.request(ctx, protocol.MsgLogout, protocol.LogoutBody{SessionID: sess.ID, Reason: "logout"}); err != nil {
+			s.Log.Printf("logout report: %v", err)
+		}
+	}
+	s.endSession("logout")
+	return nil
+}
+
+// endSession clears the local session, records offline usage, and logs the user off.
+func (s *Station) endSession(reason string) {
+	s.mu.Lock()
+	sess := s.p.Session
+	if sess == nil {
+		s.mu.Unlock()
+		return
+	}
+	if sess.OfflineFrom > 0 && !sess.Lobby {
+		used := s.Now().Unix() - sess.OfflineFrom
+		if used > 0 {
+			if s.p.OfflineUsage == nil {
+				s.p.OfflineUsage = map[string]int64{}
+			}
+			s.p.OfflineUsage[sess.ID] += used
+		}
+	}
+	s.p.Session = nil
+	s.saveLocked()
+	s.mu.Unlock()
+	if err := s.Actions.Logoff(reason); err != nil {
+		s.Log.Printf("logoff: %v", err)
+	}
+	s.changed()
+}
+
+// applyTick updates the authoritative timer from the server.
+func (s *Station) applyTick(t protocol.TickBody) {
+	s.mu.Lock()
+	sess := s.p.Session
+	if sess == nil || sess.ID != t.SessionID {
+		s.mu.Unlock()
+		return
+	}
+	if t.Ended {
+		s.mu.Unlock()
+		s.endSession(t.EndReason)
+		return
+	}
+	if t.AllowedSec >= 0 {
+		sess.AllowedSec, sess.AllowedAt = t.AllowedSec, s.Now().Unix()
+	}
+	s.saveLocked()
+	s.mu.Unlock()
+	s.changed()
+}
+
+// Tick is the 1-second local clock: it ends sessions whose time ran out and
+// applies the fail mode while the server is unreachable (FR-E3, FR-K5).
+func (s *Station) Tick() {
+	now := s.Now()
+	s.mu.Lock()
+	sess := s.p.Session
+	if s.p.MaintUntil > 0 && s.p.MaintUntil <= now.Unix() {
+		s.p.MaintUntil = 0
+		s.saveLocked()
+		go s.Actions.Maintenance(false)
+	}
+	if sess == nil {
+		s.mu.Unlock()
+		return
+	}
+	offline := !s.connected && now.Sub(s.lostAt) > s.DisconnectTolerance
+	failMode := protocol.FailLock
+	if s.policy != nil {
+		failMode = s.policy.FailMode
+	}
+	end := ""
+	switch {
+	case offline && (failMode != protocol.FailGrace || sess.Lobby):
+		end = "station_offline" // LOCK: never keep a session without the server
+	case !sess.Lobby && sess.Remaining(now.Unix()) <= 0:
+		end = "time_expired"
+	}
+	if offline && sess.OfflineFrom == 0 {
+		// usage is counted from the last moment the server saw us
+		sess.OfflineFrom = s.lostAt.Unix()
+		s.saveLocked()
+	}
+	s.mu.Unlock()
+	if end != "" {
+		s.endSession(end)
+	} else {
+		s.changed()
+	}
+}
+
+// ---- commands ----
+
+func (s *Station) seen(id string, exp int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.Now().Unix()
+	if s.p.Seen == nil {
+		s.p.Seen = map[string]int64{}
+	}
+	for k, e := range s.p.Seen {
+		if e < now {
+			delete(s.p.Seen, k)
+		}
+	}
+	if _, dup := s.p.Seen[id]; dup {
+		return true
+	}
+	s.p.Seen[id] = exp
+	s.saveLocked()
+	return false
+}
+
+// execute runs a verified command and returns (ok, result).
+func (s *Station) execute(c protocol.Command) (bool, string) {
+	var p struct {
+		Text    string `json:"text"`
+		Minutes int64  `json:"minutes"`
+	}
+	if len(c.Params) > 0 {
+		json.Unmarshal(c.Params, &p)
+	}
+	res := func(err error) (bool, string) {
+		if err != nil {
+			return false, err.Error()
+		}
+		return true, ""
+	}
+	switch c.Type {
+	case protocol.CmdLockStation, protocol.CmdUnlockStation:
+		lock := c.Type == protocol.CmdLockStation
+		s.mu.Lock()
+		s.p.Locked = lock
+		s.saveLocked()
+		s.mu.Unlock()
+		if lock {
+			s.endSession("admin_forced")
+		}
+		s.changed()
+		return res(s.Actions.Lock(lock))
+	case protocol.CmdForceLogoff:
+		s.endSession("admin_forced")
+		return true, ""
+	case protocol.CmdSyncPolicy:
+		return true, "" // the server pushes the policy right after
+	case protocol.CmdEnterMaintenance, protocol.CmdExitMaintenance:
+		on := c.Type == protocol.CmdEnterMaintenance
+		if p.Minutes <= 0 {
+			p.Minutes = 60
+		}
+		s.mu.Lock()
+		if on {
+			s.p.MaintUntil = s.Now().Unix() + p.Minutes*60
+		} else {
+			s.p.MaintUntil = 0
+		}
+		s.saveLocked()
+		s.mu.Unlock()
+		if on {
+			s.endSession("admin_forced")
+		}
+		s.changed()
+		return res(s.Actions.Maintenance(on))
+	case protocol.CmdSendMessage:
+		if p.Text == "" || len(p.Text) > 2000 {
+			return false, "bad_text"
+		}
+		s.mu.Lock()
+		s.message = p.Text
+		s.mu.Unlock()
+		s.changed()
+		return res(s.Actions.Message(p.Text))
+	case protocol.CmdRebootHost, protocol.CmdShutdownHost:
+		s.endSession("admin_forced")
+		return res(s.Actions.Power(c.Type == protocol.CmdRebootHost))
+	case protocol.CmdScreenshot:
+		ref, err := s.Actions.Screenshot()
+		if err != nil {
+			return false, err.Error()
+		}
+		return true, ref
+	default:
+		return false, ErrNotImplemented.Error()
+	}
+}
+
+func (s *Station) event(kind, severity string, data map[string]any) {
+	s.mu.Lock()
+	l := s.link
+	var uid int64
+	if s.p.Session != nil {
+		uid = s.p.Session.UserID
+	}
+	s.mu.Unlock()
+	if l != nil {
+		l.send(protocol.MsgEvent, "", protocol.EventBody{Kind: kind, Severity: severity, UserID: uid, Data: data})
+	}
+}
+
+// ReportEvent lets enforcement modules (T-11/T-12) report app/proxy/security events.
+func (s *Station) ReportEvent(kind, severity string, data map[string]any) {
+	s.event(kind, severity, data)
+}

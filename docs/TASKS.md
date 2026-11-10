@@ -29,7 +29,7 @@
 | T-07 | שרת: לוח ניהול בדפדפן (מוטמע ב-EXE), תצוגה חיה, משתמשים, מדיניות, עמדות, פקודות | T-06 | internal/server/web | גמור |
 | T-08 | שרת: EXE `cmd/kiosk-server` (קונפיג, הפעלה, שירות Windows) | T-06 | cmd/kiosk-server | גמור |
 | T-09 | שרת: ייבוא חד-פעמי מהגיליון הקיים (משתמשים, פרופילים) | T-01 | cmd/kiosk-import | פתוח |
-| T-10 | עמדה: שירות Windows, רישום, חיבור לשרת, מטמון מדיניות עם `valid_until`, LOCK/GRACE | T-04 | cmd/kiosk-service, internal/service/link | בעבודה — Claude (10/11) |
+| T-10 | עמדה: שירות Windows, רישום, חיבור לשרת, מטמון מדיניות עם `valid_until`, LOCK/GRACE | T-04 | cmd/kiosk-service, internal/service/core | גמור |
 | T-11 | עמדה: חומת אש לכל משתמש (default-deny), פרוקסי רשימה-לבנה, חסימת QUIC/DoH, שומר הגדרות | T-10 | internal/service/net | פתוח |
 | T-12 | עמדה: Named Pipe מוגן, `CreateProcessAsUser`, Watchdog (הפעלה מחדש → אתחול → הסגר) | T-10 | internal/service/proc, internal/service/pipe | פתוח |
 | T-13 | Shell בפייתון: נעילה, אזור אישי, שעון, משגר, יציאה בסיסמה — רק מבקש דרך ה-Pipe | T-12 | kiosk/shell | פתוח |
@@ -51,3 +51,8 @@
 **הרצת השרת (T-08).** `go build -o kiosk-server.exe ./cmd/kiosk-server`. בפעם הראשונה: `kiosk-server -create-admin root` (הסיסמה מ-`KIOSK_ADMIN_PASSWORD` או מהקלט), ואחר כך `kiosk-server` (ברירות מחדל: פורט 8443, נתונים ב-`%ProgramData%\TSOOL GEE\KioskServer`). תעודת ה-CA לעמדות נמצאת ב-`ca.pem` שבתיקיית הנתונים, וגם ב-`https://<שרת>:8443/ca.pem`. כשהשרת מותקן כשירות בשם `KioskServer`, הוא מזהה זאת לבד. ריצה בלי הרשאות מנהל לא נועלת את תיקיית הנתונים, וזה בכוונה (מצב פיתוח).
 
 **לוח הניהול (T-07).** HTML/JS/CSS רגילים, בלי ספריות חיצוניות (ה-CSP מתיר רק `'self'`), מוטמעים ב-EXE מ-`internal/server/web/static`. כל שינוי שם דורש בנייה מחדש של השרת. לפיתוח: `kiosk-server -data .devdata -listen 127.0.0.1:8443 -dev-http 127.0.0.1:8099`, ואז פותחים את http://127.0.0.1:8099 (HTTP מקומי בלבד, בלי TLS). התיקייה `.devdata/` לא נכנסת ל-git. בכניסה הראשונה מוצג מפתח להקלדה באפליקציית האימות; אין עדיין קוד QR.
+
+**שירות העמדה (T-10).** הקוד ב-`internal/service/core`, ה-EXE ב-`cmd/kiosk-service` (`enroll` / `run` / `status`, וגם שירות Windows בשם `KioskService`). הנתונים נשמרים ב-`%ProgramData%\TSOOL GEE\KioskService`, והמפתח הפרטי מוצפן ב-DPAPI של המחשב. הרישום בודק את טביעת האצבע של ה-CA, שמוצגת בלוח הניהול ליד קוד הרישום. מה שמתחבר מכאן הלאה:
+- **T-11/T-12:** מממשים את הממשק `core.Actions` (נעילה, ניתוק, הודעה, הפעלה מחדש, תחזוקה, צילום מסך, יציאה מהקיוסק) ואת `core.IntegrityFunc`. כרגע כל בדיקות השלמות מדווחות כ-`unchecked`, וזה בכוונה. אירועים מדווחים עם `Station.ReportEvent`. אכיפה מסתמכת על `Station.Policy()`, ורק כש-`PolicyUsable()` מחזיר true.
+- **T-12/T-13:** ה-Shell מדבר עם `Station` דרך ה-Pipe: `Snapshot`, `Login`, `Enter`, `Personal`, `Logout`, `ExitKiosk(pw)`, `ChangeExitPassword`. כל שינוי מגיע ב-`OnChange`.
+- כשאין שרת: אחרי `DisconnectTolerance` (30 שנ') חל ה-fail mode מהמדיניות. במצב LOCK הסשן נסגר. במצב GRACE הוא ממשיך עד שהיתרה המקומית נגמרת, ובחיבור הבא העמדה מדווחת לשרת על הזמן שנוצל בלי שרת. כניסה חדשה תמיד מחייבת שרת.

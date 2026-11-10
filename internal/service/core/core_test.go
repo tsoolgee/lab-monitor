@@ -1,0 +1,285 @@
+package core
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"lab-monitor/internal/pki"
+	"lab-monitor/internal/protocol"
+	"lab-monitor/internal/server/accounting"
+	"lab-monitor/internal/server/httpapi"
+	"lab-monitor/internal/server/hub"
+	"lab-monitor/internal/server/identity"
+	"lab-monitor/internal/server/passwd"
+	"lab-monitor/internal/server/store"
+)
+
+var weak = passwd.Params{MemoryKiB: 1024, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32}
+
+type srv struct {
+	t    *testing.T
+	st   *store.Store
+	id   *identity.Identity
+	h    *hub.Hub
+	addr string
+	http *http.Server
+}
+
+func startServer(t *testing.T, st *store.Store, addr string) *srv {
+	t.Helper()
+	ctx := context.Background()
+	id, err := identity.Load(ctx, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := hub.New(st, id, accounting.New(st))
+	h.Log = log.New(io.Discard, "", 0)
+	mux := http.NewServeMux()
+	httpapi.StationRoutes(mux, id, h.ServeStation)
+	mux.HandleFunc("GET /ca.pem", func(w http.ResponseWriter, r *http.Request) { w.Write(id.CA.CertPEM()) })
+	cert, _ := id.ServerCert([]string{"127.0.0.1"})
+	hs := &http.Server{Handler: mux, TLSConfig: pki.ServerTLS(id.CA, cert), ErrorLog: log.New(io.Discard, "", 0)}
+	var ln net.Listener
+	for i := 0; i < 50; i++ { // rebinding the same port right after close can take a moment
+		if ln, err = net.Listen("tcp", addr); err == nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	go hs.ServeTLS(ln, "", "")
+	s := &srv{t: t, st: st, id: id, h: h, addr: ln.Addr().String(), http: hs}
+	t.Cleanup(func() { hs.Close() })
+	return s
+}
+
+func (s *srv) stop() { s.http.Close(); s.h.CloseAll() }
+
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for: %s", what)
+}
+
+func setup(t *testing.T) (*srv, Files, *store.Store) {
+	hub.ExitHashMin, hub.ExitHashParams, ExitHashParams = weak, weak, weak
+	t.Cleanup(func() { hub.ExitHashMin, hub.ExitHashParams, ExitHashParams = passwd.Strong, passwd.Strong, passwd.Strong })
+	st, err := store.Open(filepath.Join(t.TempDir(), "server.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	h, _ := passwd.Hash("pw", weak)
+	st.WithTx(context.Background(), func(x *store.Tx) error {
+		uid, _ := x.CreateUser("123", h, store.UserFields{DisplayName: "דן", Active: true})
+		_, err := x.ApplyLedger(store.LedgerEntry{UserID: uid, DeltaTime: 3600, Reason: store.ReasonTopup})
+		return err
+	})
+	s := startServer(t, st, "127.0.0.1:0")
+	return s, Files{Dir: filepath.Join(t.TempDir(), "station")}, st
+}
+
+func enrollStation(t *testing.T, s *srv, f Files) {
+	t.Helper()
+	ctx := context.Background()
+	fp := sha256.Sum256(s.id.CA.DER)
+	if _, err := FetchCA(ctx, s.addr, "00112233445566778899"); err == nil {
+		t.Fatal("wrong fingerprint accepted")
+	}
+	ca, err := FetchCA(ctx, s.addr, hex.EncodeToString(fp[:]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, _ := s.id.NewEnrollmentToken(ctx, "LAB-01", nil, "")
+	if err := Enroll(ctx, f, Config{StationID: "LAB-01", Server: s.addr}, ca, tok); err != nil {
+		t.Fatal(err)
+	}
+	// the private key on disk is not the plain PEM (DPAPI on Windows)
+	if b, _ := os.ReadFile(filepath.Join(f.Dir, "key.bin")); len(b) == 0 || (string(b[:10]) == "-----BEGIN" && os.PathSeparator == '\\') {
+		t.Fatal("key not protected")
+	}
+}
+
+func run(t *testing.T, f Files) (*Station, context.CancelFunc) {
+	t.Helper()
+	st, err := Open(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Log = log.New(io.Discard, "", 0)
+	st.DisconnectTolerance = 500 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	go st.Run(ctx)
+	t.Cleanup(cancel)
+	return st, cancel
+}
+
+func TestStationLifecycle(t *testing.T) {
+	s, f, db := setup(t)
+	ctx := context.Background()
+	enrollStation(t, s, f)
+	st, stop := run(t, f)
+	eventually(t, "online with policy", func() bool { return st.Snapshot().Mode == ModeOnline && st.Policy() != nil })
+	if !st.PolicyUsable() || st.Snapshot().ExitEnabled {
+		t.Fatal("policy should be usable and exit disabled")
+	}
+
+	// wrong password -> server's code comes back
+	if _, err := st.Login(ctx, "123", "nope"); err == nil || err.Error() != "bad_credentials" {
+		t.Fatalf("bad login: %v", err)
+	}
+	r, err := st.Login(ctx, "123", "pw")
+	if err != nil || !r.Lobby || st.Snapshot().Session == nil {
+		t.Fatalf("login: %+v %v", r, err)
+	}
+	if _, err := st.Login(ctx, "123", "pw"); !errors.Is(err, ErrBusy) {
+		t.Fatal("second login on a busy station")
+	}
+	p, err := st.Personal(ctx)
+	if err != nil || len(p) == 0 {
+		t.Fatalf("personal: %v", err)
+	}
+	if err := st.Enter(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sn := st.Snapshot(); sn.Session.Lobby || sn.Remaining > 3600 || sn.Remaining < 3590 {
+		t.Fatalf("after enter: %+v", sn)
+	}
+
+	// exit password set by the admin reaches the station
+	if err := s.h.SetExitPassword(ctx, store.ExitScopeAll, "admin-pw-1", "1", ""); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "exit password", func() bool { return st.VerifyExit("admin-pw-1") == nil })
+	if err := st.ChangeExitPassword("wrong", "local-pw-2", "tech"); !errors.Is(err, ErrBadExitPassword) {
+		t.Fatalf("change with wrong old: %v", err)
+	}
+	time.Sleep(1100 * time.Millisecond) // the local change must be newer than the admin's (1 s resolution)
+	if err := st.ChangeExitPassword("admin-pw-1", "local-pw-2", "tech"); err != nil {
+		t.Fatal(err)
+	}
+	if st.VerifyExit("local-pw-2") != nil {
+		t.Fatal("local change not effective immediately")
+	}
+	eventually(t, "local change synced to server", func() bool {
+		var src string
+		db.WithTx(ctx, func(x *store.Tx) error { e, err := x.ExitPasswordScope("LAB-01"); src = e.Source; return err })
+		return src == store.ExitSourceStation
+	})
+
+	// admin lock: verified command, session ended, ACK -> success
+	cid, _ := s.h.Enqueue(ctx, "LAB-01", protocol.CmdLockStation, nil, time.Minute, "admin:1")
+	eventually(t, "locked", func() bool { sn := st.Snapshot(); return sn.Locked && sn.Session == nil })
+	eventually(t, "command success", func() bool {
+		var c store.CommandRow
+		db.WithTx(ctx, func(x *store.Tx) error { c, _ = x.CommandByID(cid); return nil })
+		return c.Status == store.CmdSuccess
+	})
+	if _, err := st.Login(ctx, "123", "pw"); !errors.Is(err, ErrLocked) {
+		t.Fatalf("login while locked: %v", err)
+	}
+	s.h.Enqueue(ctx, "LAB-01", protocol.CmdUnlockStation, nil, time.Minute, "admin:1")
+	eventually(t, "unlocked", func() bool { return !st.Snapshot().Locked })
+
+	// restart of the service: cached policy and pending state survive
+	stop()
+	eventually(t, "disconnected", func() bool { return st.Snapshot().Mode == ModeOffline })
+	st2, _ := run(t, f)
+	if st2.Policy() == nil || st2.VerifyExit("local-pw-2") != nil {
+		t.Fatal("cache lost across restart")
+	}
+	eventually(t, "reconnected", func() bool { return st2.Snapshot().Mode == ModeOnline })
+}
+
+func TestGraceAndLockOffline(t *testing.T) {
+	for _, grace := range []bool{true, false} {
+		t.Run(map[bool]string{true: "grace", false: "lock"}[grace], func(t *testing.T) {
+			s, f, db := setup(t)
+			ctx := context.Background()
+			db.WithTx(ctx, func(x *store.Tx) error {
+				x.SetFeature(store.FeatLobby, false)
+				return x.SetFeature(store.FeatOfflineGrace, grace)
+			})
+			enrollStation(t, s, f)
+			st, _ := run(t, f)
+			eventually(t, "online", func() bool { return st.Snapshot().Mode == ModeOnline && st.Policy() != nil })
+			if _, err := st.Login(ctx, "123", "pw"); err != nil {
+				t.Fatal(err)
+			}
+			addr := s.addr
+			s.stop() // server goes away
+			time.Sleep(1500 * time.Millisecond)
+			sn := st.Snapshot()
+			if grace && sn.Session == nil {
+				t.Fatal("GRACE should keep the session")
+			}
+			if !grace && sn.Session != nil {
+				t.Fatal("LOCK must end the session")
+			}
+			if sn.CanLogin {
+				t.Fatal("no new logins without the server")
+			}
+			if !grace {
+				return
+			}
+			// server back (sessions closed meanwhile by the sweeper): offline time is reported once
+			db.WithTx(ctx, func(x *store.Tx) error { return nil })
+			s2 := startServer(t, db, addr)
+			s2.st.Now = func() time.Time { return time.Now().Add(time.Minute) }
+			s2.h.Sweep(ctx)
+			s2.st.Now = time.Now
+			eventually(t, "reconnected and session ended locally", func() bool {
+				sn := st.Snapshot()
+				return sn.Mode == ModeOnline && sn.Session == nil
+			})
+			eventually(t, "offline usage charged", func() bool {
+				var u store.User
+				db.WithTx(ctx, func(x *store.Tx) error { u, _ = x.UserByNationalID("123"); return nil })
+				return u.RemainingTimeSec < 3600
+			})
+		})
+	}
+}
+
+func TestTamperedCacheRejected(t *testing.T) {
+	s, f, _ := setup(t)
+	enrollStation(t, s, f)
+	st, stop := run(t, f)
+	eventually(t, "policy", func() bool { return st.Policy() != nil })
+	stop()
+	time.Sleep(200 * time.Millisecond)
+	var p persisted
+	f.readJSON("state.json", &p)
+	var pol map[string]any
+	json.Unmarshal(p.Policy.Payload, &pol)
+	pol["fail_mode"] = "GRACE"
+	pol["valid_until"] = 9999999999
+	p.Policy.Payload, _ = json.Marshal(pol)
+	f.writeJSON("state.json", p)
+	st2, err := Open(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st2.Policy() != nil {
+		t.Fatal("tampered cached policy accepted")
+	}
+}

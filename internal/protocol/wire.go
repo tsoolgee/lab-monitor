@@ -74,15 +74,24 @@ type Integrity struct {
 	ProxyOK       bool  `json:"proxy_ok"`
 	GPOOK         bool  `json:"gpo_ok"`
 	ClockDriftMS  int64 `json:"clock_drift_ms"`
+	// Unchecked lists checks this service version cannot perform yet; they are
+	// reported honestly instead of as "ok" and are not counted as failures.
+	Unchecked []string `json:"unchecked,omitempty"`
 }
 
 // Failed lists the checks that are not OK.
 func (i Integrity) Failed() []string {
+	skip := map[string]bool{}
+	for _, u := range i.Unchecked {
+		skip[u] = true
+	}
 	var f []string
-	for name, ok := range map[string]bool{"service_hash": i.ServiceHashOK, "shell_hash": i.ShellHashOK,
-		"firewall": i.FirewallOK, "proxy": i.ProxyOK, "gpo": i.GPOOK} {
-		if !ok {
-			f = append(f, name)
+	for _, c := range []struct {
+		name string
+		ok   bool
+	}{{"service_hash", i.ServiceHashOK}, {"shell_hash", i.ShellHashOK}, {"firewall", i.FirewallOK}, {"proxy", i.ProxyOK}, {"gpo", i.GPOOK}} {
+		if !c.ok && !skip[c.name] {
+			f = append(f, c.name)
 		}
 	}
 	return f

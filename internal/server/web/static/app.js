@@ -410,7 +410,10 @@ loaders.stations = async () => {
   ], sts, "אין עמדות");
   $$("[data-tok]").forEach(b => b.onclick = async () => {
     const r = await run(() => api("POST", `stations/${b.dataset.tok}/token`));
-    dialog(`קוד רישום — ${r.station_id}`, [{ html: `<p>הקלד בהתקנה בעמדה (חד-פעמי, תקף 24 שעות):</p><p class="secret" dir="ltr">${esc(r.token)}</p>` }], async () => { }, "סגירה");
+    const cmd = `kiosk-service enroll -server ${location.hostname}:8443 -station ${r.station_id} -token ${r.token} -ca-fingerprint ${r.ca_fingerprint}`;
+    dialog(`קוד רישום — ${r.station_id}`, [{ html: `<p>קוד חד-פעמי, תקף 24 שעות:</p><p class="secret" dir="ltr">${esc(r.token)}</p>
+      <p>טביעת האצבע של השרת (ההתקנה בודקת אותה כדי לוודא שהיא מדברת עם השרת הנכון):</p><p class="secret small" dir="ltr">${esc(r.ca_fingerprint.slice(0, 32))}</p>
+      <p class="muted small">ההתקנה בעמדה מבקשת את שני הערכים. אפשר גם להריץ ידנית (כמנהל):</p><pre class="code" dir="ltr">${esc(cmd)}</pre>` }], async () => { }, "סגירה");
   });
   $$("[data-sedit]").forEach(b => b.onclick = () => {
     const s = sts.find(x => x.StationID === b.dataset.sedit);
