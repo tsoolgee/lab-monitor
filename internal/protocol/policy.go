@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"lab-monitor/internal/matcher"
@@ -18,6 +19,45 @@ type Policy struct {
 	AllowURLs  []string           `json:"allow_urls"`
 	BlockURLs  []string           `json:"block_urls"`
 	Features   map[string]bool    `json:"features"` // on/off switch for every feature
+	UserID     int64              `json:"user_id,omitempty"` // 0 = lock screen / no user
+	Schedule   []Window           `json:"schedule,omitempty"` // empty = any time
+	Timezone   string             `json:"timezone,omitempty"`
+}
+
+// Window is a weekly time range when using the station is allowed.
+type Window struct {
+	Days []int  `json:"days"` // 0 = Sunday
+	From string `json:"from"` // "HH:MM"
+	To   string `json:"to"`   // "HH:MM", exclusive; "24:00" allowed
+}
+
+// Allowed reports whether t falls inside any window (no windows = always).
+func Allowed(ws []Window, t time.Time) bool {
+	if len(ws) == 0 {
+		return true
+	}
+	m := t.Hour()*60 + t.Minute()
+	for _, w := range ws {
+		from, ok1 := hhmm(w.From)
+		to, ok2 := hhmm(w.To)
+		if !ok1 || !ok2 {
+			continue
+		}
+		for _, d := range w.Days {
+			if d == int(t.Weekday()) && m >= from && m < to {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hhmm(s string) (int, bool) {
+	var h, m int
+	if _, err := fmt.Sscanf(s, "%d:%d", &h, &m); err != nil || h < 0 || h > 24 || m < 0 || m > 59 || (h == 24 && m != 0) {
+		return 0, false
+	}
+	return h*60 + m, true
 }
 
 const (

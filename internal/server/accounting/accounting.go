@@ -27,7 +27,9 @@ import (
 	"time"
 	_ "time/tzdata" // quota windows need zone data on Windows
 
+	"lab-monitor/internal/protocol"
 	"lab-monitor/internal/server/passwd"
+	"lab-monitor/internal/server/policy"
 	"lab-monitor/internal/server/store"
 )
 
@@ -47,6 +49,7 @@ var (
 	ErrStationBlocked = errors.New("station_unavailable")
 	ErrSessionClosed  = errors.New("session_closed")
 	ErrWrongStation   = errors.New("session belongs to another station")
+	ErrOutsideHours   = errors.New("outside_hours")
 )
 
 // Engine runs accounting on top of the store.
@@ -230,6 +233,14 @@ func (e *Engine) Login(ctx context.Context, nationalID, password, stationID, sou
 		}
 		if err := t.ResetLoginFailures(u.ID); err != nil {
 			return err
+		}
+		eff, err := policy.Compute(t, stationID, u.ID)
+		if err != nil {
+			return err
+		}
+		if !protocol.Allowed(eff.Schedule, time.Unix(now, 0).In(c.loc)) {
+			failErr = ErrOutsideHours
+			return nil
 		}
 		left, qs, err := allowance(t, c, u, now)
 		if err != nil {

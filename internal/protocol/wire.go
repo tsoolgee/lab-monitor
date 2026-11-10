@@ -1,0 +1,168 @@
+package protocol
+
+import "encoding/json"
+
+// Msg is the envelope of every message on the station <-> server WebSocket (FR-C1).
+// Requests from the station carry an ID; the server's reply echoes it.
+type Msg struct {
+	Type string          `json:"type"`
+	ID   string          `json:"id,omitempty"`
+	Body json.RawMessage `json:"body,omitempty"`
+}
+
+// Station -> server.
+const (
+	MsgHeartbeat    = "heartbeat"
+	MsgLogin        = "login"
+	MsgEnter        = "enter"
+	MsgLogout       = "logout"
+	MsgPersonal     = "personal"
+	MsgAck          = "ack"
+	MsgOfflineUsage = "offline_usage"
+	MsgRenew        = "renew"
+	MsgEvent        = "event" // app/proxy/security events reported by the service
+)
+
+// Server -> station.
+const (
+	MsgWelcome = "welcome"
+	MsgTick    = "tick"
+	MsgCommand = "command" // Body is a Signed command
+	MsgPolicy  = "policy"  // Body is a Signed policy
+	MsgReply   = "reply"
+	MsgError   = "error"
+)
+
+// NewMsg builds an envelope.
+func NewMsg(typ, id string, body any) (Msg, error) {
+	m := Msg{Type: typ, ID: id}
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return m, err
+		}
+		m.Body = b
+	}
+	return m, nil
+}
+
+// HeartbeatBody follows spec FR-T2.
+type HeartbeatBody struct {
+	Seq            int64          `json:"seq"`
+	TS             int64          `json:"ts"`
+	ServiceVersion string         `json:"service_version"`
+	ShellStatus    string         `json:"shell_status"`
+	Session        *SessionReport `json:"session,omitempty"`
+	PolicyVersion  int64          `json:"policy_version"`
+	Integrity      Integrity      `json:"integrity"`
+	Network        Network        `json:"network"`
+	Metrics        map[string]any `json:"metrics,omitempty"`
+}
+
+// SessionReport is the station's view of the current session.
+type SessionReport struct {
+	SessionID  string `json:"session_id"`
+	ElapsedSec int64  `json:"elapsed_sec"`
+}
+
+// Integrity checks reported every heartbeat (FR-T4). A false value raises an alert.
+type Integrity struct {
+	ServiceHashOK bool  `json:"service_hash_ok"`
+	ShellHashOK   bool  `json:"shell_hash_ok"`
+	FirewallOK    bool  `json:"firewall_ok"`
+	ProxyOK       bool  `json:"proxy_ok"`
+	GPOOK         bool  `json:"gpo_ok"`
+	ClockDriftMS  int64 `json:"clock_drift_ms"`
+}
+
+// Failed lists the checks that are not OK.
+func (i Integrity) Failed() []string {
+	var f []string
+	for name, ok := range map[string]bool{"service_hash": i.ServiceHashOK, "shell_hash": i.ShellHashOK,
+		"firewall": i.FirewallOK, "proxy": i.ProxyOK, "gpo": i.GPOOK} {
+		if !ok {
+			f = append(f, name)
+		}
+	}
+	return f
+}
+
+// Network identity of the station.
+type Network struct {
+	IP  string `json:"ip"`
+	MAC string `json:"mac"`
+}
+
+// LoginBody: credentials typed on the lock screen, forwarded by the service.
+type LoginBody struct {
+	NationalID string `json:"national_id"`
+	Password   string `json:"password"`
+}
+
+// SessionRef names a session.
+type SessionRef struct {
+	SessionID string `json:"session_id"`
+}
+
+// LogoutBody ends a session from the station.
+type LogoutBody struct {
+	SessionID string `json:"session_id"`
+	Reason    string `json:"reason"` // logout | crash | policy_violation
+}
+
+// Ack statuses (FR-C6).
+const (
+	AckReceived  = "received"
+	AckExecuting = "executing"
+	AckSuccess   = "success"
+	AckFailed    = "failed"
+)
+
+// AckBody reports progress of a command.
+type AckBody struct {
+	CommandID string `json:"command_id"`
+	Status    string `json:"status"`
+	Result    string `json:"result,omitempty"`
+}
+
+// OfflineUsageBody reports seconds used while disconnected (GRACE).
+type OfflineUsageBody struct {
+	SessionID string `json:"session_id"`
+	Seconds   int64  `json:"seconds"`
+}
+
+// RenewBody asks for a new station certificate.
+type RenewBody struct {
+	CSRPEM string `json:"csr_pem"`
+}
+
+// EventBody is an app/proxy/security event from the service.
+type EventBody struct {
+	Kind     string `json:"kind"`     // app | proxy | security
+	Severity string `json:"severity"` // info | warning | critical
+	UserID   int64  `json:"user_id,omitempty"`
+	Data     map[string]any `json:"data,omitempty"`
+}
+
+// WelcomeBody is the first message after the station connects.
+type WelcomeBody struct {
+	StationID    string          `json:"station_id"`
+	ServerTime   int64           `json:"server_time"`
+	HeartbeatSec int64           `json:"heartbeat_sec"`
+	SigningKeys  []string        `json:"signing_keys"`
+	Features     map[string]bool `json:"features"`
+}
+
+// TickBody is the server's answer to a heartbeat with a session.
+type TickBody struct {
+	SessionID  string `json:"session_id"`
+	AllowedSec int64  `json:"allowed_sec"`
+	Ended      bool   `json:"ended"`
+	EndReason  string `json:"end_reason,omitempty"`
+}
+
+// ErrorBody is a structured error (FR-A3): a code, never a stack trace.
+type ErrorBody struct {
+	Code    string `json:"code"`
+	Message string `json:"message,omitempty"`
+}

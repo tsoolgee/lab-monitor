@@ -1,0 +1,132 @@
+// Package httpapi exposes the server over HTTPS: station endpoints (mTLS,
+// /api/v1/station/...), enrollment (token, no client cert) and, in admin.go,
+// the admin panel API (session + 2FA). Errors are structured codes, request
+// bodies are size-limited and sensitive endpoints are rate-limited (FR-A1..A3).
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"sync"
+	"time"
+
+	"lab-monitor/internal/protocol"
+	"lab-monitor/internal/server/identity"
+	"lab-monitor/internal/server/store"
+)
+
+// Limiter is a small fixed-window rate limiter keyed by string (IP, user...).
+type Limiter struct {
+	mu     sync.Mutex
+	max    int
+	window time.Duration
+	hits   map[string][]time.Time
+	now    func() time.Time
+}
+
+func NewLimiter(max int, window time.Duration) *Limiter {
+	return &Limiter{max: max, window: window, hits: map[string][]time.Time{}, now: time.Now}
+}
+
+// Allow records a hit and reports whether it is within the limit.
+func (l *Limiter) Allow(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	h := l.hits[key][:0]
+	for _, t := range l.hits[key] {
+		if now.Sub(t) < l.window {
+			h = append(h, t)
+		}
+	}
+	if len(h) >= l.max {
+		l.hits[key] = h
+		return false
+	}
+	l.hits[key] = append(h, now)
+	if len(l.hits) > 10000 { // bound memory
+		for k, v := range l.hits {
+			if len(v) == 0 || now.Sub(v[len(v)-1]) > l.window {
+				delete(l.hits, k)
+			}
+		}
+	}
+	return true
+}
+
+func ip(r *http.Request) string {
+	h, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return h
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func fail(w http.ResponseWriter, code int, errCode string) {
+	writeJSON(w, code, protocol.ErrorBody{Code: errCode})
+}
+
+// readJSON decodes a size-limited, strict JSON body.
+func readJSON(w http.ResponseWriter, r *http.Request, max int64, v any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, max)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		fail(w, http.StatusBadRequest, "bad_request")
+		return false
+	}
+	return true
+}
+
+// EnrollRequest is what the installer sends with the one-time token.
+type EnrollRequest struct {
+	Token     string `json:"token"`
+	StationID string `json:"station_id"`
+	CSRPEM    string `json:"csr_pem"`
+}
+
+// EnrollHandler handles POST /api/v1/enroll (FR-I2).
+func EnrollHandler(id *identity.Identity, lim *Limiter) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			fail(w, http.StatusMethodNotAllowed, "method")
+			return
+		}
+		if !lim.Allow("enroll:" + ip(r)) {
+			fail(w, http.StatusTooManyRequests, "rate_limited")
+			return
+		}
+		var req EnrollRequest
+		if !readJSON(w, r, 16<<10, &req) {
+			return
+		}
+		e, err := id.Enroll(r.Context(), req.Token, req.StationID, []byte(req.CSRPEM), ip(r))
+		if errors.Is(err, store.ErrBadToken) {
+			fail(w, http.StatusForbidden, "bad_token")
+			return
+		}
+		if err != nil {
+			fail(w, http.StatusBadRequest, "enroll_failed")
+			return
+		}
+		writeJSON(w, http.StatusOK, e)
+	}
+}
+
+// StationRoutes registers the station-facing endpoints on mux.
+func StationRoutes(mux *http.ServeMux, id *identity.Identity, ws http.HandlerFunc) {
+	mux.Handle("/api/v1/enroll", EnrollHandler(id, NewLimiter(10, time.Minute)))
+	mux.Handle("/api/v1/station/ws", ws)
+	mux.HandleFunc("/api/v1/health", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+}
