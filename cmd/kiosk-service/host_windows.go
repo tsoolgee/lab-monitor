@@ -151,6 +151,27 @@ func startHost(ctx context.Context, st *core.Station, cfg core.Config) error {
 		i.Unchecked = keep
 		return i
 	}
+	// boot / recovery / logon-screen hardening, re-applied every hour
+	go func() {
+		if on, known := userlock.SecureBoot(); known && !on {
+			st.ReportEvent("security", "critical", map[string]any{"kind": "secure_boot_off"})
+		} else if !known {
+			st.ReportEvent("security", "warning", map[string]any{"kind": "secure_boot_unknown"})
+		}
+		t := time.NewTicker(time.Hour)
+		defer t.Stop()
+		for {
+			if failed := userlock.EnsureBoot(); len(failed) > 0 {
+				st.Log.Printf("boot hardening: %v", failed)
+				st.ReportEvent("security", "warning", map[string]any{"kind": "boot_hardening_failed", "failed": failed})
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}()
 	go enforceLoop(ctx, st, sid, installDir)
 	go watchdogLoop(ctx, st, sid, shellPath)
 	return nil

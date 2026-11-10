@@ -208,7 +208,9 @@ const CMD = { LockStation: "נעילה", UnlockStation: "שחרור נעילה",
   SendMessage: "הודעה", CollectDiagnostics: "איסוף אבחון", RevokeCredentials: "ביטול הרשאות", StartRemoteSession: "שליטה מרחוק", StopRemoteSession: "סיום שליטה" };
 const CMD_STATUS = { queued: "בתור", sent: "נשלח", ack: "התקבל", running: "בביצוע", success: "הצליח", failed: "נכשל", expired: "פג תוקף" };
 const END = { logout: "יציאה", time_expired: "נגמר הזמן", admin_forced: "נותק ע\"י מנהל", station_offline: "העמדה התנתקה", crash: "קריסה", policy_violation: "הפרת מדיניות", replaced: "התחבר בעמדה אחרת" };
-const ALERT = { integrity: "בדיקת שלמות נכשלה", heartbeat_replay: "דופק כפול/ישן", clock_drift: "שעון לא מסונכרן", exit_password_changed_locally: "סיסמת יציאה שונתה בעמדה",
+const ALERT = { secure_boot_off: "Secure Boot כבוי — אפשר לאתחל מערכת אחרת", secure_boot_unknown: "לא ידוע אם Secure Boot פעיל", boot_hardening_failed: "חסימת סביבת השחזור נכשלה",
+  kiosk_exit: "יציאה מהקיוסק (F8)", exit_failed: "ניסיון יציאה עם סיסמה שגויה", shell_down: "ה-Shell נסגר", quarantine: "העמדה הועברה להסגר",
+  policy_rejected: "מדיניות נדחתה", command_rejected: "פקודה נדחתה", update_hash_mismatch: "עדכון עם hash שגוי", integrity: "בדיקת שלמות נכשלה", heartbeat_replay: "דופק כפול/ישן", clock_drift: "שעון לא מסונכרן", exit_password_changed_locally: "סיסמת יציאה שונתה בעמדה",
   ack_unknown_command: "אישור לפקודה לא מוכרת" };
 const FEATURE = {
   time_billing: ["חיוב זמן", "מוריד מיתרת הזמן של המשתמש בזמן שימוש"],

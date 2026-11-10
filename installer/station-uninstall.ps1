@@ -10,5 +10,14 @@ Set-ItemProperty -Path $wl -Name AutoAdminLogon -Value "0"
 Remove-ItemProperty -Path $wl -Name ForceAutoLogon -ErrorAction SilentlyContinue
 $ie = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings"
 Set-ItemProperty -Path $ie -Name ProxyEnable -Value 0 -ErrorAction SilentlyContinue
+# undo boot / logon-screen hardening
+foreach ($exe in "utilman.exe", "sethc.exe", "osk.exe", "Narrator.exe", "Magnify.exe", "AtBroker.exe") {
+  Remove-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$exe" -Name Debugger -ErrorAction SilentlyContinue
+}
+reagentc.exe /enable | Out-Null
+bcdedit.exe /set "{current}" recoveryenabled Yes | Out-Null
+bcdedit.exe /deletevalue "{current}" bootstatuspolicy | Out-Null
+bcdedit.exe /deletevalue "{globalsettings}" advancedoptions | Out-Null
+bcdedit.exe /deletevalue "{globalsettings}" optionsedit | Out-Null
 # the kiosk account itself is disabled, not deleted (its files may matter)
 Disable-LocalUser -Name $KioskUser -ErrorAction SilentlyContinue

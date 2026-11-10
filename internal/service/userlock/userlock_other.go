@@ -15,3 +15,6 @@ type Guard struct {
 }
 
 func (g *Guard) Ensure() bool { return false }
+
+func EnsureBoot() []string         { return []string{"windows only"} }
+func SecureBoot() (on, known bool) { return false, false }

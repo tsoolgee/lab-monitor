@@ -8,15 +8,15 @@
 |---|---|---|---|---|
 | 1 | הריגת ה-Shell | Watchdog: הפעלה מחדש, אחר כך אתחול, אחר כך הסגר. נרשם ביומן | `proc/TestWatchdog` | `-Role user` "kill kiosk-shell" |
 | 2 | עצירת השירות כמשתמש רגיל | ACL של השירות (`sc sdset`), שחזור אוטומטי, חומת אש שנשארת חוסמת גם כשהשירות לא רץ | — | user: stop/sc config · admin: recovery, rules |
-| 3 | אתחול ל-Safe Mode / USB | ⚠ נקבע ב-BIOS/UEFI, ב-bcdedit וב-BitLocker. לא בקוד, זה נוהל התקנה (ראו שאלה 12) | — | ידני |
+| 3 | אתחול ל-Safe Mode / USB / סביבת שחזור | השירות מכבה את WinRE ואת תפריט האתחול המתקדם (`reagentc`, `bcdedit`) ומתריע כש-Secure Boot כבוי. סיסמת BIOS וחסימת אתחול מ-USB נקבעות ידנית בכל מחשב | `userlock/TestBootHardeningDefinitions` | ידני: Shift+Restart, אתחול מ-USB |
 | 4 | שינוי פרוקסי / hosts / DNS | השומר מחזיר את ההגדרות. ממילא כל התעבורה של המשתמש חסומה חוץ מהפרוקסי | `netguard/TestFirewallRules` | user: hosts, proxy · admin: שחזור חוק |
 | 5 | חיבור ישיר (curl, Python, exe) | חומת אש לפי משתמש (default-deny, `O:LS`), ואכיפת תוכנות | `netguard/TestFirewallRules`, `proc/TestScan` | user: direct HTTPS / TCP |
 | 6 | DoH, QUIC, VPN, Tor, מנהרות | רשימת DoH בפרוקסי, חסימת UDP בחומת האש, QUIC/DoH/ECH כבויים בדפדפנים | `netguard/TestCheck` | user: DNS, DoH, UDP 443 |
 | 7 | כתובת IP / פורט אחר / IPv6 | הפרוקסי דוחה כתובות IP ופורטים שאינם 80/443. חומת האש חוסמת גם IPv6 | `netguard/TestCheck` | user: IP, 8080, IPv6 |
 | 8 | Domain fronting / SNI שונה | בדיקת SNI מול ה-CONNECT | `netguard/TestHTTPSTunnelAndFronting` | — |
-| 9 | הרצת exe מתיקיות המשתמש | `blocked_location` במנוע ההחלטה, ואכיפה כל שנייה | `matcher`, `proc/TestScan` | user: exe ב-Downloads |
-| 10 | קיצורי מקלדת, Sticky Keys, Win+R | מדיניות למשתמש (NoRun, NoWinKeys, StickyKeys), Shell במקום explorer, LOLBins חסומים | `userlock/TestValues`, `proc/TestScan` | user: cmd/regedit/taskmgr… ⚠ Utilman/Narrator במסך הכניסה של Windows — שאלה 12 |
-| 11 | USB / BadUSB / שיתוף רשת מטלפון | ⚠ טרם מיושם (שאלה 12) | — | ידני |
+| 9 | הרצת exe מתיקיות המשתמש / שינוי שם של קובץ | הכול חסום חוץ מקטלוג התוכנות. כל תוכנה מזוהה לפי נתיב מלא בתיקייה מוגנת, ואפשר לנעול גם לפי hash. `blocked_location` חוסם תיקיות שהמשתמש יכול לכתוב אליהן | `matcher` (וקטורים: renamed copy, pinned hash), `policy/TestAppCatalog`, `proc/TestScan` | user: exe ב-Downloads |
+| 10 | קיצורי מקלדת, Sticky Keys, Utilman, Win+R | מדיניות למשתמש (NoRun, NoWinKeys, StickyKeys), Shell במקום explorer, LOLBins חסומים. כלי הנגישות במסך הכניסה חסומים דרך IFEO | `userlock/TestValues`, `userlock/TestBootHardeningDefinitions`, `proc/TestScan` | user: cmd/regedit/taskmgr · ידני: Win+U במסך הכניסה |
+| 11 | USB / BadUSB / שיתוף רשת מטלפון | לפי החלטת המשתמש **USB לא נחסם**. ממילא הרשת של משתמש הקיוסק חסומה לכל היעדים, כך ששיתוף רשת מטלפון לא נותן גישה. קבצים מ-USB לא ירוצו, כי `blocked_location` ורק תוכנות מהקטלוג | — | ידני |
 | 12 | Pipe מזויף / Shell מזויף | DACL על ה-Pipe, זיהוי נתיב התהליך על ידי מערכת ההפעלה | `pipe/TestServe`, `pipe/TestRealPipe` | user: fake client |
 | 13 | פקודות מזויפות או משודרות שוב | Ed25519 + nonce + תוקף + מזהה פקודה שנשמר בדיסק | `protocol/*`, `identity/TestSigningKeysAndRotation`, `core/TestScreenshotsAndRemote` (מזהה מזויף) | — |
 | 14 | מחשב זר שמתחזה לעמדה | mTLS, רק התעודה העדכנית תקפה, ביטול מיידי | `identity/TestMTLSAndRevocation`, `hub/TestEndToEnd` | — |

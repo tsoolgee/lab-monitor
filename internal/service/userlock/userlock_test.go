@@ -33,3 +33,22 @@ func TestValues(t *testing.T) {
 		}
 	}
 }
+
+func TestBootHardeningDefinitions(t *testing.T) {
+	joined := ""
+	for _, c := range BootCommands {
+		joined += strings.Join(c, " ") + "\n"
+	}
+	for _, want := range []string{"reagentc.exe /disable", "recoveryenabled No", "displaybootmenu No", "advancedoptions false"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if strings.Contains(joined, "Legacy") {
+		t.Error("Legacy boot menu would bring back F8 safe mode")
+	}
+	v := IFEOValues()
+	if len(v) != len(BlockedAtLogon) || !strings.HasSuffix(v[0].Key, `\utilman.exe`) || v[0].Name != "Debugger" {
+		t.Fatalf("%+v", v[0])
+	}
+}
