@@ -30,7 +30,7 @@
 | T-08 | שרת: EXE `cmd/kiosk-server` (קונפיג, הפעלה, שירות Windows) | T-06 | cmd/kiosk-server | גמור |
 | T-09 | שרת: ייבוא חד-פעמי מהגיליון הקיים (משתמשים, פרופילים) | T-01 | cmd/kiosk-import | פתוח |
 | T-10 | עמדה: שירות Windows, רישום, חיבור לשרת, מטמון מדיניות עם `valid_until`, LOCK/GRACE | T-04 | cmd/kiosk-service, internal/service/core | גמור |
-| T-11 | עמדה: חומת אש לכל משתמש (default-deny), פרוקסי רשימה-לבנה, חסימת QUIC/DoH, שומר הגדרות | T-10 | internal/service/net | בעבודה — Claude (10/11) |
+| T-11 | עמדה: חומת אש לכל משתמש (default-deny), פרוקסי רשימה-לבנה, חסימת QUIC/DoH, שומר הגדרות | T-10 | internal/service/netguard | גמור (חומת האש לא נבדקה על מכונה אמיתית — לבדוק ב-VM ב-T-17) |
 | T-12 | עמדה: Named Pipe מוגן, `CreateProcessAsUser`, Watchdog (הפעלה מחדש → אתחול → הסגר) | T-10 | internal/service/proc, internal/service/pipe | פתוח |
 | T-13 | Shell בפייתון: נעילה, אזור אישי, שעון, משגר, יציאה בסיסמה — רק מבקש דרך ה-Pipe | T-12 | kiosk/shell | פתוח |
 | T-14 | תוכנת ניהול מקומית בעמדה (שינוי סיסמת יציאה, מצב תחזוקה, אבחון) | T-05, T-12 | cmd/kiosk-local-admin | פתוח |
@@ -56,3 +56,5 @@
 - **T-11/T-12:** מממשים את הממשק `core.Actions` (נעילה, ניתוק, הודעה, הפעלה מחדש, תחזוקה, צילום מסך, יציאה מהקיוסק) ואת `core.IntegrityFunc`. כרגע כל בדיקות השלמות מדווחות כ-`unchecked`, וזה בכוונה. אירועים מדווחים עם `Station.ReportEvent`. אכיפה מסתמכת על `Station.Policy()`, ורק כש-`PolicyUsable()` מחזיר true.
 - **T-12/T-13:** ה-Shell מדבר עם `Station` דרך ה-Pipe: `Snapshot`, `Login`, `Enter`, `Personal`, `Logout`, `ExitKiosk(pw)`, `ChangeExitPassword`. כל שינוי מגיע ב-`OnChange`.
 - כשאין שרת: אחרי `DisconnectTolerance` (30 שנ') חל ה-fail mode מהמדיניות. במצב LOCK הסשן נסגר. במצב GRACE הוא ממשיך עד שהיתרה המקומית נגמרת, ובחיבור הבא העמדה מדווחת לשרת על הזמן שנוצל בלי שרת. כניסה חדשה תמיד מחייבת שרת.
+
+**רשת (T-11).** `internal/service/netguard`. הפרוקסי מאזין ב-127.0.0.1:3128. הוא לא מפענח HTTPS, אבל דורש שה-SNI יהיה זהה ליעד של ה-CONNECT. הוא חוסם DoH, כתובות IP ישירות, כל פורט חוץ מ-80/443, ושמות שמצביעים לרשת הפנימית. חוקי חומת האש חוסמים כל יציאה של משתמש הקיוסק חוץ מ-loopback, וחייבים `O:LS` ב-SDDL, אחרת החוק לא חוסם כלום. השומר בודק ומתקן כל דקה: חוקים, פרופילים דלוקים, הגדרות פרוקסי, ו-DoH/QUIC/ECH בדפדפנים. **הוא רץ רק כשירות** (`run` במסוף לא נוגע במחשב). משתמש הקיוסק נקבע ב-`enroll -kiosk-user`. **לא נבדק על Windows אמיתי**: רק יצירת הסקריפטים נבדקה, צריך VM.

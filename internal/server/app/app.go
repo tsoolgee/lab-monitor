@@ -170,7 +170,10 @@ func Run(ctx context.Context, cfg Config) error {
 			devMux.Handle("GET /", http.FileServerFS(cfg.Panel))
 		}
 		dev := &http.Server{Addr: cfg.DevHTTP, Handler: securityHeaders(devMux), ReadHeaderTimeout: 10 * time.Second}
-		go func() { lg.Printf("DEV: admin panel on http://%s (loopback only)", cfg.DevHTTP); lg.Print(dev.ListenAndServe()) }()
+		go func() {
+			lg.Printf("DEV: admin panel on http://%s (loopback only)", cfg.DevHTTP)
+			lg.Print(dev.ListenAndServe())
+		}()
 		defer dev.Close()
 	}
 	if err := st.WithTx(ctx, func(t *store.Tx) error {

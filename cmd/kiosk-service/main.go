@@ -61,6 +61,7 @@ func main() {
 		name := fs.String("server-name", "", "name/IP in the server certificate (default: host of -server)")
 		station := fs.String("station", "", "station id (as created in the admin panel)")
 		token := fs.String("token", "", "one-time enrollment token")
+		kioskUser := fs.String("kiosk-user", "", "local Windows account of the kiosk (firewall/proxy apply to it)")
 		fp := fs.String("ca-fingerprint", "", "SHA-256 fingerprint of the server CA (admin panel)")
 		fs.Parse(os.Args[2:])
 		if *server == "" || *station == "" || *token == "" || *fp == "" {
@@ -71,7 +72,7 @@ func main() {
 		if err != nil {
 			fail(err)
 		}
-		cfg := core.Config{StationID: *station, Server: *server, ServerName: *name}
+		cfg := core.Config{StationID: *station, Server: *server, ServerName: *name, KioskUser: *kioskUser}
 		if err := core.Enroll(ctx, core.Files{Dir: *dir}, cfg, ca, *token); err != nil {
 			fail(err)
 		}
@@ -84,6 +85,10 @@ func main() {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
+		cfg, _ := core.Files{Dir: *dir}.LoadConfig()
+		if err := startEnforcement(ctx, st, cfg, false); err != nil { // console: never touch the firewall
+			fail(err)
+		}
 		st.Run(ctx)
 	case "status":
 		fs.Parse(os.Args[2:])

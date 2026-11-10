@@ -1,0 +1,111 @@
+package netguard
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// RuleGroup tags every firewall rule we own, so the guard can find and verify them.
+const RuleGroup = "KioskService"
+
+// Everything except loopback, as Windows Firewall address ranges. Windows
+// Firewall gives block rules priority over allow rules, so instead of
+// "block all + allow proxy" the block rule simply excludes loopback, where
+// only our proxy listens for the kiosk user.
+const (
+	nonLoopbackV4 = "0.0.0.0-126.255.255.255,128.0.0.0-255.255.255.255"
+	nonLoopbackV6 = "::-::0,::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
+)
+
+var sidRe = regexp.MustCompile(`^S-1-5-21-\d+-\d+-\d+-\d+$`)
+
+// ValidKioskSID accepts only a local/domain user SID (never SYSTEM, Administrators...).
+func ValidKioskSID(sid string) bool { return sidRe.MatchString(sid) }
+
+// UserSDDL is the -LocalUser value for one user. The owner part (O:LS) is
+// required: without it Windows accepts the rule but it filters nothing.
+func UserSDDL(sid string) string { return fmt.Sprintf("O:LSD:(A;;CC;;;%s)", sid) }
+
+// RuleSpec is one firewall rule.
+type RuleSpec struct {
+	Name          string
+	Direction     string // Outbound
+	Action        string // Block
+	Protocol      string // Any / TCP / UDP
+	RemoteAddress string
+	LocalUser     string // SDDL
+}
+
+// KioskRules are the rules for the kiosk user (SEC-N1..N4).
+func KioskRules(sid string) ([]RuleSpec, error) {
+	if !ValidKioskSID(sid) {
+		return nil, fmt.Errorf("refusing firewall rules for SID %q (not a user account)", sid)
+	}
+	u := UserSDDL(sid)
+	return []RuleSpec{
+		{Name: "Kiosk - block kiosk user IPv4", Direction: "Outbound", Action: "Block", Protocol: "Any", RemoteAddress: nonLoopbackV4, LocalUser: u},
+		{Name: "Kiosk - block kiosk user IPv6", Direction: "Outbound", Action: "Block", Protocol: "Any", RemoteAddress: nonLoopbackV6, LocalUser: u},
+	}, nil
+}
+
+func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+
+// ApplyScript returns PowerShell that (re)creates our rules idempotently and
+// makes sure the firewall is on for every profile (it was found off on lab PCs).
+func ApplyScript(rules []RuleSpec) string {
+	var b strings.Builder
+	b.WriteString("$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'\n")
+	b.WriteString("Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True\n")
+	b.WriteString("Get-NetFirewallRule -Group " + psQuote(RuleGroup) + " -ErrorAction SilentlyContinue | Remove-NetFirewallRule\n")
+	for _, r := range rules {
+		fmt.Fprintf(&b, "New-NetFirewallRule -DisplayName %s -Group %s -Direction %s -Action %s -Protocol %s -RemoteAddress %s -LocalUser %s -Profile Any -Enabled True | Out-Null\n",
+			psQuote(r.Name), psQuote(RuleGroup), r.Direction, r.Action, r.Protocol,
+			strings.Join(quoteList(r.RemoteAddress), ","), psQuote(r.LocalUser))
+	}
+	b.WriteString("'ok'\n")
+	return b.String()
+}
+
+func quoteList(csv string) []string {
+	var out []string
+	for _, p := range strings.Split(csv, ",") {
+		out = append(out, psQuote(strings.TrimSpace(p)))
+	}
+	return out
+}
+
+// VerifyScript prints "ok" only if every profile is on and all our rules exist, enabled, with the right user.
+func VerifyScript(rules []RuleSpec) string {
+	var b strings.Builder
+	b.WriteString("$ProgressPreference='SilentlyContinue'\n")
+	b.WriteString("if (Get-NetFirewallProfile | Where-Object { -not $_.Enabled }) { 'profile_off'; exit }\n")
+	for _, r := range rules {
+		fmt.Fprintf(&b, "$r = Get-NetFirewallRule -DisplayName %s -ErrorAction SilentlyContinue | Where-Object { $_.Enabled -eq 'True' -and $_.Action -eq '%s' }\n", psQuote(r.Name), r.Action)
+		fmt.Fprintf(&b, "if (-not $r) { 'missing:%s'; exit }\n", strings.ReplaceAll(r.Name, "'", ""))
+		fmt.Fprintf(&b, "if (($r | Get-NetFirewallSecurityFilter).LocalUser -ne %s) { 'user:%s'; exit }\n", psQuote(r.LocalUser), strings.ReplaceAll(r.Name, "'", ""))
+	}
+	b.WriteString("'ok'\n")
+	return b.String()
+}
+
+// ProxyRegistry is the machine-wide proxy policy for the kiosk session
+// (WinINet/Edge/Chrome honour it). ProxySettingsPerUser=0 stops the user from
+// overriding it; the firewall makes the proxy the only way out anyway.
+func ProxyRegistry(proxyAddr string) map[string]any {
+	return map[string]any{
+		`HKLM\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings|ProxySettingsPerUser`: uint32(0),
+		`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings|ProxyEnable`:                   uint32(1),
+		`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings|ProxyServer`:                   proxyAddr,
+		`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings|ProxyOverride`:                 "<local>",
+		// browsers: no DoH, no QUIC (both would bypass name filtering)
+		`HKLM\SOFTWARE\Policies\Google\Chrome|DnsOverHttpsMode`:             "off",
+		`HKLM\SOFTWARE\Policies\Google\Chrome|QuicAllowed`:                  uint32(0),
+		`HKLM\SOFTWARE\Policies\Google\Chrome|EncryptedClientHelloEnabled`:  uint32(0),
+		`HKLM\SOFTWARE\Policies\Microsoft\Edge|DnsOverHttpsMode`:            "off",
+		`HKLM\SOFTWARE\Policies\Microsoft\Edge|QuicAllowed`:                 uint32(0),
+		`HKLM\SOFTWARE\Policies\Microsoft\Edge|EncryptedClientHelloEnabled`: uint32(0),
+		`HKLM\SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS|Enabled`:       uint32(0),
+		`HKLM\SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS|Locked`:        uint32(1),
+	}
+}

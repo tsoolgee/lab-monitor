@@ -1,0 +1,148 @@
+//go:build windows
+
+package netguard
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"log"
+	"os/exec"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
+)
+
+// Guard keeps the firewall rules and proxy settings in place (SEC-N9).
+// Run it only inside the station service (never on a developer machine).
+type Guard struct {
+	SID       string
+	ProxyAddr string
+	Log       *log.Logger
+
+	mu         sync.Mutex
+	firewallOK bool
+	proxyOK    bool
+}
+
+// LookupUserSID resolves a local account name to its SID.
+func LookupUserSID(name string) (string, error) {
+	sid, _, _, err := windows.LookupSID("", name)
+	if err != nil {
+		return "", err
+	}
+	return sid.String(), nil
+}
+
+func powershell(ctx context.Context, script string) (string, error) {
+	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	var out bytes.Buffer
+	cmd.Stdout = &out // stderr carries CLIXML progress noise; only stdout matters
+	err := cmd.Run()
+	return strings.TrimSpace(out.String()), err
+}
+
+func setRegistry(values map[string]any) error {
+	for k, v := range values {
+		path, name, _ := strings.Cut(k, "|")
+		path = strings.TrimPrefix(path, `HKLM\`)
+		key, _, err := registry.CreateKey(registry.LOCAL_MACHINE, path, registry.SET_VALUE|registry.QUERY_VALUE)
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		switch x := v.(type) {
+		case uint32:
+			err = key.SetDWordValue(name, x)
+		case string:
+			err = key.SetStringValue(name, x)
+		}
+		key.Close()
+		if err != nil {
+			return fmt.Errorf("%s\\%s: %w", path, name, err)
+		}
+	}
+	return nil
+}
+
+func checkRegistry(values map[string]any) bool {
+	for k, v := range values {
+		path, name, _ := strings.Cut(k, "|")
+		key, err := registry.OpenKey(registry.LOCAL_MACHINE, strings.TrimPrefix(path, `HKLM\`), registry.QUERY_VALUE)
+		if err != nil {
+			return false
+		}
+		switch x := v.(type) {
+		case uint32:
+			got, _, err := key.GetIntegerValue(name)
+			if err != nil || uint32(got) != x {
+				key.Close()
+				return false
+			}
+		case string:
+			got, _, err := key.GetStringValue(name)
+			if err != nil || got != x {
+				key.Close()
+				return false
+			}
+		}
+		key.Close()
+	}
+	return true
+}
+
+// Ensure verifies everything and repairs what was changed. Returns what it found.
+func (g *Guard) Ensure(ctx context.Context) (firewallOK, proxyOK bool) {
+	rules, err := KioskRules(g.SID)
+	if err != nil {
+		g.Log.Printf("netguard: %v", err)
+		return false, false
+	}
+	vctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	res, err := powershell(vctx, VerifyScript(rules))
+	firewallOK = err == nil && res == "ok"
+	if !firewallOK {
+		g.Log.Printf("netguard: firewall check %q (%v) - re-applying", res, err)
+		if out, err := powershell(vctx, ApplyScript(rules)); err != nil || !strings.HasSuffix(out, "ok") {
+			g.Log.Printf("netguard: apply failed: %q %v", out, err)
+		}
+	}
+	reg := ProxyRegistry(g.ProxyAddr)
+	proxyOK = checkRegistry(reg)
+	if !proxyOK {
+		if err := setRegistry(reg); err != nil {
+			g.Log.Printf("netguard: proxy settings: %v", err)
+		}
+	}
+	g.mu.Lock()
+	g.firewallOK, g.proxyOK = firewallOK, proxyOK
+	g.mu.Unlock()
+	return
+}
+
+// Status is the result of the last check (for the heartbeat's integrity block).
+func (g *Guard) Status() (firewallOK, proxyOK bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.firewallOK, g.proxyOK
+}
+
+// Run checks every interval until ctx ends.
+func (g *Guard) Run(ctx context.Context, every time.Duration) {
+	g.Ensure(ctx)
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			g.Ensure(ctx)
+		}
+	}
+}

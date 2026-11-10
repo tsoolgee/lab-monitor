@@ -82,7 +82,9 @@ func eventually(t *testing.T, what string, cond func() bool) {
 
 func setup(t *testing.T) (*srv, Files, *store.Store) {
 	hub.ExitHashMin, hub.ExitHashParams, ExitHashParams = weak, weak, weak
-	t.Cleanup(func() { hub.ExitHashMin, hub.ExitHashParams, ExitHashParams = passwd.Strong, passwd.Strong, passwd.Strong })
+	t.Cleanup(func() {
+		hub.ExitHashMin, hub.ExitHashParams, ExitHashParams = passwd.Strong, passwd.Strong, passwd.Strong
+	})
 	st, err := store.Open(filepath.Join(t.TempDir(), "server.db"))
 	if err != nil {
 		t.Fatal(err)

@@ -1,0 +1,59 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"lab-monitor/internal/protocol"
+	"lab-monitor/internal/service/core"
+	"lab-monitor/internal/service/netguard"
+)
+
+// startEnforcement runs the network enforcement around the station core.
+// enforce=false (console development runs) starts the proxy but never touches
+// the firewall or the registry of the machine.
+func startEnforcement(ctx context.Context, st *core.Station, cfg core.Config, enforce bool) error {
+	port := cfg.ProxyPort
+	if port == 0 {
+		port = 3128
+	}
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	px := &netguard.Proxy{Log: st.Log,
+		Rules: func() netguard.Rules {
+			p := st.Policy()
+			if p == nil || !st.PolicyUsable() || !p.Features["proxy"] {
+				return netguard.Rules{} // fail-closed: nothing allowed
+			}
+			return netguard.Rules{Enabled: true, Allow: p.AllowURLs, Block: p.BlockURLs}
+		},
+		Report: func(d netguard.Decision) {
+			if !d.Allowed { // allowed traffic is not reported one by one (volume)
+				st.ReportEvent("proxy", "info", map[string]any{"dest": fmt.Sprintf("%s:%d", d.Host, d.Port), "decision": "blocked:" + d.Reason})
+			}
+		}}
+	if _, err := px.Listen(addr); err != nil {
+		return fmt.Errorf("proxy: %w", err)
+	}
+	go func() { <-ctx.Done(); px.Close() }()
+
+	var guard *netguard.Guard
+	if enforce && cfg.KioskUser != "" {
+		sid, err := netguard.LookupUserSID(cfg.KioskUser)
+		if err != nil {
+			return fmt.Errorf("kiosk user %q: %w", cfg.KioskUser, err)
+		}
+		guard = &netguard.Guard{SID: sid, ProxyAddr: addr, Log: st.Log}
+		go guard.Run(ctx, time.Minute)
+	}
+	st.Integrity = func() protocol.Integrity {
+		i := protocol.Integrity{Unchecked: []string{"service_hash", "shell_hash", "gpo"}}
+		if guard == nil {
+			i.Unchecked = append(i.Unchecked, "firewall", "proxy")
+			return i
+		}
+		i.FirewallOK, i.ProxyOK = guard.Status()
+		return i
+	}
+	return nil
+}
