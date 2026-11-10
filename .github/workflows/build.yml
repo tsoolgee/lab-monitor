@@ -3,7 +3,7 @@ name: build
 on:
   push:
     branches: [main]
-    tags: ["v0.*", "v1.*"]   # v2.* = the new kiosk (kiosk-v2.yml)
+    # no tags: releases (v*) belong to the new kiosk (kiosk-v2.yml); v0.0.1 was the last agent release
   workflow_dispatch:
 
 permissions:

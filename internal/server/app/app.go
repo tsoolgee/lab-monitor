@@ -22,6 +22,7 @@ import (
 	"lab-monitor/internal/server/hub"
 	"lab-monitor/internal/server/identity"
 	"lab-monitor/internal/server/store"
+	"lab-monitor/internal/server/updates"
 )
 
 // Version is set at build time (-ldflags "-X lab-monitor/internal/server/app.Version=...").
@@ -124,10 +125,13 @@ func Run(ctx context.Context, cfg Config) error {
 	h.Log = lg
 	h.DataDir = cfg.DataDir
 	adm := httpapi.NewAdmin(st, id, h, acct)
+	us := updates.Store{Dir: filepath.Join(cfg.DataDir, "updates")}
+	adm.Updates, adm.ServerVersion, adm.SelfUpdate = us, Version, SelfUpdate
 
 	mux := http.NewServeMux()
 	httpapi.StationRoutes(mux, id, h.ServeStation)
 	adm.AdminRoutes(mux)
+	mux.HandleFunc("GET /api/v1/station/update/{ver}/{file}", httpapi.UpdateFileHandler(id, us))
 	mux.HandleFunc("GET /ca.pem", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-pem-file")
 		w.Write(id.CA.CertPEM())
@@ -165,6 +169,7 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 		devAdm := httpapi.NewAdmin(st, id, h, acct)
 		devAdm.SecureCookies = false
+		devAdm.Updates, devAdm.ServerVersion, devAdm.SelfUpdate = adm.Updates, adm.ServerVersion, adm.SelfUpdate
 		devMux := http.NewServeMux()
 		devAdm.AdminRoutes(devMux)
 		if cfg.Panel != nil {
@@ -200,4 +205,31 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 		return err
 	}
+}
+
+// SelfUpdate replaces the running server executable and exits; the service
+// manager restarts it (recovery: restart). The old exe stays as .old.
+func SelfUpdate(newExe string) error {
+	cur, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	b, err := os.ReadFile(newExe)
+	if err != nil {
+		return err
+	}
+	staged := cur + ".new"
+	if err := os.WriteFile(staged, b, 0o755); err != nil {
+		return err
+	}
+	os.Remove(cur + ".old")
+	if err := os.Rename(cur, cur+".old"); err != nil { // a running exe can be renamed on Windows
+		return err
+	}
+	if err := os.Rename(staged, cur); err != nil {
+		os.Rename(cur+".old", cur)
+		return err
+	}
+	os.Exit(3) // non-zero: the SCM recovery policy starts the new version
+	return nil
 }

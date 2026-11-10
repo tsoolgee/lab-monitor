@@ -1,0 +1,178 @@
+package core
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"lab-monitor/internal/protocol"
+)
+
+// Updates come only from the local server (FR-U1..U3): the signed UpdateAgent
+// command lists every file's SHA-256; files are downloaded from the server over
+// mTLS, verified, swapped in (the old ones kept as .old) and the service
+// restarts. If the new version fails to connect to the server within
+// MaxTrialStarts service starts, the old files are put back.
+
+// MaxTrialStarts: starts without a successful connection before rolling back.
+const MaxTrialStarts = 3
+
+var updFileRe = regexp.MustCompile(`^[A-Za-z0-9._-]+\.exe$`)
+
+type updateState struct {
+	Version     string   `json:"version"`
+	Files       []string `json:"files"`
+	TrialStarts int      `json:"trial_starts"`
+}
+
+func sha256File(p string) (string, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func (s *Station) applyUpdate(p protocol.UpdateParams) (bool, string) {
+	if s.InstallDir == "" {
+		return false, ErrNotImplemented.Error()
+	}
+	if p.Version == "" || len(p.Files) == 0 {
+		return false, "bad_params"
+	}
+	if p.Version == s.Version {
+		return true, "already " + p.Version
+	}
+	for name, h := range p.Files {
+		if !updFileRe.MatchString(name) || len(h) != 64 {
+			return false, "bad_params"
+		}
+	}
+	cl, err := s.dialer()
+	if err != nil {
+		return false, "no_identity"
+	}
+	stage := filepath.Join(s.InstallDir, ".update", p.Version)
+	os.RemoveAll(stage)
+	if err := os.MkdirAll(stage, 0o755); err != nil {
+		return false, "stage_failed"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	for name, want := range p.Files {
+		url := fmt.Sprintf("https://%s/api/v1/station/update/%s/%s", s.cfg.serverName(), p.Version, name)
+		req, _ := httpNewRequest(ctx, url)
+		resp, err := cl.Do(req)
+		if err != nil {
+			return false, "download_failed"
+		}
+		dst := filepath.Join(stage, name)
+		f, err := os.Create(dst)
+		if err == nil {
+			_, err = io.Copy(f, io.LimitReader(resp.Body, 300<<20))
+			f.Close()
+		}
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != 200 {
+			return false, "download_failed"
+		}
+		if got, _ := sha256File(dst); !strings.EqualFold(got, want) {
+			os.RemoveAll(stage)
+			s.event("security", "critical", map[string]any{"kind": "update_hash_mismatch", "file": name})
+			return false, "hash_mismatch"
+		}
+	}
+	// swap: current -> .old, staged -> current; undo everything on any failure
+	var done []string
+	undo := func() {
+		for _, n := range done {
+			cur := filepath.Join(s.InstallDir, n)
+			os.Remove(cur)
+			os.Rename(cur+".old", cur)
+		}
+	}
+	for name := range p.Files {
+		cur := filepath.Join(s.InstallDir, name)
+		os.Remove(cur + ".old")
+		if _, err := os.Stat(cur); err == nil {
+			if err := os.Rename(cur, cur+".old"); err != nil { // works for a running exe
+				undo()
+				return false, "swap_failed"
+			}
+		}
+		if err := os.Rename(filepath.Join(stage, name), cur); err != nil {
+			os.Rename(cur+".old", cur)
+			undo()
+			return false, "swap_failed"
+		}
+		done = append(done, name)
+	}
+	os.RemoveAll(filepath.Join(s.InstallDir, ".update"))
+	st := updateState{Version: p.Version, Files: done}
+	if err := s.files.writeJSON("update.json", st); err != nil {
+		undo()
+		return false, "state_failed"
+	}
+	go func() {
+		time.Sleep(3 * time.Second) // let the ACK reach the server
+		s.Restart()
+	}()
+	return true, "restarting into " + p.Version
+}
+
+// CheckUpdateTrial runs at service start: after an update, count starts and
+// roll back to the .old files if the new version never managed to connect.
+// Returns true when it rolled back (the caller should exit so the old exe starts).
+func CheckUpdateTrial(f Files, installDir string) (rolledBack bool, err error) {
+	var st updateState
+	if err := f.readJSON("update.json", &st); err != nil {
+		return false, nil
+	}
+	st.TrialStarts++
+	if st.TrialStarts <= MaxTrialStarts {
+		return false, f.writeJSON("update.json", st)
+	}
+	for _, n := range st.Files {
+		cur := filepath.Join(installDir, n)
+		if _, err := os.Stat(cur + ".old"); err != nil {
+			continue
+		}
+		os.Remove(cur + ".bad")
+		os.Rename(cur, cur+".bad")
+		if err := os.Rename(cur+".old", cur); err != nil {
+			return false, err
+		}
+	}
+	os.Remove(filepath.Join(f.Dir, "update.json"))
+	return true, nil
+}
+
+// confirmUpdate is called after the first successful connection of a new version.
+func (s *Station) confirmUpdate() {
+	var st updateState
+	if err := s.files.readJSON("update.json", &st); err != nil {
+		return
+	}
+	for _, n := range st.Files {
+		os.Remove(filepath.Join(s.InstallDir, n) + ".old")
+	}
+	os.Remove(filepath.Join(s.files.Dir, "update.json"))
+	s.Log.Printf("update to %s confirmed", st.Version)
+}
+
+func httpNewRequest(ctx context.Context, url string) (*http.Request, error) {
+	return http.NewRequestWithContext(ctx, "GET", url, nil)
+}

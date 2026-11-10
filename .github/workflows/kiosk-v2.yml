@@ -3,7 +3,7 @@ name: kiosk-v2
 on:
   push:
     branches: [main]
-    tags: ["v2.*"]
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -25,7 +25,7 @@ jobs:
         shell: pwsh
         run: |
           $v = "${{ github.ref_name }}"
-          if ($v -notmatch '^v2\.') { $v = "v2.0.0-dev.${{ github.run_number }}" }
+          if ($v -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { $v = "v0.0.0-dev.${{ github.run_number }}" }
           "VERSION=$($v.TrimStart('v'))" >> $env:GITHUB_ENV
       - name: Go tests
         run: go test ./...
@@ -62,6 +62,16 @@ jobs:
           & $iscc /Qp "/DAppVersion=$env:VERSION" server.iss
           if ($LASTEXITCODE) { exit 1 }
           Compress-Archive -Path dist/* -DestinationPath "out/Kiosk-Portable-$env:VERSION.zip" -Force
+          # station update package for the local server: exes + manifest with SHA-256 of each
+          New-Item -ItemType Directory -Force upd | Out-Null
+          $files = @{}
+          foreach ($n in "kiosk-service.exe", "kiosk-shell.exe", "kiosk-local-admin.exe") {
+            Copy-Item "dist/$n" "upd/$n"
+            $files[$n] = (Get-FileHash "upd/$n" -Algorithm SHA256).Hash.ToLower()
+          }
+          @{ version = $env:VERSION; files = $files } | ConvertTo-Json | Set-Content -Encoding ascii upd/manifest.json
+          Compress-Archive -Path upd/* -DestinationPath "out/kiosk-station-update-$env:VERSION.zip" -Force
+          Copy-Item dist/kiosk-server.exe out/kiosk-server.exe
           Get-ChildItem out
       - uses: actions/upload-artifact@v4
         continue-on-error: true   # the account's artifact quota may be full; tags still get a release
@@ -69,8 +79,8 @@ jobs:
           name: kiosk-${{ env.VERSION }}
           path: installer/out/*
       - name: Release
-        if: startsWith(github.ref, 'refs/tags/v2.')
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create ${{ github.ref_name }} (Get-ChildItem installer/out/*).FullName --title ${{ github.ref_name }} --notes "Kiosk v2 build ${{ github.ref_name }}"
+        run: gh release create ${{ github.ref_name }} (Get-ChildItem installer/out/*).FullName --title ${{ github.ref_name }} --notes "Kiosk ${{ github.ref_name }}: KioskServer-Setup (server), KioskStation-Setup (stations), kiosk-station-update + kiosk-server.exe are pulled by the server's update page."
         shell: pwsh

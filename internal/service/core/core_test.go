@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"lab-monitor/internal/server/identity"
 	"lab-monitor/internal/server/passwd"
 	"lab-monitor/internal/server/store"
+	"lab-monitor/internal/server/updates"
 	"lab-monitor/internal/service/screen"
 )
 
@@ -49,6 +51,7 @@ func startServer(t *testing.T, st *store.Store, addr string) *srv {
 	h.DataDir = t.TempDir()
 	mux := http.NewServeMux()
 	httpapi.StationRoutes(mux, id, h.ServeStation)
+	mux.HandleFunc("GET /api/v1/station/update/{ver}/{file}", httpapi.UpdateFileHandler(id, updates.Store{Dir: filepath.Join(h.DataDir, "updates")}))
 	mux.HandleFunc("GET /ca.pem", func(w http.ResponseWriter, r *http.Request) { w.Write(id.CA.CertPEM()) })
 	cert, _ := id.ServerCert([]string{"127.0.0.1"})
 	hs := &http.Server{Handler: mux, TLSConfig: pki.ServerTLS(id.CA, cert), ErrorLog: log.New(io.Discard, "", 0)}
@@ -319,7 +322,6 @@ func TestInstallExitPasswordAndF8Exit(t *testing.T) {
 	})
 }
 
-
 type fakeScreen struct {
 	inputs chan screen.Input
 }
@@ -327,7 +329,7 @@ type fakeScreen struct {
 var tinyJPEG = []byte{0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, 'J', 'F', 'I', 'F', 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xFF, 0xD9}
 
 func (f *fakeScreen) Frame(int, int) ([]byte, error) { return tinyJPEG, nil }
-func (f *fakeScreen) Input(in screen.Input) error   { f.inputs <- in; return nil }
+func (f *fakeScreen) Input(in screen.Input) error    { f.inputs <- in; return nil }
 
 func TestScreenshotsAndRemote(t *testing.T) {
 	s, f, db := setup(t)
@@ -386,4 +388,64 @@ func TestScreenshotsAndRemote(t *testing.T) {
 		t.Fatal("forged remote id accepted")
 	}
 	s.h.StopRemote(ctx, rc.ID, "")
+}
+
+func TestUpdateFromServerAndRollback(t *testing.T) {
+	s, f, db := setup(t)
+	ctx := context.Background()
+	// a downloaded package on the server: <data>/updates/9.9.9/{manifest.json, kiosk-service.exe}
+	newExe := []byte("MZ new service")
+	vdir := filepath.Join(s.h.DataDir, "updates", "9.9.9")
+	os.MkdirAll(vdir, 0o700)
+	os.WriteFile(filepath.Join(vdir, "kiosk-service.exe"), newExe, 0o600)
+	sum := sha256.Sum256(newExe)
+	man := updates.Manifest{Version: "9.9.9", Files: map[string]string{"kiosk-service.exe": hex.EncodeToString(sum[:])}}
+	mb, _ := json.Marshal(man)
+	os.WriteFile(filepath.Join(vdir, "manifest.json"), mb, 0o600)
+
+	enrollStation(t, s, f)
+	install := t.TempDir()
+	os.WriteFile(filepath.Join(install, "kiosk-service.exe"), []byte("MZ old service"), 0o755)
+	st, _ := run(t, f)
+	st.InstallDir = install
+	restarted := make(chan bool, 1)
+	st.Restart = func() { restarted <- true }
+	eventually(t, "online", func() bool { return st.Snapshot().Mode == ModeOnline })
+
+	// a forged hash in the (signed) command is caught by the station's check
+	bad := protocol.UpdateParams{Version: "9.9.9", Files: map[string]string{"kiosk-service.exe": strings.Repeat("0", 64)}}
+	cb, _ := s.h.Enqueue(ctx, "LAB-01", protocol.CmdUpdateAgent, bad, time.Minute, "admin:1")
+	eventually(t, "mismatch reported", func() bool {
+		var c store.CommandRow
+		db.WithTx(ctx, func(x *store.Tx) error { c, _ = x.CommandByID(cb); return nil })
+		return c.Status == store.CmdFailed && c.Result == "hash_mismatch"
+	})
+	if b, _ := os.ReadFile(filepath.Join(install, "kiosk-service.exe")); string(b) != "MZ old service" {
+		t.Fatal("bad update touched the install")
+	}
+
+	s.h.Enqueue(ctx, "LAB-01", protocol.CmdUpdateAgent, protocol.UpdateParams{Version: man.Version, Files: man.Files}, time.Minute, "admin:1")
+	select {
+	case <-restarted:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no restart after update")
+	}
+	if b, _ := os.ReadFile(filepath.Join(install, "kiosk-service.exe")); string(b) != "MZ new service" {
+		t.Fatal("not swapped")
+	}
+	if b, _ := os.ReadFile(filepath.Join(install, "kiosk-service.exe.old")); string(b) != "MZ old service" {
+		t.Fatal("old not kept")
+	}
+	// the new version never connects: after MaxTrialStarts starts it rolls back
+	for i := 0; i < MaxTrialStarts; i++ {
+		if rb, _ := CheckUpdateTrial(f, install); rb {
+			t.Fatalf("rolled back too early (%d)", i)
+		}
+	}
+	if rb, err := CheckUpdateTrial(f, install); !rb || err != nil {
+		t.Fatalf("no rollback: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(install, "kiosk-service.exe")); string(b) != "MZ old service" {
+		t.Fatal("rollback did not restore the old exe")
+	}
 }

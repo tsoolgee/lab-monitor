@@ -132,6 +132,10 @@ type Station struct {
 	remote    *remoteSession
 	// Screen is set by the Windows host (screenshots + remote control).
 	Screen Screen
+	// InstallDir holds the executables an update replaces ("" = updates unsupported).
+	InstallDir string
+	// Restart ends the process after an update so the service manager starts the new exe.
+	Restart func()
 }
 
 // Open loads the identity and the persisted state. A cached policy is re-verified.
@@ -149,7 +153,8 @@ func Open(files Files) (*Station, error) {
 		return nil, err
 	}
 	s := &Station{files: files, cfg: cfg, Actions: NopActions{}, Integrity: DefaultIntegrity, Version: "dev",
-		Log: log.Default(), Now: time.Now, keyring: ring, keys: keys, DisconnectTolerance: 30 * time.Second}
+		Log: log.Default(), Now: time.Now, keyring: ring, keys: keys, DisconnectTolerance: 30 * time.Second,
+		Restart: func() { os.Exit(3) }}
 	if err := files.readJSON("state.json", &s.p); err != nil && !os.IsNotExist(err) {
 		s.Log.Printf("state.json unreadable, starting clean: %v", err)
 		s.p = persisted{}
@@ -634,6 +639,12 @@ func (s *Station) execute(c protocol.Command) (bool, string) {
 		return res(s.Actions.Power(c.Type == protocol.CmdRebootHost))
 	case protocol.CmdScreenshot:
 		return s.screenshot(c.ID)
+	case protocol.CmdUpdateAgent:
+		var up protocol.UpdateParams
+		if err := json.Unmarshal(c.Params, &up); err != nil {
+			return false, "bad_params"
+		}
+		return s.applyUpdate(up)
 	case protocol.CmdStartRemote, protocol.CmdStopRemote:
 		var rp protocol.RemoteParams
 		json.Unmarshal(c.Params, &rp)

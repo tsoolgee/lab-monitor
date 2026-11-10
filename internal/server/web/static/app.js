@@ -640,5 +640,34 @@ $("#btn-add-admin").onclick = () => dialog("מנהל חדש", [
   { name: "allowed_ips", label: "כתובות מורשות (ריק = הכל)", ltr: true }],
   async v => { await api("POST", "admins", v); toast("נוסף"); loaders.admins(); });
 
+// ---------- updates ----------
+loaders.updates = async () => {
+  const u = await api("GET", "updates");
+  $("#upd-server").innerHTML = `גרסת השרת: <b class="ltr">${esc(u.server_version)}</b>`;
+  $("#upd-token-state").textContent = u.token_set ? "✔ טוקן שמור" : "אין טוקן";
+  $("#upd-downloaded").innerHTML = table([["גרסה", v => `<b class="ltr">${esc(v)}</b>`],
+    ["", v => (can("power") ? `<button class="link" data-deploy="${esc(v)}">עדכון כל העמדות</button>` : "") +
+      (can("settings") ? `<button class="link" data-srvupd="${esc(v)}">עדכון השרת</button>` : "")]], (u.downloaded || []).slice().reverse(), "עוד לא הורדו גרסאות");
+  $("#upd-stations").innerHTML = table([["עמדה", x => esc(x.station_id)], ["גרסה", x => `<span class="ltr">${esc(x.version || "—")}</span>`], ["מצב", x => STATUS[x.status] || esc(x.status)]], u.stations, "אין עמדות");
+  $$("[data-deploy]").forEach(b => b.onclick = () => dialog(`עדכון העמדות לגרסה ${b.dataset.deploy}`,
+    [{ html: "<p>כל עמדה תוריד את הקבצים מהשרת, תבדוק אותם ותופעל מחדש. עמדה כבויה תתעדכן כשתתחבר (עד 24 שעות).</p>" }],
+    async () => { const r = await api("POST", "updates/deploy", { version: b.dataset.deploy }); toast(`נשלח ל-${r.sent} עמדות`); }, "עדכון"));
+  $$("[data-srvupd]").forEach(b => b.onclick = () => dialog(`עדכון השרת לגרסה ${b.dataset.srvupd}`,
+    [{ html: "<p>השרת יופעל מחדש. הלוח יתנתק לכמה שניות.</p>" }],
+    async () => { await api("POST", "updates/server", { version: b.dataset.srvupd }); toast("השרת מתעדכן ועולה מחדש…"); setTimeout(() => location.reload(), 8000); }, "עדכון"));
+};
+$("#upd-token-form").onsubmit = ev => {
+  ev.preventDefault();
+  const f = ev.target;
+  run(() => api("PUT", "updates/token", { token: f.token.value }), "הטוקן נשמר").then(() => { f.token.value = ""; loaders.updates(); });
+};
+$("#btn-upd-check").onclick = () => run(async () => {
+  const rels = await api("POST", "updates/check");
+  $("#upd-releases").innerHTML = table([["גרסה", r => `<b class="ltr">${esc(r.version)}</b>`], ["פורסמה", r => esc((r.published || "").slice(0, 10))],
+    ["", r => `<button class="link" data-dl="${esc(r.version)}">הורדה לשרת</button>`]], rels, "אין גרסאות");
+  $$("[data-dl]").forEach(b => b.onclick = () => run(async () => { b.disabled = true; b.textContent = "מוריד…"; await api("POST", "updates/download", { version: b.dataset.dl }); }, "הורד ונבדק").then(loaders.updates).catch(() => { b.disabled = false; b.textContent = "הורדה לשרת"; }));
+});
+Object.assign(ERRORS, { github_error: "החיבור ל-GitHub נכשל (טוקן?)", download_failed: "ההורדה או הבדיקה נכשלו", not_downloaded: "הגרסה לא הורדה לשרת", bad_version: "גרסה לא תקינה" });
+
 // ---------- boot ----------
 start().catch(() => showLogin());

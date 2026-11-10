@@ -40,6 +40,7 @@
       <button data-tab="alerts" class="tab">התראות <span id="alert-count" class="badge hidden"></span></button>
       <button data-tab="audit" class="tab" data-perm="audit">יומן</button>
       <button data-tab="admins" class="tab" data-perm="admins">מנהלים</button>
+      <button data-tab="updates" class="tab">עדכונים</button>
     </nav>
     <span class="who"><span id="who"></span> <span id="live" class="dot" title="עדכון חי"></span>
       <button id="btn-mypw" class="link">החלפת סיסמה</button>
@@ -140,6 +141,30 @@
     <section id="tab-audit" class="tabpane hidden">
       <div class="toolbar"><button id="btn-verify">בדיקת שלמות היומן והיתרות</button><span id="verify-result"></span><span class="spacer"></span><button id="btn-audit-more">טען עוד</button></div>
       <div id="audit-table"></div>
+    </section>
+
+    <section id="tab-updates" class="tabpane hidden">
+      <div class="cols">
+        <div class="card">
+          <h3>גרסאות</h3>
+          <p id="upd-server"></p>
+          <p class="muted small">רק השרת הזה מתחבר ל-GitHub. העמדות מקבלות עדכונים ממנו בלבד, בפקודה חתומה ועם בדיקת SHA-256 לכל קובץ. עדכון שלא מצליח לעלות חוזר אוטומטית לגרסה הקודמת.</p>
+          <div data-perm="settings">
+            <form id="upd-token-form" class="toolbar">
+              <input name="token" type="password" placeholder="טוקן GitHub לקריאה בלבד" autocomplete="off" dir="ltr">
+              <button>שמירה</button><span id="upd-token-state" class="muted small"></span>
+            </form>
+            <button id="btn-upd-check" class="primary">בדיקת גרסאות ב-GitHub</button>
+          </div>
+          <div id="upd-releases"></div>
+        </div>
+        <div class="card">
+          <h3>הורדו לשרת</h3>
+          <div id="upd-downloaded"></div>
+          <h3>גרסה בכל עמדה</h3>
+          <div id="upd-stations"></div>
+        </div>
+      </div>
     </section>
 
     <section id="tab-admins" class="tabpane hidden">

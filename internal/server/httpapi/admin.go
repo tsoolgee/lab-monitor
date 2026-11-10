@@ -20,6 +20,7 @@ import (
 	"lab-monitor/internal/server/passwd"
 	"lab-monitor/internal/server/store"
 	"lab-monitor/internal/server/totp"
+	"lab-monitor/internal/server/updates"
 )
 
 // Permissions (spec 4.5, FR-A2). Every admin endpoint names the one it needs.
@@ -65,6 +66,12 @@ type Admin struct {
 	Acct *accounting.Engine
 	// SecureCookies must be true in production (HTTPS). Tests may turn it off.
 	SecureCookies bool
+	// Updates (T-18): downloaded packages, the running server version, the
+	// self-update hook (swap the exe and restart) and the GitHub API base (tests).
+	Updates       updates.Store
+	ServerVersion string
+	SelfUpdate    func(newExe string) error
+	GitHubAPI     string
 
 	loginLim *Limiter
 	mu       sync.Mutex

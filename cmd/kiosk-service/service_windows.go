@@ -33,7 +33,17 @@ func (h handler) Execute(_ []string, req <-chan svc.ChangeRequest, status chan<-
 		defer lf.Close()
 	}
 	lg := log.New(w, "", log.LstdFlags)
+	exe, _ := os.Executable()
+	if rolled, err := core.CheckUpdateTrial(h.files, filepath.Dir(exe)); err != nil {
+		lg.Printf("update trial: %v", err)
+	} else if rolled {
+		lg.Printf("new version never connected: rolled back to the previous files")
+		return true, 3 // the service manager restarts the old exe
+	}
 	st, err := open(h.files.Dir, lg)
+	if st != nil {
+		st.InstallDir = filepath.Dir(exe)
+	}
 	if err != nil {
 		// not enrolled or broken identity: stay running but do nothing, so the
 		// recovery settings don't loop; the installer/enroll fixes it

@@ -175,6 +175,13 @@ type RemoteInputBody struct {
 	Input    json.RawMessage `json:"input"`
 }
 
+// UpdateParams are the params of UpdateAgent: the station downloads each file
+// from the server and accepts it only if its SHA-256 matches (the command is signed).
+type UpdateParams struct {
+	Version string            `json:"version"`
+	Files   map[string]string `json:"files"` // name -> sha256 hex
+}
+
 // RemoteParams are the params of StartRemoteSession / StopRemoteSession.
 type RemoteParams struct {
 	RemoteID string `json:"remote_id"`
