@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 
 	"lab-monitor/internal/matcher"
 	"lab-monitor/internal/protocol"
@@ -51,7 +52,25 @@ func (a winActions) Logoff(string) error {
 		}
 		proc.Kill(p.PID)
 	}
+	// nothing of this user may remain for the next one (item 21)
+	if prof := profilePath(a.kioskSID); prof != "" {
+		time.Sleep(500 * time.Millisecond) // let killed programs release their files
+		proc.CleanProfile(prof, filepath.Join(os.Getenv("SystemDrive")+`\`, "Users"))
+	}
 	return nil
+}
+
+func profilePath(sid string) string {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\`+sid, registry.QUERY_VALUE)
+	if err != nil {
+		return ""
+	}
+	defer k.Close()
+	p, _, err := k.GetStringValue("ProfileImagePath")
+	if err != nil {
+		return ""
+	}
+	return os.ExpandEnv(strings.ReplaceAll(p, "%SystemDrive%", os.Getenv("SystemDrive")))
 }
 
 func systemPath(p string) bool {
