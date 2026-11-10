@@ -9,16 +9,19 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"golang.org/x/sys/windows"
 
 	"lab-monitor/internal/matcher"
+	"lab-monitor/internal/protocol"
 	"lab-monitor/internal/service/core"
 	"lab-monitor/internal/service/netguard"
 	"lab-monitor/internal/service/pipe"
 	"lab-monitor/internal/service/proc"
+	"lab-monitor/internal/service/userlock"
 )
 
 // winActions are the real effects on the machine (T-12). Lock, message and
@@ -98,6 +101,33 @@ func startHost(ctx context.Context, st *core.Station, cfg core.Config) error {
 	}()
 	if sid == "" {
 		return nil
+	}
+	ul := &userlock.Guard{User: cfg.KioskUser, SID: sid, ShellPath: shellPath, Log: st.Log}
+	var ulOK atomic.Bool
+	go func() {
+		t := time.NewTicker(time.Minute)
+		defer t.Stop()
+		for {
+			ulOK.Store(ul.Ensure())
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}()
+	prev := st.Integrity
+	st.Integrity = func() protocol.Integrity {
+		i := prev()
+		i.GPOOK = ulOK.Load()
+		var keep []string
+		for _, u := range i.Unchecked {
+			if u != "gpo" {
+				keep = append(keep, u)
+			}
+		}
+		i.Unchecked = keep
+		return i
 	}
 	go enforceLoop(ctx, st, sid, installDir)
 	go watchdogLoop(ctx, st, sid, shellPath)

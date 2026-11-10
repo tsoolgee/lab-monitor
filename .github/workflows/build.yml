@@ -3,7 +3,7 @@ name: build
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+    tags: ["v0.*", "v1.*"]   # v2.* = the new kiosk (kiosk-v2.yml)
   workflow_dispatch:
 
 permissions:

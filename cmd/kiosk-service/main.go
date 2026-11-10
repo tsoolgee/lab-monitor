@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 
 	"lab-monitor/internal/service/core"
+	"lab-monitor/internal/service/userlock"
 )
 
 // Version is set at build time.
@@ -37,6 +38,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
   kiosk-service enroll -server HOST:8443 -station ID -token TOKEN -ca-fingerprint SHA256 [-server-name NAME]
   kiosk-service set-exit-password -password PW
+  kiosk-service autologon            (password from env KIOSK_USER_PASSWORD)
   kiosk-service run
   kiosk-service status
 common flag: -data DIR (default `+dataDir()+`)`)
@@ -112,6 +114,29 @@ func main() {
 			fail(err)
 		}
 		fmt.Println("exit password set")
+	case "verify-exit":
+		// used by the uninstaller: exit code 0 only with the right exit password (env KIOSK_EXIT_PASSWORD)
+		fs.Parse(os.Args[2:])
+		st, err := open(*dir, log.New(io.Discard, "", 0))
+		if err != nil {
+			fail(err)
+		}
+		if err := st.VerifyExit(os.Getenv("KIOSK_EXIT_PASSWORD")); err != nil {
+			fail(err)
+		}
+		fmt.Println("ok")
+	case "autologon":
+		// run by the installer: the kiosk user's password for automatic logon
+		// goes into the LSA secret (never a readable registry value)
+		pw := os.Getenv("KIOSK_USER_PASSWORD")
+		fs.Parse(os.Args[2:])
+		if pw == "" {
+			fail(fmt.Errorf("set KIOSK_USER_PASSWORD"))
+		}
+		if err := userlock.StoreAutologonPassword(pw); err != nil {
+			fail(err)
+		}
+		fmt.Println("autologon password stored")
 	case "status":
 		fs.Parse(os.Args[2:])
 		st, err := open(*dir, log.New(io.Discard, "", 0))

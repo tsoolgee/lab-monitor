@@ -1,0 +1,76 @@
+name: kiosk-v2
+
+on:
+  push:
+    branches: [main]
+    tags: ["v2.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x86   # 32-bit like the Go binaries (runs on every station)
+      - name: Version
+        shell: pwsh
+        run: |
+          $v = "${{ github.ref_name }}"
+          if ($v -notmatch '^v2\.') { $v = "v2.0.0-dev.${{ github.run_number }}" }
+          "VERSION=$($v.TrimStart('v'))" >> $env:GITHUB_ENV
+      - name: Go tests
+        run: go test ./...
+      - name: Python tests
+        run: |
+          pip install pytest pyinstaller
+          python -m pytest -q
+      - name: Build Go (windows/386)
+        shell: pwsh
+        env:
+          GOARCH: "386"
+          CGO_ENABLED: "0"
+        run: |
+          New-Item -ItemType Directory -Force installer/dist | Out-Null
+          go build -trimpath -ldflags "-s -w -X lab-monitor/internal/server/app.Version=$env:VERSION" -o installer/dist/kiosk-server.exe ./cmd/kiosk-server
+          go build -trimpath -ldflags "-s -w -X main.Version=$env:VERSION" -o installer/dist/kiosk-service.exe ./cmd/kiosk-service
+          go build -trimpath -ldflags "-s -w" -o installer/dist/kiosk-import.exe ./cmd/kiosk-import
+      - name: Build Shell + local admin (PyInstaller)
+        shell: pwsh
+        run: |
+          pyinstaller --onefile --noconsole --name kiosk-shell --distpath installer/dist --paths . installer/entry_shell.py
+          pyinstaller --onefile --noconsole --uac-admin --name kiosk-local-admin --distpath installer/dist --paths . installer/entry_localadmin.py
+      - name: Installers (Inno Setup)
+        shell: pwsh
+        working-directory: installer
+        run: |
+          $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress | Out-Null
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          } else { $iscc = $iscc.Source }
+          & $iscc /Qp "/DAppVersion=$env:VERSION" station.iss
+          if ($LASTEXITCODE) { exit 1 }
+          & $iscc /Qp "/DAppVersion=$env:VERSION" server.iss
+          if ($LASTEXITCODE) { exit 1 }
+          Compress-Archive -Path dist/* -DestinationPath "out/Kiosk-Portable-$env:VERSION.zip" -Force
+          Get-ChildItem out
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true   # the account's artifact quota may be full; tags still get a release
+        with:
+          name: kiosk-${{ env.VERSION }}
+          path: installer/out/*
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v2.')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create ${{ github.ref_name }} (Get-ChildItem installer/out/*).FullName --title ${{ github.ref_name }} --notes "Kiosk v2 build ${{ github.ref_name }}"
+        shell: pwsh
