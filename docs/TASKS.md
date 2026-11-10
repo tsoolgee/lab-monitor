@@ -32,7 +32,7 @@
 | T-10 | עמדה: שירות Windows, רישום, חיבור לשרת, מטמון מדיניות עם `valid_until`, LOCK/GRACE | T-04 | cmd/kiosk-service, internal/service/core | גמור |
 | T-11 | עמדה: חומת אש לכל משתמש (default-deny), פרוקסי רשימה-לבנה, חסימת QUIC/DoH, שומר הגדרות | T-10 | internal/service/netguard | גמור (חומת האש לא נבדקה על מכונה אמיתית — לבדוק ב-VM ב-T-17) |
 | T-12 | עמדה: Named Pipe מוגן, `CreateProcessAsUser`, Watchdog (הפעלה מחדש → אתחול → הסגר) | T-10 | internal/service/proc, internal/service/pipe | גמור (Pipe + רשימת תהליכים נבדקו על Windows; הריגה/הפעלה כמשתמש/Watchdog — לבדוק ב-VM) |
-| T-13 | Shell בפייתון: נעילה, אזור אישי, שעון, משגר, יציאה בסיסמה — רק מבקש דרך ה-Pipe | T-12 | kiosk/shell | פתוח |
+| T-13 | Shell בפייתון: נעילה, אזור אישי, שעון, משגר, יציאה בסיסמה — רק מבקש דרך ה-Pipe | T-12 | kiosk/shell | בעבודה — Claude (10/11) |
 | T-14 | תוכנת ניהול מקומית בעמדה (שינוי סיסמת יציאה, מצב תחזוקה, אבחון) | T-05, T-12 | cmd/kiosk-local-admin | פתוח |
 | T-15 | שליטה מרחוק מובנית + צילומי מסך דרך שרת הניהול | T-07, T-10 | internal/service/remote, internal/server/remote | פתוח |
 | T-16 | התקנה: Inno Setup לעמדה ולשרת, נעילת מערכת, CI ו-Release ב-Actions | T-08, T-13 | installer, .github | פתוח |
