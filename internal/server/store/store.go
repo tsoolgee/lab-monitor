@@ -1,0 +1,128 @@
+// Package store is the server's persistence layer over SQLite (spec section 4.2).
+//
+// Rules this package guarantees:
+//   - every balance change goes through the ledger, atomically, and a balance can
+//     never go negative (FR-ACC1, FR-ACC4);
+//   - the audit log is append-only and hash-chained (SEC-V6);
+//   - every state-changing call can be wrapped in one transaction together with
+//     its audit entry (WithTx), so there is never a change without a record.
+//
+// The database uses a single connection: writes are serialized, which keeps the
+// hash chain and balances race-free. A lab server's load is tiny, so this is fine.
+// Do not call Store methods from inside a WithTx callback — use the Tx instead.
+package store
+
+import (
+	"context"
+	"database/sql"
+	_ "embed"
+	"errors"
+	"fmt"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+//go:embed schema.sql
+var schemaSQL string
+
+var (
+	ErrNotFound     = errors.New("not found")
+	ErrInsufficient = errors.New("insufficient balance")
+	ErrConflict     = errors.New("already exists")
+)
+
+// Store wraps the database. Now is the clock; tests replace it.
+type Store struct {
+	db  *sql.DB
+	Now func() time.Time
+}
+
+// Tx is one database transaction. All write helpers live on Tx.
+type Tx struct {
+	tx  *sql.Tx
+	now int64
+}
+
+// Now returns the transaction's fixed timestamp (unix seconds).
+func (t *Tx) Now() int64 { return t.now }
+
+// Open opens (and creates/migrates) the database at path. Use ":memory:" for tests.
+func Open(path string) (*Store, error) {
+	dsn := "file:" + path + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_txlock=immediate"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	db.SetConnMaxLifetime(0)
+	if _, err := db.Exec(schemaSQL); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("schema: %w", err)
+	}
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	return &Store{db: db, Now: time.Now}, nil
+}
+
+// Close closes the database.
+func (s *Store) Close() error { return s.db.Close() }
+
+// DB exposes the raw handle for read-only reporting queries.
+func (s *Store) DB() *sql.DB { return s.db }
+
+// WithTx runs fn in one transaction; any error rolls everything back.
+func (s *Store) WithTx(ctx context.Context, fn func(*Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	t := &Tx{tx: tx, now: s.Now().Unix()}
+	if err := fn(t); err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+// read runs a read-only callback in a transaction (consistent snapshot).
+func (s *Store) read(ctx context.Context, fn func(*Tx) error) error {
+	return s.WithTx(ctx, fn)
+}
+
+func (t *Tx) exec(q string, args ...any) (sql.Result, error) { return t.tx.Exec(q, args...) }
+func (t *Tx) queryRow(q string, args ...any) *sql.Row         { return t.tx.QueryRow(q, args...) }
+func (t *Tx) query(q string, args ...any) (*sql.Rows, error)   { return t.tx.Query(q, args...) }
+
+// schema version, bumped by future migrations.
+const schemaVersion = 1
+
+func migrate(db *sql.DB) error {
+	var v int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
+		return err
+	}
+	if v > schemaVersion {
+		return fmt.Errorf("database is newer (v%d) than this server (v%d)", v, schemaVersion)
+	}
+	// future: if v < 2 { ... }
+	_, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion))
+	return err
+}
+
+func nullInt(p *int64) any {
+	if p == nil {
+		return nil
+	}
+	return *p
+}
+
+func ptr(n sql.NullInt64) *int64 {
+	if !n.Valid {
+		return nil
+	}
+	v := n.Int64
+	return &v
+}

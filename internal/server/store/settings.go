@@ -1,0 +1,189 @@
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+)
+
+// Feature switches: every feature can be turned on/off from the admin panel
+// (decision 8 in PLAN-v2.md). Unknown names are rejected so a typo can't
+// silently create a switch nobody reads.
+const (
+	FeatTimeBilling      = "time_billing"       // charge remaining_time_sec while in a session
+	FeatCreditBilling    = "credit_billing"     // charge credit_agorot per minute
+	FeatQuotas           = "quotas"             // daily/weekly/monthly/total quotas
+	FeatLobby            = "lobby"              // personal area between login and entering
+	FeatLobbyCountsTime  = "lobby_counts_time"  // time in the personal area is billable
+	FeatScreenshots      = "screenshots"        // periodic screenshots
+	FeatProxy            = "proxy"              // local whitelist proxy (off = no web at all, never open)
+	FeatRemoteControl    = "remote_control"     // built-in remote view/control
+	FeatAppControl       = "app_control"        // process allow-list enforcement
+	FeatOfflineGrace     = "offline_grace"      // open sessions may continue offline until local balance ends
+	FeatStationIDOnLock  = "station_id_on_lock" // show the station ID on the lock screen
+	FeatAdmin2FA         = "admin_2fa"          // require TOTP for admins
+	FeatUserLoginLockout = "user_login_lockout" // lock a user after repeated bad passwords
+)
+
+// DefaultFeatures are the values used until an admin changes them.
+var DefaultFeatures = map[string]bool{
+	FeatTimeBilling:      true,
+	FeatCreditBilling:    false,
+	FeatQuotas:           true,
+	FeatLobby:            true,
+	FeatLobbyCountsTime:  false,
+	FeatScreenshots:      true,
+	FeatProxy:            true,
+	FeatRemoteControl:    true,
+	FeatAppControl:       true,
+	FeatOfflineGrace:     true,
+	FeatStationIDOnLock:  true,
+	FeatAdmin2FA:         true,
+	FeatUserLoginLockout: true,
+}
+
+// Numeric settings with defaults.
+const (
+	SetPricePerMinuteAgorot = "price_per_minute_agorot"
+	SetHeartbeatSec         = "heartbeat_sec"
+	SetOfflineAfterSec      = "offline_after_sec"     // no heartbeat for this long = Offline
+	SetPolicyValiditySec    = "policy_validity_sec"   // valid_until of signed policies
+	SetUserMaxFails         = "user_max_fails"
+	SetUserLockSec          = "user_lock_sec"
+	SetScreenshotEverySec   = "screenshot_every_sec"
+	SetRetainScreenshotDays = "retain_screenshots_days"
+	SetRetainLogsDays       = "retain_logs_days"
+	SetWeekStartsOn         = "week_starts_on" // 0 = Sunday
+	SetTimezone             = "timezone"       // IANA name, used for daily/weekly/monthly quota windows
+)
+
+var DefaultSettings = map[string]string{
+	SetPricePerMinuteAgorot: "0",
+	SetHeartbeatSec:         "5",
+	SetOfflineAfterSec:      "15",
+	SetPolicyValiditySec:    "86400",
+	SetUserMaxFails:         "5",
+	SetUserLockSec:          "300",
+	SetScreenshotEverySec:   "10",
+	SetRetainScreenshotDays: "30",
+	SetRetainLogsDays:       "180",
+	SetWeekStartsOn:         "0",
+	SetTimezone:             "Asia/Jerusalem",
+}
+
+var ErrUnknownSetting = errors.New("unknown setting")
+
+const featPrefix = "feature."
+
+func (t *Tx) getRaw(key string) (string, bool, error) {
+	var v string
+	err := t.queryRow(`SELECT value FROM settings WHERE key=?`, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return v, err == nil, err
+}
+
+func (t *Tx) setRaw(key, val string) error {
+	_, err := t.exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, val)
+	return err
+}
+
+// Feature reports whether a switch is on.
+func (t *Tx) Feature(name string) (bool, error) {
+	def, ok := DefaultFeatures[name]
+	if !ok {
+		return false, fmt.Errorf("%w: feature %q", ErrUnknownSetting, name)
+	}
+	v, found, err := t.getRaw(featPrefix + name)
+	if err != nil || !found {
+		return def, err
+	}
+	return v == "1", nil
+}
+
+// SetFeature turns a switch on/off.
+func (t *Tx) SetFeature(name string, on bool) error {
+	if _, ok := DefaultFeatures[name]; !ok {
+		return fmt.Errorf("%w: feature %q", ErrUnknownSetting, name)
+	}
+	return t.setRaw(featPrefix+name, strconv.Itoa(boolInt(on)))
+}
+
+// Features returns every switch with its current value.
+func (t *Tx) Features() (map[string]bool, error) {
+	out := make(map[string]bool, len(DefaultFeatures))
+	for k, v := range DefaultFeatures {
+		out[k] = v
+	}
+	rows, err := t.query(`SELECT key, value FROM settings WHERE key LIKE 'feature.%'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, err
+		}
+		name := k[len(featPrefix):]
+		if _, ok := out[name]; ok {
+			out[name] = v == "1"
+		}
+	}
+	return out, rows.Err()
+}
+
+// FeatureNames lists the switches in a stable order (for the admin panel).
+func FeatureNames() []string {
+	n := make([]string, 0, len(DefaultFeatures))
+	for k := range DefaultFeatures {
+		n = append(n, k)
+	}
+	sort.Strings(n)
+	return n
+}
+
+// Setting returns a named setting (or its default).
+func (t *Tx) Setting(key string) (string, error) {
+	def, ok := DefaultSettings[key]
+	if !ok {
+		return "", fmt.Errorf("%w: %q", ErrUnknownSetting, key)
+	}
+	v, found, err := t.getRaw(key)
+	if err != nil || !found {
+		return def, err
+	}
+	return v, nil
+}
+
+// SettingInt returns a numeric setting.
+func (t *Tx) SettingInt(key string) (int64, error) {
+	v, err := t.Setting(key)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.ParseInt(v, 10, 64)
+}
+
+// SetSetting stores a named setting.
+func (t *Tx) SetSetting(key, val string) error {
+	def, ok := DefaultSettings[key]
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrUnknownSetting, key)
+	}
+	if _, err := strconv.ParseInt(def, 10, 64); err == nil {
+		if _, err := strconv.ParseInt(val, 10, 64); err != nil {
+			return fmt.Errorf("setting %q must be a number", key)
+		}
+	}
+	return t.setRaw(key, val)
+}
+
+// Secret values (keys, CA) are kept in settings under "secret." and never shown in the panel.
+func (t *Tx) Secret(name string) (string, bool, error) { return t.getRaw("secret." + name) }
+
+// SetSecret stores a secret value.
+func (t *Tx) SetSecret(name, val string) error { return t.setRaw("secret."+name, val) }
