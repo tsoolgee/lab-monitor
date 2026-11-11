@@ -157,6 +157,9 @@ func (b PipeBackend) ChangeExitPassword(old, n, by string) error {
 
 func (b PipeBackend) Apps() any { return b.S.LauncherApps() }
 
+// Relock ends the maintenance (the tray icon "החזרת הנעילה").
+func (b PipeBackend) Relock() error { return b.S.Relock() }
+
 // ErrBadReply: an empty or too long chat reply.
 var ErrBadReply = errors.New("bad_text")
 

@@ -62,12 +62,13 @@ type Backend interface {
 	Apps() any
 	Launch(appID string, client ClientInfo) error
 	Reply(text string) error // the user answers the administrator's message (chat)
+	Relock() error           // end the maintenance now (tray icon after the F8 exit)
 }
 
 var errForbidden = errors.New("forbidden")
 
 // shellOnly methods drive the kiosk session; only the installed Shell may call them.
-var shellOnly = map[string]bool{"login": true, "enter": true, "personal": true, "logout": true, "launch": true, "exit_kiosk": true, "reply": true}
+var shellOnly = map[string]bool{"login": true, "enter": true, "personal": true, "logout": true, "launch": true, "exit_kiosk": true, "reply": true, "relock": true}
 
 // adminOnly methods belong to the local admin tool (T-14).
 var adminOnly = map[string]bool{"change_exit_password": true}
@@ -173,6 +174,8 @@ func dispatch(ctx context.Context, b Backend, c ClientInfo, pol Policy, req Requ
 		return nil, b.Launch(p.App, c)
 	case "reply":
 		return nil, b.Reply(p.Text)
+	case "relock":
+		return nil, b.Relock()
 	default:
 		return nil, errors.New("unknown_method")
 	}

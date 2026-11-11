@@ -24,6 +24,7 @@ from tkinter import ttk
 from . import texts
 from .client import PipeClient, ServiceError, Watcher
 from .desktop import Desktop
+from .tray import MaintenanceTray
 from .hotkey import F8Hotkey
 
 # development only: never cover the screen (KIOSK_SHELL_WINDOWED=1)
@@ -62,6 +63,7 @@ class Shell:
         self.root.bind_all("<F8>", lambda e: self.ask_exit())
         self.body = tk.Frame(self.root, bg=BG)
         self.body.pack(fill="both", expand=True)
+        self.tray = MaintenanceTray(self.root, self.relock)
 
     # ---------- plumbing ----------
     def run(self) -> None:
@@ -136,6 +138,8 @@ class Shell:
         screen = texts.screen_for(state)
         if screen != self.screen:
             self.desktop.reset()
+            if screen != "hidden":
+                self.tray.hide()
             self.screen = screen
             self.warned.clear()
             getattr(self, "show_" + screen)()
@@ -187,6 +191,11 @@ class Shell:
         if not WINDOWED:
             self.root.attributes("-fullscreen", False)
         self.root.withdraw()
+        # the station is open (F8 exit / maintenance): a tray icon brings the lock back
+        self.tray.show()
+
+    def relock(self) -> None:
+        self.background(lambda: self.client.call("relock"), self.on_result)
 
     def show_locked(self) -> None:
         self.fullscreen(True)

@@ -324,6 +324,22 @@ func (s *Station) ExitKiosk(pw string) error {
 	return s.Actions.ExitKiosk()
 }
 
+// Relock ends a maintenance (F8 exit or from the panel) right away: the kiosk
+// screen comes back and programs that aren't allowed are closed again.
+// Anyone at the station may do it: it only locks.
+func (s *Station) Relock() error {
+	s.mu.Lock()
+	was := s.p.MaintUntil > s.Now().Unix()
+	s.p.MaintUntil = 0
+	s.saveLocked()
+	s.mu.Unlock()
+	if was {
+		s.event("security", "info", map[string]any{"kind": "kiosk_relock"})
+	}
+	s.changed()
+	return s.Actions.Maintenance(false)
+}
+
 // ExitHashParams for local changes (tests lower it).
 var ExitHashParams = passwd.Strong
 

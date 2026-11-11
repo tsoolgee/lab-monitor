@@ -136,3 +136,11 @@ def test_desktop_folder_windows_and_retries():
     d.reset()
     clock[0] += RETRY_SEC
     assert d.ensure() is True and len(started) == MAX_TRIES + 1
+
+
+def test_tray_icon_image():
+    from kiosk.shell import tray
+    if tray.pystray is None:
+        return
+    img = tray._icon_image()
+    assert img.size == (64, 64)
