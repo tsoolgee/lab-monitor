@@ -1069,6 +1069,7 @@ loaders.updates = async () => {
     async v => { const r = await api("POST", "updates/deploy", { version: b.dataset.deploy, now: v.now }); toast(`נשלח ל-${r.sent} עמדות`); }, "עדכון"));
   bindServerUpdate();
   bindDownloadButtons();
+  renderReleases();
   pollUpdProgress();
 };
 // "0.0.10" vs "0.0.9" by numbers (a "-debug" suffix is ignored); null = not comparable
@@ -1134,18 +1135,23 @@ $("#upd-token-form").onsubmit = ev => {
   const f = ev.target;
   run(() => api("PUT", "updates/token", { token: f.token.value }), "הטוקן נשמר").then(() => { f.token.value = ""; loaders.updates(); });
 };
-$("#btn-upd-check").onclick = () => run(async () => {
-  const rels = await api("POST", "updates/check");
+// The GitHub list is drawn again whenever the page reloads its data (a
+// finished download turns "download" into "already downloaded / install").
+function renderReleases() {
+  const rels = state.updRels;
+  if (!rels) return;
   const have = new Set(state.updDownloaded || []);
+  const c = r => cmpVer(r.version, state.updServer);
   $("#upd-releases").innerHTML = table([["גרסה", r => `<b class="ltr">${esc(r.version)}</b>`], ["פורסמה", r => esc((r.published || "").slice(0, 10))],
-    ["מצב", r => cmpVer(r.version, state.updServer) === 0 ? '<span class="pill success">רצה עכשיו בשרת</span>' : have.has(r.version) ? '<span class="pill">✔ כבר הורדה לשרת</span>' : ""],
-    ["", r => cmpVer(r.version, state.updServer) === 0 ? "" :
-      have.has(r.version) ? (cmpVer(r.version, state.updServer) > 0 ? `<button class="primary" data-srvupd="${esc(r.version)}">התקנה על השרת</button>` : "")
-        : `<button class="link" data-dl="${esc(r.version)}">הורדה לשרת</button>` + (cmpVer(r.version, state.updServer) > 0 && r.has_server ? ` <button class="link" data-dlinstall="${esc(r.version)}">הורדה והתקנה</button>` : "")]], rels, "אין גרסאות");
+    ["מצב", r => c(r) === 0 ? '<span class="pill success">רצה עכשיו בשרת</span>' : have.has(r.version) ? '<span class="pill">✔ כבר הורדה לשרת</span>' : ""],
+    ["", r => c(r) === 0 ? "" :
+      have.has(r.version) ? (c(r) > 0 ? `<button class="primary" data-srvupd="${esc(r.version)}">התקנה על השרת</button>` : "")
+        : `<button class="link" data-dl="${esc(r.version)}">הורדה לשרת</button>` + (c(r) > 0 && r.has_server ? ` <button class="link" data-dlinstall="${esc(r.version)}">הורדה והתקנה</button>` : "")]], rels, "אין גרסאות");
   bindServerUpdate();
-  bindDownloadButtons();
-  loaders.updates(); // the version line shows what was found
-  pollUpdProgress(); // a download already running: its buttons stay disabled
+}
+$("#btn-upd-check").onclick = () => run(async () => {
+  state.updRels = await api("POST", "updates/check");
+  await loaders.updates(); // draws the list with what is already downloaded
 });
 Object.assign(ERRORS, { scripts_disabled: "הרצת PowerShell כבויה בהגדרות", bad_script: "הסקריפט ריק או ארוך מדי" });
 Object.assign(ERRORS, { bad_server: "כתובת שרת לא תקינה (למשל 192.168.1.10:8443)", bad_ip: "IP לא תקין", bad_prefix: "קידומת לא תקינה (אותיות באנגלית, ספרות, - ו-_)" });

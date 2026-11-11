@@ -203,3 +203,6 @@ table { border-radius: 10px; }
 [data-setgroup] { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 0 18px; margin-bottom: 8px; }
 [data-setgroup] label { display: flex; flex-direction: column; }
 [data-setgroup] label > .muted { margin-top: 3px; }
+.st-actions { flex-wrap: wrap; gap: 2px 6px; }
+.st-actions .link { padding: 2px 4px; white-space: nowrap; }
+.st { overflow: hidden; }
