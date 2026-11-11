@@ -1090,7 +1090,7 @@ func (a *Admin) clearExitPassword(w http.ResponseWriter, r *http.Request, s *Ses
 // ---- alerts & audit ----
 
 func (a *Admin) listAlerts(w http.ResponseWriter, r *http.Request, s *Session) {
-	a.tx(w, r, func(t *store.Tx) (any, error) { return t.RecentSecurityEvents(r.URL.Query().Get("all") == "", 200) })
+	a.tx(w, r, func(t *store.Tx) (any, error) { return t.RecentSecurityEvents(r.URL.Query().Get("all") == "", 1000) })
 }
 
 func (a *Admin) ackAlert(w http.ResponseWriter, r *http.Request, s *Session) {

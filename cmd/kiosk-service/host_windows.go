@@ -417,6 +417,9 @@ func isStaleShell(path, shellPath string) bool {
 func watchdogLoop(ctx context.Context, st *core.Station, sid, shellPath string) {
 	var w proc.WatchdogState
 	st.Files().LoadJSON("watchdog.json", &w)
+	// right after the service starts (an update, a restart) the kiosk screen is
+	// simply not running yet: start it without counting a crash or an alert
+	started := time.Now()
 	t := time.NewTicker(3 * time.Second)
 	defer t.Stop()
 	for {
@@ -451,8 +454,8 @@ func watchdogLoop(ctx context.Context, st *core.Station, sid, shellPath string) 
 		if alive {
 			continue
 		}
-		if maint {
-			// open for maintenance (F8 / panel): the Shell stays hidden but must run, it
+		if maint || time.Since(started) < 90*time.Second {
+			// open for maintenance (F8 / panel), or the service has just started: the Shell stays hidden but must run, it
 			// holds the tray icon that brings the lock back. Not counted as a crash.
 			if err := (proc.WinLauncher{}).Launch(shellPath, sess); err != nil {
 				st.Log.Printf("watchdog (maintenance) start shell: %v", err)

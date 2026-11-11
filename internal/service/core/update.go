@@ -239,7 +239,9 @@ func (s *Station) applyDeferredUpdate() {
 	s.p.DeferredUpdate = nil
 	s.saveLocked()
 	s.mu.Unlock()
-	s.event("security", "info", map[string]any{"kind": "deferred_update", "version": p.Version, "ok": ok, "result": res})
+	if !ok { // a successful update is not an alert; only a real failure is
+		s.event("security", "warning", map[string]any{"kind": "deferred_update", "version": p.Version, "ok": ok, "result": res})
+	}
 }
 
 // confirmUpdate is called after the first successful connection of a new version.
