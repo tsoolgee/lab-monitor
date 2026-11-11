@@ -101,6 +101,12 @@ def screen_for(state: dict | None) -> str:
 WARN_AT = (60, 120, 300)  # seconds before the end: 1, 2 and 5 minutes
 
 
+def login_title(state: dict | None) -> str:
+    """The login screen's title (set in the panel)."""
+    t = ((state or {}).get("login_title") or "").strip()
+    return t or "חדר מחשבים — כניסה"
+
+
 def warning_for(remaining: int, already: set[int]) -> int | None:
     """Return a threshold (300/120/60 seconds) to warn about once, else None."""
     for t in WARN_AT:

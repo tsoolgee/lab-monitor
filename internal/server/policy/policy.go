@@ -264,6 +264,9 @@ func Issue(t *store.Tx, signer *pki.Signer, stationID string, userID int64) (pro
 	if m, err := t.Setting(store.SetBarMode); err == nil {
 		p.BarMode = m
 	}
+	if lt, err := t.Setting(store.SetLoginTitle); err == nil {
+		p.LoginTitle = lt
+	}
 	if x, err := t.Setting(store.SetExplorerConfig); err == nil && json.Valid([]byte(x)) && strings.HasPrefix(strings.TrimSpace(x), "{") {
 		p.Explorer = json.RawMessage(x)
 	}

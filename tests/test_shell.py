@@ -182,3 +182,9 @@ def test_tray_menu_has_window():
     from kiosk.shell import tray
     acts = [a for _l, a in tray.menu_items({})]
     assert "relock" in acts and "show_window" in acts
+
+
+def test_login_title():
+    assert texts.login_title(None) == "חדר מחשבים — כניסה"
+    assert texts.login_title({"login_title": "  "}) == "חדר מחשבים — כניסה"
+    assert texts.login_title({"login_title": "בית המדרש — כניסה"}) == "בית המדרש — כניסה"

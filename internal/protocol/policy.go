@@ -34,6 +34,8 @@ type Policy struct {
 	PanelURL string `json:"panel_url,omitempty"`
 	// BarMode: how the session bar may be moved (top | free | fixed; "" = free)
 	BarMode string `json:"bar_mode,omitempty"`
+	// LoginTitle: the title of the login screen ("" = the built-in one)
+	LoginTitle string `json:"login_title,omitempty"`
 	// Explorer: settings of the kiosk file browser (its config.json), from the panel
 	Explorer json.RawMessage `json:"explorer,omitempty"`
 }

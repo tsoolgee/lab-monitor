@@ -9,6 +9,7 @@ import (
 	"lab-monitor/internal/protocol"
 	"sort"
 	"strconv"
+	"strings"
 )
 
 // Feature switches: every feature can be turned on/off from the admin panel
@@ -83,6 +84,7 @@ const (
 	SetMaxDebtAgorot        = "max_debt_agorot"         // how far below 0 the credit may go (0 = never)
 	SetOpenHours            = "open_hours"              // "" = any time, else JSON windows (protocol.ParseHours)
 	SetPanelPublicURL       = "panel_public_url"        // the panel from outside (tunnel), shown in the stations' tray menu
+	SetLoginTitle           = "login_title"             // the title of the stations' login screen
 	SetBarMode              = "bar_mode"                // the session bar: top (dragged along the top) | free (anywhere) | fixed
 	SetExplorerConfig       = "explorer_config"         // settings of the kiosk file browser (JSON, its config.json)
 	SetPrintPageAgorot      = "print_page_agorot"       // price of a printed page (0 = printing is free)
@@ -113,6 +115,7 @@ var DefaultSettings = map[string]string{
 	SetOpenHours:            "",
 	SetPanelPublicURL:       "",
 	SetBarMode:              "free",
+	SetLoginTitle:           "חדר מחשבים — כניסה",
 	SetExplorerConfig:       "",
 	SetPrintPageAgorot:      "0",
 	SetPrintColorPageAgorot: "0",
@@ -244,6 +247,9 @@ func (t *Tx) SetSetting(key, val string) error {
 		if u, err := url.Parse(val); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 			return fmt.Errorf("setting %q: must start with https://", key)
 		}
+	}
+	if key == SetLoginTitle && (strings.TrimSpace(val) == "" || len([]rune(val)) > 80) {
+		return fmt.Errorf("setting %q: 1-80 characters", key)
 	}
 	if key == SetBarMode && val != "top" && val != "free" && val != "fixed" {
 		return fmt.Errorf("setting %q: top, free or fixed", key)

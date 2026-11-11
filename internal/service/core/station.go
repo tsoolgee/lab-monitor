@@ -111,6 +111,7 @@ type Snapshot struct {
 	ExitEnabled  bool     `json:"exit_enabled"`
 	ShowID       bool     `json:"show_station_id"`
 	BarMode      string   `json:"bar_mode,omitempty"`
+	LoginTitle   string   `json:"login_title,omitempty"`
 	BarPos       *BarPos  `json:"bar_pos,omitempty"`
 	Session      *Session `json:"session,omitempty"`
 	Remaining    int64    `json:"remaining_sec"`
@@ -230,6 +231,7 @@ func (s *Station) snapshotLocked() Snapshot {
 		sn.Desktop, sn.FileExplorer = explorerFlags(s.policy.Apps.Apps)
 		sn.PanelPublic = s.policy.PanelURL
 		sn.BarMode = s.policy.BarMode
+		sn.LoginTitle = s.policy.LoginTitle
 	}
 	sn.BarPos = s.p.BarPos
 	sn.CanLogin = s.connected && !s.p.Locked && s.p.Session == nil

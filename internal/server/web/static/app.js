@@ -250,7 +250,7 @@ const FEATURE = {
   remote_scripts: ["הרצת פקודות PowerShell", "מנהל-על יכול להריץ סקריפטים כ-SYSTEM בעמדות. כל סקריפט נשמר ביומן"],
   auto_update: ["עדכון אוטומטי", "השרת בודק ב-GitHub כל 6 שעות ומוריד גרסה חדשה. כל עמדה מתעדכנת כשהיא עולה מחדש. השרת מתקין את הגרסה החדשה על עצמו כשאין אף משתמש מחובר (או בלילה, 03:00-05:00). צריך טוקן בלשונית עדכונים"],
 };
-const TEXT_SETTINGS = new Set(["timezone", "backup_dir", "backup_offsite_dir", "alert_email_to", "smtp_host", "smtp_user", "smtp_from", "alert_webhook", "panel_public_url"]);
+const TEXT_SETTINGS = new Set(["timezone", "backup_dir", "backup_offsite_dir", "alert_email_to", "smtp_host", "smtp_user", "smtp_from", "alert_webhook", "panel_public_url", "login_title"]);
 const SETTING = {
   price_per_minute_agorot: ["מחיר לדקה (אגורות)", "לחיוב קרדיט"],
   heartbeat_sec: ["דופק כל (שניות)", ""],
@@ -258,6 +258,7 @@ const SETTING = {
   offline_after_sec: ["מנותק אחרי (שניות בלי דופק)", "גם הסשן נסגר אז, לפי הדופק האחרון"],
   session_grace_sec: ["תוספת חיוב בניתוק (שניות)", ""],
   concurrent_policy: ["משתמש שכבר מחובר בעמדה אחרת", ""],
+  login_title: ["כותרת מסך הכניסה בעמדות", "הטקסט הגדול במסך הכניסה (עד 80 תווים)"],
   bar_mode: ["הסרגל בזמן שימוש", "איך המשתמש יכול להזיז את הסרגל בעמדה. המיקום נשמר בעמדה גם למשתמש הבא"],
   lobby_max_sec: ["זמן מרבי באזור האישי (שניות)", "0 = ללא הגבלה. אפשר לקבוע אחרת לכל משתמש"],
   net_loss_reboot_sec: ["אתחול עמדה שאין לה חיבור לשרת אחרי (שניות)", "180 = שלוש דקות. 0 = לא לאתחל. מוגן מלולאה: לכל היותר 3 ביממה, ולא שוב עד שהחיבור חזר או עברה שעה"],

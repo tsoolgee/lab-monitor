@@ -175,6 +175,9 @@ class Shell:
             getattr(self, "show_" + screen)()
         elif screen == "login":
             self.update_login_hint()
+            lt = getattr(self, "login_title", None)
+            if lt is not None and lt.winfo_exists():
+                lt.config(text=texts.login_title(state))  # changed in the panel
         elif screen == "locked" and (state or {}).get("lock_message") != getattr(self, "shown_lock_message", None):
             self.show_locked()  # e.g. an admin lock that turned into a quarantine
 
@@ -292,7 +295,8 @@ class Shell:
         self.clear()
         wrap = tk.Frame(self.body, bg=BG)
         wrap.place(relx=0.5, rely=0.45, anchor="center")
-        self.title(wrap, "חדר מחשבים — כניסה").pack(pady=(0, 6))
+        self.login_title = self.title(wrap, texts.login_title(self.state))
+        self.login_title.pack(pady=(0, 6))
         self.station_label(wrap)
         tk.Label(wrap, text="תעודת זהות", fg="#CBD9EA", bg=BG, font=(FONT, 12)).pack(anchor="e")
         self.e_id = tk.Entry(wrap, font=(FONT, 16), justify="center", width=22)
