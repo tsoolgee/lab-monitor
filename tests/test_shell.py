@@ -117,3 +117,22 @@ def test_concurrent_detail_and_text():
     assert "עמדה 5" in text and offer
     text, offer = texts.concurrent_question({"station": "עמדה 7", "can_takeover": False})
     assert "עמדה 7" in text and not offer and "עמדה עמדה" not in text
+
+
+def test_desktop_folder_windows_and_retries():
+    from kiosk.shell.desktop import Desktop, should_close, MAX_TRIES, RETRY_SEC
+    assert should_close("CabinetWClass") and should_close("ExploreWClass")
+    assert not should_close("Progman") and not should_close("Shell_TrayWnd") and not should_close("#32770")
+    clock = [0.0]
+    started = []
+    d = Desktop(enabled=False, launch=lambda: started.append(1), now=lambda: clock[0])
+    assert d.ensure() is False and d.close_folders() == 0  # off: nothing happens
+    d.enabled = True
+    d.running = lambda: False
+    for i in range(10):
+        d.ensure()
+        clock[0] += RETRY_SEC / 2
+    assert len(started) == MAX_TRIES  # gives up instead of looping
+    d.reset()
+    clock[0] += RETRY_SEC
+    assert d.ensure() is True and len(started) == MAX_TRIES + 1

@@ -23,6 +23,7 @@ from tkinter import ttk
 
 from . import texts
 from .client import PipeClient, ServiceError, Watcher
+from .desktop import Desktop
 from .hotkey import F8Hotkey
 
 # development only: never cover the screen (KIOSK_SHELL_WINDOWED=1)
@@ -45,6 +46,8 @@ class Shell:
         self.warned: set[int] = set()
         self.last_message = ""
         self.exit_dialog: tk.Toplevel | None = None
+        # the Windows desktop in a session, without File Explorer (not in the windowed dev mode)
+        self.desktop = Desktop(enabled=False) if WINDOWED else Desktop()
 
         self.root = tk.Tk()
         self.root.title("עמדה")
@@ -123,6 +126,8 @@ class Shell:
         self.remote_shown = remote
         screen = texts.screen_for(state)
         if screen != self.screen:
+            if screen == "bar":
+                self.desktop.reset()
             self.screen = screen
             self.warned.clear()
             getattr(self, "show_" + screen)()
@@ -130,6 +135,13 @@ class Shell:
             self.update_login_hint()
 
     def _tick(self) -> None:
+        try:
+            if self.screen == "bar":
+                self.desktop.ensure()
+            if self.screen != "hidden":  # after F8 / maintenance the full desktop is allowed
+                self.desktop.close_folders()
+        except Exception:  # never let the desktop helper stop the Shell
+            pass
         if self.screen == "bar" and self.state and self.state.get("session"):
             # local countdown between service updates; the service enforces the real end
             s = self.state["session"]
