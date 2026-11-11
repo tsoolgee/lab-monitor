@@ -27,6 +27,7 @@ from .desktop import Desktop
 from .tray import MaintenanceTray
 from .hotkey import F8Hotkey
 from .startblock import StartBlock
+from . import localexit
 
 # development only: never cover the screen (KIOSK_SHELL_WINDOWED=1)
 WINDOWED = os.environ.get("KIOSK_SHELL_WINDOWED") == "1"
@@ -52,6 +53,7 @@ class Shell:
         self.chat_top: tk.Toplevel | None = None
         self.bar_x: int | None = None  # the bar's place (dragged by the user, kept by the service for the next user)
         self.bar_y = 0
+        self.local_open = False  # opened with F8 while the service was down (checked here)
         self._drag_dx = self._drag_dy = 0
         self._dragged = False
         # no Start menu over the lock / login screen (not in the windowed dev mode)
@@ -163,6 +165,10 @@ class Shell:
             self.popup("האחראי מתחבר למסך הזה" + (" ושולט בו" if state.get("remote_level") == "control" else ""))
         self.remote_shown = remote
         screen = texts.screen_for(state)
+        if state is not None:
+            self.local_open = False  # the service is back: it decides again
+        elif self.local_open:
+            screen = "hidden"  # opened with F8 while the service is down
         if screen != self.screen:
             if self.screen in ("bar", "lobby") and screen not in ("bar", "lobby"):
                 self.chat_close()  # the session ended: the next user must not see this conversation
@@ -232,6 +238,11 @@ class Shell:
         self.tray.show(self.state)
 
     def relock(self) -> None:
+        if self.local_open and self.state is None:  # the service is down: just lock the screen again
+            self.local_open = False
+            self.screen = ""
+            self.apply(None)
+            return
         self.background(lambda: self.client.call("relock"), self.on_result)
 
     def tray_action(self, act: str) -> None:
@@ -576,6 +587,18 @@ class Shell:
 
             def done(_r, err):
                 if not top.winfo_exists():
+                    return
+                if err == "service_unavailable":
+                    # the service is down: F8 must still work, check the password here
+                    res = localexit.check(pw)
+                    if res == "ok":
+                        top.destroy()
+                        self.local_open = True
+                        self.screen = ""
+                        self.apply(None)  # hidden: the desktop, the tray icon and the Start button are back
+                        self.popup("העמדה נפתחה. שירות הקיוסק לא פועל כרגע, ולכן אין נעילה עד שהוא יחזור.")
+                    else:
+                        msg.config(text=texts.error_text("bad_exit_password" if res == "bad" else "exit_disabled"))
                     return
                 if err:
                     msg.config(text=texts.error_text(err))

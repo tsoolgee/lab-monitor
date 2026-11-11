@@ -188,3 +188,19 @@ def test_login_title():
     assert texts.login_title(None) == "חדר מחשבים — כניסה"
     assert texts.login_title({"login_title": "  "}) == "חדר מחשבים — כניסה"
     assert texts.login_title({"login_title": "בית המדרש — כניסה"}) == "בית המדרש — כניסה"
+
+
+def test_local_exit_when_service_down(tmp_path):
+    """F8 without the service: the password is checked against the hashes the service left."""
+    from kiosk.shell import localexit
+    # made by the Go service (passwd.Hash, light params) for the password "secret12"
+    phc = "$argon2id$v=19$m=1024,t=1,p=1$c2FsdHNhbHRzYWx0c2FsdA$" + __import__("base64").b64encode(
+        __import__("argon2").low_level.hash_secret_raw(b"secret12", b"saltsaltsaltsalt", time_cost=1, memory_cost=1024,
+                                                       parallelism=1, hash_len=32, type=__import__("argon2").low_level.Type.ID)).decode().rstrip("=")
+    p = tmp_path / "exit-cache.json"
+    p.write_text(__import__("json").dumps({"hashes": [phc]}), encoding="utf-8")
+    assert localexit.check("secret12", str(p)) == "ok"
+    assert localexit.check("wrong", str(p)) == "bad"
+    p.write_text('{"hashes": []}', encoding="utf-8")
+    assert localexit.check("secret12", str(p)) == "disabled"
+    assert localexit.check("secret12", str(tmp_path / "missing.json")) == "disabled"

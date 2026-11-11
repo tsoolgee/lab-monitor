@@ -31,7 +31,7 @@ jobs:
         run: go test ./...
       - name: Python tests
         run: |
-          pip install pytest pyinstaller pystray pillow
+          pip install pytest pyinstaller pystray pillow argon2-cffi
           python -m pytest -q
       - name: Build Go (windows/386)
         shell: pwsh

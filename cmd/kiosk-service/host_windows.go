@@ -320,6 +320,10 @@ func explorerConfigLoop(ctx context.Context, st *core.Station) {
 		} else if wrote {
 			st.Log.Print("explorer settings updated from the panel")
 		}
+		// the exit passwords' hashes for the kiosk screen: F8 works even with this service down
+		if _, err := st.SyncExitCache(core.ExitCacheDir(), protect); err != nil {
+			st.Log.Printf("exit cache: %v", err)
+		}
 		select {
 		case <-ctx.Done():
 			return
