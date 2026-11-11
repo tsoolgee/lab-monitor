@@ -79,3 +79,40 @@ func TestMigrateAppKinds(t *testing.T) {
 		return nil
 	})
 }
+
+// The kosher file browser is open to everyone from the start, once: an admin
+// who removes it doesn't get it back on the next start.
+func TestSeedKosherExplorer(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "kiosk.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	count := func() (n int) {
+		st.WithTx(ctx, func(x *Tx) error {
+			apps, _ := x.AppsForUser(0)
+			for _, a := range apps {
+				if a.Name == "סייר הקבצים" && a.ForAll {
+					n++
+				}
+			}
+			return nil
+		})
+		return
+	}
+	st.WithTx(ctx, func(x *Tx) error { return x.SeedDefaults() })
+	if count() != len(KosherExplorerPaths) {
+		t.Fatalf("seeded %d", count())
+	}
+	st.WithTx(ctx, func(x *Tx) error {
+		apps, _ := x.ListApps()
+		for _, a := range apps {
+			x.DeleteApp(a.ID)
+		}
+		return x.SeedDefaults()
+	})
+	if count() != 0 {
+		t.Fatal("removed program came back")
+	}
+}

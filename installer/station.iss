@@ -32,6 +32,8 @@ Source: "dist\kiosk-shell.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dist\kiosk-local-admin.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "station-setup.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "station-uninstall.ps1"; DestDir: "{app}"; Flags: ignoreversion
+; the file browser for kiosk users (tsoolgee/kosher-explorer); the server allows it for everyone by default
+Source: "dist\KosherExplorer.exe"; DestDir: "{commonpf}\TSOOL GEE\Kosher Explorer"; Flags: ignoreversion
 
 [Icons]
 Name: "{commonprograms}\ניהול עמדה"; Filename: "{app}\kiosk-local-admin.exe"

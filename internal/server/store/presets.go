@@ -31,8 +31,10 @@ func both(rel string) []string {
 var AppPresets = []AppPreset{
 	{Key: "desktop", Name: "שולחן העבודה", Kind: AppKindSystem, Paths: []string{`C:\Windows\explorer.exe`},
 		Note: "עולה לבד מאחורי מסך הקיוסק (רקע, סמלים, שורת המשימות). בלי זה המסך שחור"},
-	{Key: "file_explorer", Name: "סייר הקבצים", Kind: AppKindApp, Paths: []string{`C:\Windows\explorer.exe`},
-		Note: "בלי זה חלונות סייר הקבצים נסגרים מיד (חלונות פתיחה/שמירה בתוך תוכנות עובדים תמיד)"},
+	{Key: "kosher_explorer", Name: "סייר הקבצים", Kind: AppKindApp, Paths: KosherExplorerPaths,
+		Note: "סייר כשר (tsoolgee/kosher-explorer) — מותקן בכל עמדה ופתוח לכולם כברירת מחדל. מציג רק את התיקיות וההתקנים שהוגדרו בו"},
+	{Key: "file_explorer", Name: "סייר הקבצים של Windows", Kind: AppKindApp, Paths: []string{`C:\Windows\explorer.exe`},
+		Note: "לא מומלץ: גישה לכל הדיסק. בלי זה חלונות סייר Windows נסגרים מיד (חלונות פתיחה/שמירה בתוך תוכנות עובדים תמיד)"},
 	{Key: "word", Name: "Word", Kind: AppKindApp, Paths: office("WINWORD.EXE")},
 	{Key: "excel", Name: "Excel", Kind: AppKindApp, Paths: office("EXCEL.EXE")},
 	{Key: "powerpoint", Name: "PowerPoint", Kind: AppKindApp, Paths: office("POWERPNT.EXE")},
@@ -46,6 +48,26 @@ var AppPresets = []AppPreset{
 	{Key: "notepad", Name: "פנקס רשימות", Kind: AppKindApp, Paths: []string{`C:\Windows\System32\notepad.exe`}},
 	{Key: "calc", Name: "מחשבון", Kind: AppKindApp, Paths: []string{`C:\Windows\System32\calc.exe`}},
 	{Key: "paint", Name: "צייר", Kind: AppKindApp, Paths: []string{`C:\Windows\System32\mspaint.exe`}},
+}
+
+// KosherExplorerPaths: where the station installer puts the kosher file browser
+// (32-bit installer: Program Files (x86) on 64-bit Windows).
+var KosherExplorerPaths = []string{
+	`C:\Program Files (x86)\TSOOL GEE\Kosher Explorer\KosherExplorer.exe`,
+	`C:\Program Files\TSOOL GEE\Kosher Explorer\KosherExplorer.exe`,
+}
+
+// SeedDefaults adds the programs every installation starts with, once: if the
+// admin removes them later they stay removed.
+func (t *Tx) SeedDefaults() error {
+	if v, _ := t.Meta("seed.kosher_explorer"); v != "" {
+		return nil
+	}
+	p, _ := PresetByKey("kosher_explorer")
+	if _, err := t.AddPreset(p, true); err != nil {
+		return err
+	}
+	return t.SetMeta("seed.kosher_explorer", "1")
 }
 
 // PresetByKey finds a preset.

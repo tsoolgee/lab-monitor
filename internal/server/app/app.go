@@ -109,6 +109,10 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
+	// programs every installation starts with (the kosher file browser), once
+	if err := st.WithTx(ctx, func(t *store.Tx) error { return t.SeedDefaults() }); err != nil {
+		return err
+	}
 	// stations' installers need the CA certificate; it is public
 	if err := os.WriteFile(filepath.Join(cfg.DataDir, "ca.pem"), id.CA.CertPEM(), 0o644); err != nil {
 		return err
