@@ -733,8 +733,14 @@ func (e *Engine) ReportOfflineUsage(ctx context.Context, sessionID, stationID st
 		if err != nil {
 			return err
 		}
-		// the seconds were used while offline: only the balance limits them, not the hours now
-		left, _, err := allowanceX(t, c, u, t.Now(), false)
+		// the seconds were used while offline, right after the last heartbeat the
+		// server saw: they count on that day (its quota), not on the day of the report.
+		// Only the balance limits them, not the opening hours now.
+		usedAt := min(t.Now(), s.LastSeenAt+seconds)
+		if usedAt <= 0 {
+			usedAt = t.Now()
+		}
+		left, _, err := allowanceX(t, c, u, usedAt, false)
 		if err != nil {
 			return err
 		}
@@ -753,7 +759,7 @@ func (e *Engine) ReportOfflineUsage(ctx context.Context, sessionID, stationID st
 		if err != nil {
 			return err
 		}
-		if err := t.AddUsage(s.UserID, s.SessionID, t.Now(), secs); err != nil {
+		if err := t.AddUsage(s.UserID, s.SessionID, usedAt, secs); err != nil {
 			return err
 		}
 		s.SecondsUsed += secs

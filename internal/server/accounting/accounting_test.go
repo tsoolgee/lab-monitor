@@ -409,3 +409,30 @@ func TestLobbyTimeLimit(t *testing.T) {
 		t.Fatal("user override ignored")
 	}
 }
+
+// Usage reported the next day (the station was offline) counts on the day it
+// happened: the next day's quota stays whole.
+func TestOfflineUsageCountsOnItsDay(t *testing.T) {
+	v := setup(t, map[string]bool{store.FeatLobby: false}, map[string]string{store.SetSessionGraceSec: "10"})
+	v.topup(100000, 0)
+	r, _ := v.login("LAB-01")
+	v.tick(r.SessionID, "LAB-01", 5)
+	v.now += 600
+	v.e.SweepStale(ctx)
+	v.now += 24 * 3600 // reported a day later
+	if took, err := v.e.ReportOfflineUsage(ctx, r.SessionID, "LAB-01", 600); err != nil || took != 600 {
+		t.Fatalf("offline usage: %d %v", took, err)
+	}
+	var thatDay, today int64
+	v.do(func(x *store.Tx) error {
+		var err error
+		if thatDay, err = x.UsageBetween(v.uid, t0, t0+3600); err != nil {
+			return err
+		}
+		today, err = x.UsageBetween(v.uid, t0+3600, 0)
+		return err
+	})
+	if thatDay < 600 || today != 0 {
+		t.Fatalf("offline usage must count on its own day: that hour %d, later %d", thatDay, today)
+	}
+}
