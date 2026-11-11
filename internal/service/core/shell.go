@@ -1,6 +1,7 @@
 package core
 
 import (
+	"os"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -203,6 +204,39 @@ func (b PipeBackend) SelfPrint(sheets int64, color bool) (any, error) {
 
 // AdminExit: the logged-in kiosk admin leaves the kiosk.
 func (b PipeBackend) AdminExit() error { return b.S.AdminExit() }
+
+// AdminTools the tray may open during maintenance, with the service's rights
+// (no Windows administrator password). Fixed programs only, never a path from the caller.
+var AdminTools = map[string]struct{ File, Args string }{
+	"local_admin":       {File: "kiosk-local-admin.exe"},
+	"explorer_settings": {File: "KosherExplorer.exe", Args: "--settings"},
+}
+
+// AdminTool opens a management tool on the caller's screen (maintenance only:
+// the exit password, or a kiosk admin, already opened the station).
+func (b PipeBackend) AdminTool(name string, c pipe.ClientInfo) error {
+	t, ok := AdminTools[name]
+	if !ok {
+		return errors.New("bad_request")
+	}
+	if !b.S.Snapshot().Maintenance {
+		return ErrNotInMaintenance
+	}
+	if b.S.LaunchElevated == nil {
+		return ErrNotImplemented
+	}
+	exe := filepath.Join(b.S.InstallDir, t.File)
+	if name == "explorer_settings" {
+		if d := ExplorerInstallDir(); d != "" {
+			exe = filepath.Join(d, t.File)
+		}
+	}
+	if _, err := os.Stat(exe); err != nil {
+		return errors.New("not_installed")
+	}
+	b.S.event("security", "info", map[string]any{"kind": "admin_tool", "tool": name})
+	return b.S.LaunchElevated(exe, t.Args, c.SessionID)
+}
 
 // SetBarPos remembers where the session bar was left (the next user gets it there).
 func (b PipeBackend) SetBarPos(x, y int) error {

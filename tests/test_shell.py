@@ -217,3 +217,8 @@ def test_chat_history_line():
     line = texts.chat_history_line({"ts": 1794297600, "from_admin": True, "text": "בודק"})
     assert line.startswith("האחראי (") and line.endswith("): בודק")
     assert texts.chat_history_line({"ts": 1, "from_admin": False, "text": "x"}).startswith("אני (")
+
+
+def test_id_complete():
+    assert texts.id_complete("123456782") and texts.id_complete(" 123456782 ")
+    assert not texts.id_complete("12345678") and not texts.id_complete("12345678a") and not texts.id_complete("")

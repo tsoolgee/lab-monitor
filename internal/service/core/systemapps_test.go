@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"lab-monitor/internal/matcher"
+	"lab-monitor/internal/service/pipe"
 )
 
 func TestExplorerFlags(t *testing.T) {
@@ -90,5 +91,19 @@ func TestNewerVersion(t *testing.T) {
 		if got := newerVersion(c.a, c.b); got != c.want {
 			t.Errorf("%s vs %s: %v", c.a, c.b, got)
 		}
+	}
+}
+
+// The tray's management tools open only during maintenance, and only the fixed ones.
+func TestAdminToolRules(t *testing.T) {
+	st := &Station{Now: time.Now}
+	var launched string
+	st.LaunchElevated = func(exe, args string, session uint32) error { launched = exe + " " + args; return nil }
+	b := PipeBackend{S: st}
+	if err := b.AdminTool("cmd", pipe.ClientInfo{SessionID: 1}); err == nil {
+		t.Fatal("unknown tool must be refused")
+	}
+	if err := b.AdminTool("local_admin", pipe.ClientInfo{SessionID: 1}); !errors.Is(err, ErrNotInMaintenance) || launched != "" {
+		t.Fatalf("outside maintenance: %v %q", err, launched)
 	}
 }

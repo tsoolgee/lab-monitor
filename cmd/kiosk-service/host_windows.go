@@ -173,6 +173,7 @@ func startHost(ctx context.Context, st *core.Station, cfg core.Config) error {
 		}()
 	}
 	st.Screen = &winScreen{exe: exe}
+	st.LaunchElevated = proc.LaunchAsSystem
 
 	l := &pipe.Listener{KioskSID: sid, ShellPath: shellPath, Policy: pipe.Policy{RequireShellImage: true},
 		Backend: core.PipeBackend{S: st, Launcher: proc.WinLauncher{}},

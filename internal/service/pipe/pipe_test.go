@@ -110,3 +110,4 @@ func (f *fake) VerifyPassword(string) error { return nil }
 func (f *fake) SetBarPos(int, int) error         { return nil }
 func (f *fake) AdminExit() error                 { return nil }
 func (f *fake) SelfPrint(int64, bool) (any, error) { return nil, nil }
+func (f *fake) AdminTool(string, ClientInfo) error { return nil }

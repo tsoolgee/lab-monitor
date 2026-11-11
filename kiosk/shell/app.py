@@ -245,6 +245,27 @@ class Shell:
             return
         self.background(lambda: self.client.call("relock"), self.on_result)
 
+    def open_tool_with_uac(self, act: str) -> None:
+        """Fallback for an older station service: Windows asks for administrator rights."""
+        import sys
+        if act == "local_admin":
+            exe = os.path.join(os.path.dirname(sys.executable), "kiosk-local-admin.exe")
+            try:
+                os.startfile(exe)
+            except OSError as e:
+                self.popup(f"לא נפתח כלי הניהול: {e}")
+            return
+        for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")):
+            exe = os.path.join(base or "", "TSOOL GEE", "Kosher Explorer", "KosherExplorer.exe")
+            if base and os.path.exists(exe):
+                try:
+                    import ctypes
+                    ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, "--settings", None, 1)
+                except Exception as e:
+                    self.popup(f"לא נפתחו הגדרות הסייר: {e}")
+                return
+        self.popup("סייר הקבצים לא מותקן בעמדה")
+
     def tray_action(self, act: str) -> None:
         """The tray menu while the kiosk is open for maintenance."""
         import subprocess
@@ -255,25 +276,14 @@ class Shell:
             self.relock()
         elif act == "show_window":
             self.tray.show_window()
-        elif act == "local_admin":
-            exe = os.path.join(os.path.dirname(sys.executable), "kiosk-local-admin.exe")
-            try:
-                os.startfile(exe)  # asks for administrator rights (UAC)
-            except OSError as e:
-                self.popup(f"לא נפתח כלי הניהול: {e}")
-        elif act == "explorer_settings":
-            # the kiosk file browser's local settings: administrator rights + the management password
-            for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")):
-                exe = os.path.join(base or "", "TSOOL GEE", "Kosher Explorer", "KosherExplorer.exe")
-                if base and os.path.exists(exe):
-                    try:
-                        import ctypes
-                        ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, "--settings", None, 1)
-                    except Exception as e:
-                        self.popup(f"לא נפתחו הגדרות הסייר: {e}")
-                    break
-            else:
-                self.popup("סייר הקבצים לא מותקן בעמדה")
+        elif act in ("local_admin", "explorer_settings"):
+            # opened by the station service with its own rights: no Windows administrator password
+            def done(_r, err, act=act):
+                if err in ("unknown_method", "not_implemented"):
+                    self.open_tool_with_uac(act)  # an older service: the Windows prompt as before
+                elif err:
+                    self.popup(texts.error_text(err))
+            self.background(lambda: self.client.call("admin_tool", app=act), done)
         elif act in ("panel_local", "panel_public") and st.get(act):
             webbrowser.open(st[act])
         elif act == "restart_shell":
@@ -320,6 +330,8 @@ class Shell:
         self.login_btn = tk.Button(wrap, text="כניסה", font=(FONT, 15, "bold"), width=16, command=self.do_login)
         self.login_btn.pack()
         self.e_id.bind("<Return>", lambda e: self.e_pw.focus_set())
+        # a full ID (9 digits) moves to the password by itself
+        self.e_id.bind("<KeyRelease>", lambda e: texts.id_complete(self.e_id.get()) and e.keysym not in ("BackSpace", "Delete") and self.e_pw.focus_set())
         self.e_pw.bind("<Return>", lambda e: self.do_login())
         self.e_id.focus_set()
         self.update_login_hint()

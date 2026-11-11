@@ -173,6 +173,46 @@ func (WinLauncher) Launch(path string, sessionID uint32) error {
 	return nil
 }
 
+// LaunchAsSystem starts path with the service's own rights (SYSTEM) on the
+// desktop of a user's session: the station's management tools, opened from the
+// tray during maintenance, need no Windows administrator password.
+func LaunchAsSystem(path string, args string, sessionID uint32) error {
+	if sessionID == 0 {
+		return ErrNoSession
+	}
+	var self windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ALL_ACCESS, &self); err != nil {
+		return err
+	}
+	defer self.Close()
+	var tok windows.Token
+	if err := windows.DuplicateTokenEx(self, windows.MAXIMUM_ALLOWED, nil, windows.SecurityImpersonation, windows.TokenPrimary, &tok); err != nil {
+		return err
+	}
+	defer tok.Close()
+	if err := windows.SetTokenInformation(tok, windows.TokenSessionId, (*byte)(unsafe.Pointer(&sessionID)), 4); err != nil {
+		return err
+	}
+	path = winsys.Native(path)
+	app, _ := windows.UTF16PtrFromString(path)
+	line := `"` + path + `"`
+	if args != "" {
+		line += " " + args
+	}
+	cmd, _ := windows.UTF16PtrFromString(line)
+	desk, _ := windows.UTF16PtrFromString(`winsta0\default`)
+	dir, _ := windows.UTF16PtrFromString(dirName(path))
+	si := windows.StartupInfo{Desktop: desk}
+	si.Cb = uint32(unsafe.Sizeof(si))
+	var pi windows.ProcessInformation
+	if err := windows.CreateProcessAsUser(tok, app, cmd, nil, nil, false, windows.CREATE_NEW_PROCESS_GROUP, nil, dir, &si, &pi); err != nil {
+		return err
+	}
+	windows.CloseHandle(pi.Thread)
+	windows.CloseHandle(pi.Process)
+	return nil
+}
+
 func dirName(p string) string {
 	if i := strings.LastIndexAny(p, `\/`); i > 0 {
 		return p[:i]

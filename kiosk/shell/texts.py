@@ -27,6 +27,8 @@ ERRORS = {
     "no_session": "אין סשן פעיל",
     "forbidden": "הפעולה אינה מורשית",
     "bad_sheets": "מספר דפים בין 1 ל-500",
+    "not_installed": "התוכנה לא מותקנת בעמדה",
+    "not_in_maintenance": "אפשר רק כשהעמדה פתוחה לתחזוקה",
     "print_failed": "החיוב נכשל. נסו שוב או פנו לאחראי",
 }
 
@@ -118,6 +120,12 @@ def self_print_text(sheets: int, r: dict) -> str:
     if paid <= 0:
         return f"נרשמו {sheets} דפים. ההדפסה בחינם."
     return f"חויבו {paid:.2f} ₪ על {sheets} דפים.\nיתרה: {left:.2f} ₪"
+
+
+def id_complete(text: str) -> bool:
+    """A full Israeli ID number was typed (9 digits): move on to the password."""
+    t = (text or "").strip()
+    return len(t) == 9 and t.isdigit()
 
 
 def login_title(state: dict | None) -> str:

@@ -164,6 +164,8 @@ type Station struct {
 	version      int64
 	notify       chan struct{}
 	remote       *remoteSession
+	// LaunchElevated starts a program with the service's rights in a session (the host sets it)
+	LaunchElevated func(exe, args string, session uint32) error
 	// Screen is set by the Windows host (screenshots + remote control).
 	Screen Screen
 	// InstallDir holds the executables an update replaces ("" = updates unsupported).
