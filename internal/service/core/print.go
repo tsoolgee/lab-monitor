@@ -57,7 +57,18 @@ func (s *Station) Notice(text string) {
 
 // PrintNotice is the text the user sees after a print job was handled.
 func PrintNotice(sheets int64, r PrintCharge, err error) string {
+	return PrintNoticeX(sheets, r, err, false)
+}
+
+// PrintNoticeX: started = the printer was already printing (nothing was cancelled).
+func PrintNoticeX(sheets int64, r PrintCharge, err error, started bool) string {
 	var re *RemoteError
+	if started {
+		if err == nil && r.Agorot > 0 {
+			return fmt.Sprintf("הודפסו %d דפים, חויבו %.2f ₪. יתרה: %.2f ₪", sheets, float64(r.Agorot)/100, float64(r.LeftAg)/100)
+		}
+		return ""
+	}
 	switch {
 	case err == nil && r.Agorot > 0:
 		return fmt.Sprintf("ההדפסה אושרה: %d דפים, %.2f ₪. יתרה: %.2f ₪", sheets, float64(r.Agorot)/100, float64(r.LeftAg)/100)

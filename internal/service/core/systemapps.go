@@ -22,7 +22,11 @@ func ExplorerPath() string {
 }
 
 func isExplorer(p string) bool {
-	return strings.EqualFold(filepath.Clean(p), filepath.Clean(ExplorerPath()))
+	if !strings.EqualFold(filepath.Base(p), "explorer.exe") {
+		return false
+	}
+	d := filepath.Clean(filepath.Dir(p))
+	return strings.EqualFold(d, filepath.Clean(filepath.Dir(ExplorerPath()))) || strings.EqualFold(d, `C:\Windows`)
 }
 
 // explorerFlags: desktop = explorer is a system program; fileExplorer = also a regular one.

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"lab-monitor/internal/service/winsys"
 	"os"
 	"strings"
 	"sync"
@@ -154,6 +155,7 @@ func (WinLauncher) Launch(path string, sessionID uint32) error {
 	if err := windows.CreateEnvironmentBlock(&env, tok, false); err == nil {
 		defer windows.DestroyEnvironmentBlock(env)
 	}
+	path = winsys.Native(path) // a 32-bit service must not start the SysWOW64 copy
 	app, _ := windows.UTF16PtrFromString(path)
 	cmd, _ := windows.UTF16PtrFromString(`"` + path + `"`)
 	desk, _ := windows.UTF16PtrFromString(`winsta0\default`)

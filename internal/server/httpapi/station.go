@@ -77,6 +77,17 @@ func ClientIP(r *http.Request) string {
 	return h
 }
 
+// fromTunnel: loopback + Cloudflare headers. Blocking on it is always safe
+// (whatever the settings), unlike trusting the address the header carries.
+func fromTunnel(r *http.Request) bool {
+	h, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	a := net.ParseIP(h)
+	return a != nil && a.IsLoopback() && (r.Header.Get("Cf-Connecting-Ip") != "" || r.Header.Get("Cf-Ray") != "")
+}
+
 // TrustTunnel: a tunnel is configured (panel_public_url is set); set at start and on save.
 var TrustTunnel atomic.Bool
 
@@ -102,7 +113,7 @@ func ViaTunnel(r *http.Request) bool {
 // tunnel can't carry. Only the admin panel is reachable from outside.
 func TunnelGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if ViaTunnel(r) && (strings.HasPrefix(r.URL.Path, "/api/v1/station/") || r.URL.Path == "/api/v1/enroll") {
+		if fromTunnel(r) && (strings.HasPrefix(r.URL.Path, "/api/v1/station/") || r.URL.Path == "/api/v1/enroll") {
 			fail(w, http.StatusForbidden, "not_from_outside")
 			return
 		}

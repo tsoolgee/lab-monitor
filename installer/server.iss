@@ -41,12 +41,23 @@ function SetEnvironmentVariable(lpName, lpValue: string): Boolean;
   external 'SetEnvironmentVariableW@kernel32.dll stdcall';
 
 // a reinstall over a running server: stop it before kiosk-server.exe is replaced
+var StoppedServer, Installed: Boolean;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var rc: Integer;
 begin
   Result := '';
+  StoppedServer := True;
   Exec('sc.exe', 'stop KioskServer', '', SW_HIDE, ewWaitUntilTerminated, rc);
   Sleep(3000);
+end;
+
+// cancelled after the server was stopped: start it again
+procedure DeinitializeSetup;
+var rc: Integer;
+begin
+  if StoppedServer and not Installed then
+    Exec('sc.exe', 'start KioskServer', '', SW_HIDE, ewWaitUntilTerminated, rc);
 end;
 
 procedure InitializeWizard;
@@ -70,6 +81,7 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var rc: Integer; exe: string;
 begin
   if CurStep <> ssPostInstall then Exit;
+  Installed := True;
   exe := ExpandConstant('{app}\kiosk-server.exe');
   SetEnvironmentVariable('KIOSK_ADMIN_PASSWORD', AdminPage.Values[1]);
   Exec(exe, '-create-admin "' + Trim(AdminPage.Values[0]) + '"', '', SW_HIDE, ewWaitUntilTerminated, rc); // fails harmlessly if admins exist

@@ -5,6 +5,7 @@ package userlock
 import (
 	"errors"
 	"fmt"
+	"lab-monitor/internal/service/winsys"
 	"log"
 	"os/exec"
 	"strconv"
@@ -20,7 +21,11 @@ import (
 func apply(root registry.Key, vals []Value) (int, error) {
 	changed := 0
 	for _, v := range vals {
-		k, _, err := registry.CreateKey(root, v.Key, registry.QUERY_VALUE|registry.SET_VALUE)
+		acc := uint32(registry.QUERY_VALUE | registry.SET_VALUE)
+		if root == registry.LOCAL_MACHINE {
+			acc |= winsys.HKLM // the real 64-bit view, also from a 32-bit service
+		}
+		k, _, err := registry.CreateKey(root, v.Key, acc)
 		if err != nil {
 			return changed, fmt.Errorf("%s: %w", v.Key, err)
 		}
@@ -134,7 +139,7 @@ func (g *Guard) Ensure() (ok bool) {
 		g.Log.Printf("userlock: repaired %d machine values", n)
 	}
 	// a readable DefaultPassword must never exist (the LSA secret holds it)
-	if k, err := registry.OpenKey(registry.LOCAL_MACHINE, WinlogonKey, registry.SET_VALUE|registry.QUERY_VALUE); err == nil {
+	if k, err := registry.OpenKey(registry.LOCAL_MACHINE, WinlogonKey, registry.SET_VALUE|registry.QUERY_VALUE|winsys.HKLM); err == nil {
 		if _, _, err := k.GetStringValue("DefaultPassword"); err == nil {
 			k.DeleteValue("DefaultPassword")
 		}
@@ -177,7 +182,7 @@ func (g *Guard) logoffIfExplorer() {
 		f := strings.Split(line, `","`)
 		if len(f) > 3 && strings.Contains(strings.ToLower(line), strings.ToLower(g.User)) {
 			if sess, err := strconv.Atoi(strings.Trim(f[3], `"`)); err == nil && sess > 0 {
-				c := exec.Command("logoff", strconv.Itoa(sess))
+				c := exec.Command(winsys.Tool("logoff.exe"), strconv.Itoa(sess))
 				c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 				c.Run()
 				return

@@ -990,13 +990,17 @@ func (a *Admin) putSettings(w http.ResponseWriter, r *http.Request, s *Session) 
 		}
 		for k, v := range req.Settings {
 			if err := t.SetSetting(k, v); err != nil {
-				return nil, bad("bad_setting")
+				return nil, bad("bad_setting:" + k) // the panel shows which field
 			}
 		}
 		return nil, s.audit(t, "settings.update", "", req)
 	})
-	if v, ok := req.Settings[store.SetPanelPublicURL]; ok {
-		TrustTunnel.Store(v != "")
+	if _, ok := req.Settings[store.SetPanelPublicURL]; ok {
+		a.St.WithTx(r.Context(), func(t *store.Tx) error { // what was really stored (the save may have failed)
+			u, _ := t.Setting(store.SetPanelPublicURL)
+			TrustTunnel.Store(u != "")
+			return nil
+		})
 	}
 	a.Hub.RefreshPolicy("") // features travel inside the policy
 }

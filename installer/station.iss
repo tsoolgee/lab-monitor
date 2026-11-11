@@ -58,10 +58,13 @@ end;
 
 // 45: a reinstall over a running station: stop the service and the kiosk
 // screen before the files are replaced
+var StoppedService, Installed: Boolean;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var rc: Integer;
 begin
   Result := '';
+  StoppedService := True;
   Exec('sc.exe', 'stop KioskService', '', SW_HIDE, ewWaitUntilTerminated, rc);
   Sleep(3000);
   Exec('taskkill.exe', '/F /IM kiosk-shell.exe', '', SW_HIDE, ewWaitUntilTerminated, rc);
@@ -131,10 +134,19 @@ begin
   end;
 end;
 
+// cancelled or failed after PrepareToInstall stopped the service: the station must not stay unlocked
+procedure DeinitializeSetup;
+var rc: Integer;
+begin
+  if StoppedService and not Installed then
+    Exec('sc.exe', 'start KioskService', '', SW_HIDE, ewWaitUntilTerminated, rc);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var rc: Integer; params: string; summary: AnsiString;
 begin
   if CurStep <> ssPostInstall then Exit;
+  Installed := True;
   // the exit password goes through the environment, not the command line
   SetEnvironmentVariable('KIOSK_EXIT_PASSWORD', SecretPage.Values[0]);
   params := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\station-setup.ps1') + '"' +

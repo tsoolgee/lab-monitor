@@ -3,12 +3,12 @@
 package main
 
 import (
-	"runtime"
 	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +27,7 @@ import (
 	"lab-monitor/internal/service/proc"
 	"lab-monitor/internal/service/screen"
 	"lab-monitor/internal/service/userlock"
+	"lab-monitor/internal/service/winsys"
 )
 
 // winActions are the real effects on the machine (T-12). Lock, message and
@@ -100,10 +101,56 @@ func (a winActions) ExitKiosk() error {
 	return proc.WinLauncher{}.Launch(filepath.Join(os.Getenv("SystemRoot"), "explorer.exe"), proc.KioskSession(a.kioskSID))
 }
 
+// fixupInstall finishes what an older updater couldn't: it copied every file of
+// the package into the install folder by name. On x64 Windows the 64-bit
+// service build replaces the running 32-bit one (the service then restarts
+// into it), and the kiosk file browser moves to its own folder.
+func fixupInstall(st *core.Station, installDir string) {
+	if b := filepath.Join(installDir, "KosherExplorer.exe"); fileExists(b) {
+		if d := core.ExplorerInstallDir(); d != "" {
+			os.MkdirAll(d, 0o755)
+			dst := filepath.Join(d, "KosherExplorer.exe")
+			os.Remove(dst + ".old")
+			os.Rename(dst, dst+".old") // a running copy can be renamed
+			if err := os.Rename(b, dst); err != nil {
+				os.Rename(dst+".old", dst)
+				st.Log.Printf("move file browser: %v", err)
+			}
+		}
+	}
+	x := filepath.Join(installDir, "kiosk-service-x64.exe")
+	if runtime.GOARCH != "386" || !winsys.X64OS() || !fileExists(x) {
+		return
+	}
+	cur := filepath.Join(installDir, "kiosk-service.exe")
+	os.Remove(cur + ".old")
+	if err := os.Rename(cur, cur+".old"); err != nil {
+		st.Log.Printf("switch to the 64-bit service: %v", err)
+		return
+	}
+	if err := os.Rename(x, cur); err != nil {
+		os.Rename(cur+".old", cur)
+		st.Log.Printf("switch to the 64-bit service: %v", err)
+		return
+	}
+	st.Log.Print("switched to the 64-bit service build: restarting")
+	os.Exit(3) // the service manager starts the 64-bit build
+}
+
+func fileExists(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && !fi.IsDir() && fi.Size() > 0
+}
+
+func init() {
+	core.Is64BitOS = winsys.X64OS // x64 Windows: the 64-bit service build belongs here (not ARM64)
+}
+
 // startHost runs process control, the watchdog and the Shell pipe (service mode only).
 func startHost(ctx context.Context, st *core.Station, cfg core.Config) error {
 	exe, _ := os.Executable()
 	installDir := filepath.Dir(exe)
+	fixupInstall(st, installDir)
 	shellPath := filepath.Join(installDir, "kiosk-shell.exe")
 	var sid string
 	if cfg.KioskUser != "" {
@@ -114,14 +161,6 @@ func startHost(ctx context.Context, st *core.Station, cfg core.Config) error {
 	}
 	st.Actions = winActions{kioskSID: sid, shellPath: shellPath}
 	st.AppInstalled = core.FileInstalled
-	core.Is64BitOS = func() bool {
-		if runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64" {
-			return true
-		}
-		var wow bool
-		windows.IsWow64Process(windows.CurrentProcess(), &wow)
-		return wow
-	}
 	// restart from the tray menu: exit after the reply; the service manager starts
 	// it again (recovery: restart), and the watchdog brings the Shell back
 	st.RestartService = func() {
@@ -296,7 +335,7 @@ func printLoop(ctx context.Context, st *core.Station, kioskUser string) {
 			if err != nil {
 				st.Log.Printf("print: %d sheets refused: %v", sheets, err)
 			}
-			return core.PrintNotice(sheets, core.PrintCharge(r), err), err
+			return core.PrintNoticeX(sheets, core.PrintCharge(r), err, started), err
 		},
 		Notice: st.Notice,
 		Free:   func() bool { return st.Snapshot().Maintenance }}

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"lab-monitor/internal/service/winsys"
 	"log"
 	"os/exec"
 	"strings"
@@ -41,7 +42,7 @@ func LookupUserSID(name string) (string, error) {
 }
 
 func powershell(ctx context.Context, script string) (string, error) {
-	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script)
+	cmd := exec.CommandContext(ctx, winsys.Tool(`WindowsPowerShell\v1.0\powershell.exe`), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	var out bytes.Buffer
 	cmd.Stdout = &out // stderr carries CLIXML progress noise; only stdout matters
@@ -57,23 +58,34 @@ func regRoot(path string) (registry.Key, string) {
 	return registry.LOCAL_MACHINE, strings.TrimPrefix(path, `HKLM\`)
 }
 
+// views: HKLM is written in both registry views — 64-bit and 32-bit programs
+// (browsers) each read their own; HKU has one.
+func views(root registry.Key) []uint32 {
+	if root == registry.LOCAL_MACHINE {
+		return []uint32{winsys.HKLM, winsys.Also32}
+	}
+	return []uint32{0}
+}
+
 func setRegistry(values map[string]any) error {
 	for k, v := range values {
 		path, name, _ := strings.Cut(k, "|")
 		root, path := regRoot(path)
-		key, _, err := registry.CreateKey(root, path, registry.SET_VALUE|registry.QUERY_VALUE)
-		if err != nil {
-			return fmt.Errorf("%s: %w", path, err)
-		}
-		switch x := v.(type) {
-		case uint32:
-			err = key.SetDWordValue(name, x)
-		case string:
-			err = key.SetStringValue(name, x)
-		}
-		key.Close()
-		if err != nil {
-			return fmt.Errorf("%s\\%s: %w", path, name, err)
+		for _, view := range views(root) {
+			key, _, err := registry.CreateKey(root, path, registry.SET_VALUE|registry.QUERY_VALUE|view)
+			if err != nil {
+				return fmt.Errorf("%s: %w", path, err)
+			}
+			switch x := v.(type) {
+			case uint32:
+				err = key.SetDWordValue(name, x)
+			case string:
+				err = key.SetStringValue(name, x)
+			}
+			key.Close()
+			if err != nil {
+				return fmt.Errorf("%s\\%s: %w", path, name, err)
+			}
 		}
 	}
 	return nil
@@ -83,25 +95,25 @@ func checkRegistry(values map[string]any) bool {
 	for k, v := range values {
 		path, name, _ := strings.Cut(k, "|")
 		root, path := regRoot(path)
-		key, err := registry.OpenKey(root, path, registry.QUERY_VALUE)
-		if err != nil {
-			return false
-		}
-		switch x := v.(type) {
-		case uint32:
-			got, _, err := key.GetIntegerValue(name)
-			if err != nil || uint32(got) != x {
-				key.Close()
+		for _, view := range views(root) {
+			key, err := registry.OpenKey(root, path, registry.QUERY_VALUE|view)
+			if err != nil {
 				return false
 			}
-		case string:
-			got, _, err := key.GetStringValue(name)
-			if err != nil || got != x {
-				key.Close()
+			ok := true
+			switch x := v.(type) {
+			case uint32:
+				got, _, err := key.GetIntegerValue(name)
+				ok = err == nil && uint32(got) == x
+			case string:
+				got, _, err := key.GetStringValue(name)
+				ok = err == nil && got == x
+			}
+			key.Close()
+			if !ok {
 				return false
 			}
 		}
-		key.Close()
 	}
 	return true
 }

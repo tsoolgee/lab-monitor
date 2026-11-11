@@ -16,6 +16,7 @@ import (
 
 // Job is one entry of a print queue.
 type Job struct {
+	Submitted string // when it was queued (part of the job's identity: ids restart)
 	Printer  string
 	ID       uint32
 	User     string
@@ -72,7 +73,7 @@ type tracked struct {
 	done  bool
 }
 
-func key(j Job) string { return fmt.Sprintf("%s\x00%d", j.Printer, j.ID) }
+func key(j Job) string { return fmt.Sprintf("%s\x00%d\x00%s", j.Printer, j.ID, j.Submitted) }
 
 // Step looks at the queues once.
 func (m *Monitor) Step(now time.Time) error {

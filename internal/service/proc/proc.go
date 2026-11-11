@@ -63,8 +63,13 @@ func storeAppAllowed(path string, prof matcher.AppProfile) bool {
 		return false
 	}
 	name := strings.ToLower(filepath.Base(p))
+	alias := map[string]string{"calculatorapp.exe": "calc.exe", "notepad.exe": "notepad.exe", "mspaint.exe": "mspaint.exe"}
+	want, ok := alias[name]
+	if !ok {
+		return false
+	}
 	for _, r := range prof.Apps {
-		if r.Kind == matcher.KindPath && strings.ToLower(filepath.Base(r.Value)) == name {
+		if r.Kind == matcher.KindPath && strings.ToLower(filepath.Base(r.Value)) == want {
 			return true
 		}
 	}
@@ -104,11 +109,11 @@ func Scan(in ScanInput) []Verdict {
 			continue
 		}
 		info := matcher.ProcInfo{Path: p.Path, FileName: filepath.Base(p.Path), SHA256: p.SHA256}
+		if storeAppAllowed(p.Path, in.Profile) { // Windows 11 Store Notepad / Calculator / Paint
+			continue
+		}
 		if userFacingSystemApp(p.Path) {
 			// allowed only by the policy itself, never by the OS-folder rule
-			if storeAppAllowed(p.Path, in.Profile) {
-				continue
-			}
 			if d, _ := matcher.Decide(info, in.Profile, nil, nil); d != matcher.Allowed {
 				out = append(out, Verdict{Proc: p, Reason: "not_in_catalog"})
 			}

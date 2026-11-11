@@ -22,6 +22,11 @@ param(
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $svcExe = Join-Path $InstallDir "kiosk-service.exe"
+# 64-bit Windows runs the 64-bit service build (portable zip / manual install; Setup already did this)
+$x64 = Join-Path $InstallDir "kiosk-service-x64.exe"
+if ([Environment]::Is64BitOperatingSystem -and $env:PROCESSOR_ARCHITECTURE -ne "ARM64" -and $env:PROCESSOR_ARCHITEW6432 -ne "ARM64" -and (Test-Path $x64)) {
+  Copy-Item $x64 $svcExe -Force
+}
 $data = Join-Path $env:ProgramData "TSOOL GEE\KioskService"
 $log = Join-Path $env:TEMP "kiosk-station-setup.log"
 $result = Join-Path $env:TEMP "kiosk-station-result.txt"

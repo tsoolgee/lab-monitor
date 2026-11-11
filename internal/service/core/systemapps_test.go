@@ -1,7 +1,9 @@
 package core
 
 import (
+	"errors"
 	"testing"
+	"time"
 
 	"lab-monitor/internal/matcher"
 )
@@ -47,5 +49,22 @@ func TestAutostarterLimits(t *testing.T) {
 	}
 	if got := a.Due(paths, isRunning, now+AutostartWindow); len(got) != 1 {
 		t.Fatalf("after the window it tries again: %v", got)
+	}
+}
+
+// A chat reply while offline is an error; a quarantine reason is not a chat
+// message; a new login starts without the previous messages.
+func TestMessagesAndLockReason(t *testing.T) {
+	st := &Station{Now: time.Now}
+	st.message, st.messageID = "שלום", 1
+	if err := (PipeBackend{S: st}).Reply("תודה"); !errors.Is(err, ErrOffline) {
+		t.Fatalf("reply offline: %v", err)
+	}
+	st.mu.Lock()
+	st.p.Locked, st.p.LockMessage = true, "העמדה בהסגר"
+	sn := st.snapshotLocked()
+	st.mu.Unlock()
+	if sn.LockMessage != "העמדה בהסגר" || sn.Message != "שלום" {
+		t.Fatalf("lock reason and chat must be separate: %+v", sn)
 	}
 }

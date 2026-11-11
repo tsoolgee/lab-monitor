@@ -461,6 +461,7 @@ func (s *Station) Login(ctx context.Context, nationalID, password string, force 
 		return LoginResult{}, err
 	}
 	s.mu.Lock()
+	s.message, s.messageLocal = "", false // a new user starts without old messages
 	s.p.Session = &Session{ID: r.SessionID, UserID: r.UserID, DisplayName: r.DisplayName, Lobby: r.Lobby,
 		AllowedSec: r.AllowedSec, AllowedAt: s.Now().Unix()}
 	s.saveLocked()
@@ -664,7 +665,9 @@ func (s *Station) execute(c protocol.Command) (bool, string) {
 		lock := c.Type == protocol.CmdLockStation
 		s.mu.Lock()
 		s.p.Locked = lock
-		s.p.LockMessage = "" // an admin lock shows the default text; unlock clears a quarantine reason
+		if !lock {
+			s.p.LockMessage = "" // unlock clears a quarantine reason
+		}
 		s.saveLocked()
 		s.mu.Unlock()
 		if lock {

@@ -4,6 +4,7 @@ package userlock
 
 import (
 	"fmt"
+	"lab-monitor/internal/service/winsys"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -16,7 +17,7 @@ import (
 func EnsureBoot() []string {
 	var failed []string
 	for _, c := range BootCommands {
-		cmd := exec.Command(c[0], c[1:]...)
+		cmd := exec.Command(winsys.Tool(c[0]), c[1:]...) // bcdedit is not in SysWOW64
 		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 		out, err := cmd.CombinedOutput()
 		// reagentc /disable on an already disabled WinRE may return non-zero with a message
@@ -32,7 +33,7 @@ func EnsureBoot() []string {
 
 // SecureBoot reports whether UEFI Secure Boot is on (known=false: legacy BIOS or unreadable).
 func SecureBoot() (on, known bool) {
-	k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Control\SecureBoot\State`, registry.QUERY_VALUE)
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Control\SecureBoot\State`, registry.QUERY_VALUE|winsys.HKLM)
 	if err != nil {
 		return false, false
 	}

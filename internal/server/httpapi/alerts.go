@@ -84,9 +84,14 @@ func (n *Notifier) Send(ctx context.Context, kind, station, detail string, force
 		n.mu.Unlock()
 		return nil
 	}
+	prevStamp := n.last[key]
+	n.last[key] = time.Now() // reserved: a burst of the same alert sends once
 	n.mu.Unlock()
 	c, on := n.cfg(ctx)
 	if !on && !force {
+		n.mu.Lock()
+		n.last[key] = prevStamp // alerts are off: nothing was sent, nothing to silence
+		n.mu.Unlock()
 		return nil
 	}
 	label := AlertLabels[kind]
@@ -106,9 +111,9 @@ func (n *Notifier) Send(ctx context.Context, kind, station, detail string, force
 	if err != nil && n.Log != nil {
 		n.Log.Printf("alert %s: %v", kind, err)
 	}
-	if err == nil { // only a delivered alert silences the same one for 30 minutes
+	if err != nil { // not delivered: try again in about 5 minutes, not on every event
 		n.mu.Lock()
-		n.last[key] = time.Now()
+		n.last[key] = time.Now().Add(-25 * time.Minute)
 		n.mu.Unlock()
 	}
 	return err

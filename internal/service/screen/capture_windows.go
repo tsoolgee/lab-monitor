@@ -128,9 +128,10 @@ func JPEG(img *image.RGBA, maxW, quality int) ([]byte, error) {
 
 // --- input ---
 
+// INPUT: the union starts at pointer alignment (8 on amd64, 4 on 386)
 type mouseInput struct {
 	Type      uint32
-	_         uint32
+	_         [unsafe.Sizeof(uintptr(0)) - 4]byte
 	Dx, Dy    int32
 	MouseData uint32
 	Flags     uint32
@@ -140,7 +141,7 @@ type mouseInput struct {
 
 type keybdInput struct {
 	Type      uint32
-	_         uint32
+	_         [unsafe.Sizeof(uintptr(0)) - 4]byte
 	VK, Scan  uint16
 	Flags     uint32
 	Time      uint32

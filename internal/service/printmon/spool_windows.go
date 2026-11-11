@@ -10,12 +10,12 @@ import (
 )
 
 var (
-	winspool        = windows.NewLazySystemDLL("winspool.drv")
-	pEnumPrintersW  = winspool.NewProc("EnumPrintersW")
-	pOpenPrinterW   = winspool.NewProc("OpenPrinterW")
-	pClosePrinter   = winspool.NewProc("ClosePrinter")
-	pEnumJobsW      = winspool.NewProc("EnumJobsW")
-	pSetJobW        = winspool.NewProc("SetJobW")
+	winspool       = windows.NewLazySystemDLL("winspool.drv")
+	pEnumPrintersW = winspool.NewProc("EnumPrintersW")
+	pOpenPrinterW  = winspool.NewProc("OpenPrinterW")
+	pClosePrinter  = winspool.NewProc("ClosePrinter")
+	pEnumJobsW     = winspool.NewProc("EnumJobsW")
+	pSetJobW       = winspool.NewProc("SetJobW")
 )
 
 const (
@@ -126,7 +126,8 @@ func (Winspool) Jobs() ([]Job, error) {
 			if r != 0 && n > 0 {
 				for _, j := range unsafe.Slice((*jobInfo2)(unsafe.Pointer(&buf[0])), n) {
 					job := Job{Printer: p, ID: j.JobID, User: utf16(j.UserName), Document: utf16(j.Document),
-						Status: j.Status, Pages: int(j.TotalPages), Copies: 1}
+						Status: j.Status, Pages: int(j.TotalPages), Copies: 1,
+						Submitted: fmt.Sprint(j.Submitted)}
 					if dm := j.DevMode; dm != nil {
 						// DEVMODEW: dmCopies at offset 86, dmColor at 92 (after the 64-byte device name)
 						if c := int(int16(uint16(dm[86]) | uint16(dm[87])<<8)); c > 0 && c < 1000 {
@@ -159,4 +160,3 @@ func setJob(printer string, id uint32, cmd uintptr) error {
 func (Winspool) Pause(p string, id uint32) error  { return setJob(p, id, jobControlPause) }
 func (Winspool) Resume(p string, id uint32) error { return setJob(p, id, jobControlResume) }
 func (Winspool) Delete(p string, id uint32) error { return setJob(p, id, jobControlDelete) }
-

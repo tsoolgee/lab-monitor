@@ -77,7 +77,6 @@ func TestWatchdog(t *testing.T) {
 	}
 }
 
-
 // Notepad, Calculator, Settings... sit in System32 (allowed for OS helpers) but
 // open only when the catalog allows them.
 func TestUserFacingSystemApps(t *testing.T) {
@@ -102,7 +101,6 @@ func TestUserFacingSystemApps(t *testing.T) {
 		t.Fatalf("audit mode killed %d", len(v))
 	}
 }
-
 
 func TestStoreAppAllowed(t *testing.T) {
 	prof := matcher.AppProfile{EnforceBlock: true, Apps: []matcher.AppRule{{Kind: matcher.KindPath, Value: `C:\Windows\System32\notepad.exe`}}}

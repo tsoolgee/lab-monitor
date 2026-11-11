@@ -153,6 +153,8 @@ class Shell:
             getattr(self, "show_" + screen)()
         elif screen == "login":
             self.update_login_hint()
+        elif screen == "locked" and (state or {}).get("lock_message") != getattr(self, "shown_lock_message", None):
+            self.show_locked()  # e.g. an admin lock that turned into a quarantine
 
     def _tick(self) -> None:
         try:
@@ -255,7 +257,8 @@ class Shell:
         wrap.place(relx=0.5, rely=0.45, anchor="center")
         self.title(wrap, "העמדה נעולה").pack(pady=8)
         self.station_label(wrap)
-        msg = (self.state or {}).get("lock_message") or "פנו לאחראי"
+        self.shown_lock_message = (self.state or {}).get("lock_message")
+        msg = self.shown_lock_message or "פנו לאחראי"
         tk.Label(wrap, text=msg, font=(FONT, 15), fg=SUB, bg=BG, wraplength=700).pack()
 
     def show_login(self) -> None:
