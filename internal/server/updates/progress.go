@@ -64,6 +64,34 @@ func setProgress(f func(p *Progress)) {
 	progMu.Unlock()
 }
 
+var (
+	remoteMu      sync.Mutex
+	remoteLatest  string
+	remoteChecked int64
+)
+
+// RemoteLatest is the newest release seen on GitHub at the last check (manual or automatic).
+func RemoteLatest() (version string, checked int64) {
+	remoteMu.Lock()
+	defer remoteMu.Unlock()
+	return remoteLatest, remoteChecked
+}
+
+func noteRemote(rels []Release) {
+	newest := ""
+	for _, r := range rels {
+		if _, ok := parseVer(r.Version); !ok {
+			continue
+		}
+		if cmp, ok := CompareVersions(r.Version, newest); newest == "" || (ok && cmp > 0) {
+			newest = r.Version
+		}
+	}
+	remoteMu.Lock()
+	remoteLatest, remoteChecked = newest, time.Now().Unix()
+	remoteMu.Unlock()
+}
+
 // counter adds what is read to the download's progress.
 type counter struct{ r io.Reader }
 

@@ -143,6 +143,7 @@ func (c *Client) Releases(ctx context.Context) ([]Release, error) {
 			out = append(out, rel)
 		}
 	}
+	noteRemote(out)
 	return out, nil
 }
 

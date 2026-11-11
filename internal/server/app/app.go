@@ -146,6 +146,7 @@ func Run(ctx context.Context, cfg Config) error {
 			lg.Printf("auto-update failed: %v", err)
 		}
 	}
+	go autoServerUpdate(ctx, st, us, lg)
 	adm.Updates, adm.ServerVersion, adm.SelfUpdate = us, Version, SelfUpdate
 	adm.DataDir, adm.Started = cfg.DataDir, time.Now()
 	adm.Notifier = &httpapi.Notifier{St: st, Log: lg}
@@ -296,6 +297,54 @@ func SelfUpdate(newExe string) error {
 	return nil
 }
 
+// QuietForUpdate: nobody is using a station, or it is night (03:00-05:00).
+// A server restart takes seconds and stations reconnect by themselves, but a
+// working user should not see the link drop.
+func QuietForUpdate(openSessions int, now time.Time) bool {
+	h := now.Hour()
+	return openSessions == 0 || (h >= 3 && h < 5)
+}
+
+// autoServerUpdate: with auto_update on, a downloaded server version newer
+// than this one is installed at the first quiet moment (checked every 10
+// minutes), not only at the next restart. A version is tried once
+// (SelfUpdateDue's marker), so a bad exe cannot loop.
+func autoServerUpdate(ctx context.Context, st *store.Store, us updates.Store, lg *log.Logger) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(10 * time.Minute):
+		}
+		v, exe := us.SelfUpdateDue(Version)
+		if v == "" {
+			continue
+		}
+		on, open := false, 0
+		st.WithTx(ctx, func(t *store.Tx) error {
+			var err error
+			if on, err = t.Feature(store.FeatAutoUpdate); err != nil {
+				return err
+			}
+			ss, err := t.OpenSessions()
+			open = len(ss)
+			return err
+		})
+		if !on || !QuietForUpdate(open, time.Now()) {
+			continue
+		}
+		us.MarkSelfUpdateTried(v)
+		st.WithTx(ctx, func(t *store.Tx) error {
+			_, err := t.Audit(store.ActorSystem, "", "updates.server_auto", "version:"+v, map[string]string{"from": Version, "when": "quiet"}, "")
+			return err
+		})
+		lg.Printf("auto-update: replacing the server with %s (no one connected)", v)
+		if err := SelfUpdate(exe); err != nil {
+			lg.Printf("auto-update failed: %v", err)
+		}
+	}
+}
+
 // autoDownload checks GitHub a minute after start and then every 6 hours, and
 // downloads a newer release (feature auto_update, GitHub token set in the panel).
 // Stations take it at their next restart; the server at its own next restart.
@@ -318,7 +367,13 @@ func autoDownload(ctx context.Context, st *store.Store, us updates.Store, lg *lo
 			tok, _, err = t.Secret("github_token")
 			return err
 		})
-		if !on || tok == "" {
+		if tok == "" {
+			continue
+		}
+		if !on { // only check, so the panel shows "a new version is available"
+			cctx, cancel := context.WithTimeout(ctx, time.Minute)
+			(&updates.Client{Repo: updates.DefaultRepo, Token: tok}).Releases(cctx)
+			cancel()
 			continue
 		}
 		dctx, cancel := context.WithTimeout(ctx, 20*time.Minute)

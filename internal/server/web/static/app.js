@@ -248,7 +248,7 @@ const FEATURE = {
   auto_lock_on_tamper: ["נעילה אוטומטית בחשד לחבלה", "כבוי = העמדה ננעלת רק כשנועלים אותה. דלוק = כשבדיקת שלמות מתחילה להיכשל העמדה ננעלת (פעם אחת, לא בכל חיבור מחדש)"],
   alerts: ["התראות במייל / Webhook", "הכתובות מוגדרות למטה"],
   remote_scripts: ["הרצת פקודות PowerShell", "מנהל-על יכול להריץ סקריפטים כ-SYSTEM בעמדות. כל סקריפט נשמר ביומן"],
-  auto_update: ["עדכון אוטומטי", "השרת בודק ב-GitHub כל 6 שעות ומוריד גרסה חדשה. כל עמדה מתעדכנת כשהיא עולה מחדש, והשרת כשהוא עולה מחדש. צריך טוקן בלשונית עדכונים"],
+  auto_update: ["עדכון אוטומטי", "השרת בודק ב-GitHub כל 6 שעות ומוריד גרסה חדשה. כל עמדה מתעדכנת כשהיא עולה מחדש. השרת מתקין את הגרסה החדשה על עצמו כשאין אף משתמש מחובר (או בלילה, 03:00-05:00). צריך טוקן בלשונית עדכונים"],
 };
 const TEXT_SETTINGS = new Set(["timezone", "backup_dir", "backup_offsite_dir", "alert_email_to", "smtp_host", "smtp_user", "smtp_from", "alert_webhook", "panel_public_url"]);
 const SETTING = {
@@ -887,7 +887,19 @@ $("#btn-add-admin").onclick = () => dialog("מנהל חדש", [
 // ---------- updates ----------
 loaders.updates = async () => {
   const u = await api("GET", "updates");
-  $("#upd-server").innerHTML = `גרסת השרת: <b class="ltr">${esc(u.server_version)}</b>`;
+  let srv = `גרסת השרת: <b class="ltr">${esc(u.server_version)}</b>`;
+  if (u.server_ready) {
+    srv += `<br>✔ גרסה <b class="ltr">${esc(u.server_ready)}</b> הורדה ומוכנה להתקנה על השרת` +
+      (can("settings") ? ` <button class="link" data-srvupd="${esc(u.server_ready)}">עדכון השרת עכשיו</button>` : "") +
+      (u.auto_update ? `<br><span class="muted small">העדכון האוטומטי יתקין אותה לבד כשאין משתמשים מחוברים (או בלילה)</span>` : "");
+  } else if (u.remote_newer) {
+    srv += `<br>⬆ יש גרסה חדשה ב-GitHub: <b class="ltr">${esc(u.remote_newer)}</b>` +
+      (can("settings") ? ` <button class="link" data-dl="${esc(u.remote_newer)}">הורדה לשרת</button>` : "");
+  } else if (u.remote_checked) {
+    srv += `<br><span class="muted small">השרת מעודכן (נבדק ב-${new Date(u.remote_checked * 1000).toLocaleString("he-IL")})</span>`;
+  }
+  srv += `<br><span class="muted small">עדכון אוטומטי: ${u.auto_update ? "פעיל" : "כבוי (מתג \"עדכון אוטומטי\" בהגדרות)"}</span>`;
+  $("#upd-server").innerHTML = srv;
   $("#upd-token-state").textContent = u.token_set ? "✔ טוקן שמור" : "אין טוקן";
   $("#upd-downloaded").innerHTML = table([["גרסה", v => `<b class="ltr">${esc(v)}</b>`],
     ["", v => (can("power") ? `<button class="link" data-deploy="${esc(v)}">עדכון כל העמדות</button>` : "") +
@@ -901,8 +913,12 @@ loaders.updates = async () => {
   $$("[data-srvupd]").forEach(b => b.onclick = () => dialog(`עדכון השרת לגרסה ${b.dataset.srvupd}`,
     [{ html: "<p>השרת יופעל מחדש. הלוח יתנתק לכמה שניות.</p>" }],
     async () => { await api("POST", "updates/server", { version: b.dataset.srvupd }); toast("השרת מתעדכן ועולה מחדש…"); setTimeout(() => location.reload(), 8000); }, "עדכון"));
+  bindDownloadButtons();
   pollUpdProgress();
 };
+function bindDownloadButtons() {
+  $$("[data-dl]").forEach(b => b.onclick = () => run(async () => { b.disabled = true; b.textContent = "מוריד…"; await api("POST", "updates/download", { version: b.dataset.dl }); updWatching = true; }).then(pollUpdProgress).catch(() => pollUpdProgress()));
+}
 // The download runs in the server: after a refresh, or from another computer,
 // the panel shows the same download and how far it got.
 const DL_STAGE = { list: "מתחבר ל-GitHub", station: "מוריד את חבילת העמדות", server: "מוריד את קובץ השרת", verify: "בודק את הקבצים" };
@@ -946,7 +962,8 @@ $("#btn-upd-check").onclick = () => run(async () => {
   const rels = await api("POST", "updates/check");
   $("#upd-releases").innerHTML = table([["גרסה", r => `<b class="ltr">${esc(r.version)}</b>`], ["פורסמה", r => esc((r.published || "").slice(0, 10))],
     ["", r => `<button class="link" data-dl="${esc(r.version)}">הורדה לשרת</button>`]], rels, "אין גרסאות");
-  $$("[data-dl]").forEach(b => b.onclick = () => run(async () => { b.disabled = true; b.textContent = "מוריד…"; await api("POST", "updates/download", { version: b.dataset.dl }); updWatching = true; }).then(pollUpdProgress).catch(() => pollUpdProgress()));
+  bindDownloadButtons();
+  loaders.updates(); // the version line shows what was found
   pollUpdProgress(); // a download already running: its buttons stay disabled
 });
 Object.assign(ERRORS, { scripts_disabled: "הרצת PowerShell כבויה בהגדרות", bad_script: "הסקריפט ריק או ארוך מדי" });
