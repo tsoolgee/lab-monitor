@@ -449,12 +449,45 @@ async function openRemote(station) {
     </div>` : ""}</dialog>`);
   document.body.append(dlg);
   const img = $("img", dlg), status = $("[data-status]", dlg);
+  let last = null, frames = 0, closed = false, polling = false, seq = 0, queue = [], flushing = false;
+  const show = blob => { const u = URL.createObjectURL(blob); img.src = u; if (last) URL.revokeObjectURL(last); last = u; frames++; status.textContent = ""; };
+  const showErr = e => { if (e) status.textContent = `העמדה לא מצליחה לצלם את המסך: ${e}`; else if (!frames) status.textContent = "מתחבר…"; };
+  // over plain HTTP: NetFree and some proxies/tunnels block WebSockets
+  const poll = async () => {
+    polling = true;
+    status.textContent = frames ? "" : "מתחבר (בלי WebSocket)…";
+    while (!closed) {
+      try {
+        const res = await fetch(`${API}remote/${r.remote_id}/frame?after=${seq}`, { credentials: "same-origin", cache: "no-store" });
+        if (res.status === 404) { status.textContent = "החיבור נסגר"; return; }
+        seq = +res.headers.get("X-Frame-Seq") || seq;
+        const er = res.headers.get("X-Remote-Error");
+        if (res.status === 200) show(await res.blob());
+        showErr(er ? decodeURIComponent(er.replace(/\+/g, " ")) : "");
+      } catch { await new Promise(ok => setTimeout(ok, 1000)); }
+    }
+  };
+  const flush = async () => {
+    if (flushing || !queue.length) return;
+    flushing = true;
+    const batch = queue.splice(0, 100);
+    try { await api("POST", `remote/${r.remote_id}/input`, batch); } catch { }
+    flushing = false;
+    if (queue.length) flush();
+  };
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${API}remote/${r.remote_id}/ws`);
   ws.binaryType = "blob";
-  let last = null;
-  ws.onmessage = m => { const u = URL.createObjectURL(m.data); img.src = u; if (last) URL.revokeObjectURL(last); last = u; status.textContent = ""; };
-  ws.onclose = () => { status.textContent = "החיבור נסגר"; };
-  const send = ev => { if (control && ws.readyState === 1) ws.send(JSON.stringify(ev)); };
+  ws.onmessage = m => {
+    if (typeof m.data === "string") { try { showErr(JSON.parse(m.data).error); } catch { } return; }
+    show(m.data);
+  };
+  ws.onclose = () => { if (!closed && !polling) poll(); }; // blocked or dropped: go on over HTTP
+  setTimeout(() => { if (!frames && !closed && !polling && ws.readyState !== 1) { try { ws.close(); } catch { } } }, 6000);
+  const send = ev => {
+    if (!control) return;
+    if (!polling && ws.readyState === 1) ws.send(JSON.stringify(ev));
+    else { queue.push(ev); flush(); }
+  };
   const pos = e => { const b = img.getBoundingClientRect(); return { x: Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)), y: Math.min(1, Math.max(0, (e.clientY - b.top) / b.height)) }; };
   if (control) {
     let lastMove = 0;
@@ -477,7 +510,7 @@ async function openRemote(station) {
     $("[data-send]", dlg).onclick = () => { sendText(); box.focus(); };
     $$("[data-vk]", dlg).forEach(b => b.onclick = () => { const vk = +b.dataset.vk; send({ type: "key_down", vk }); send({ type: "key_up", vk }); });
   }
-  const close = () => { try { ws.close(); } catch { } api("POST", `remote/${r.remote_id}/stop`).catch(() => { }); if (last) URL.revokeObjectURL(last); dlg.remove(); };
+  const close = () => { closed = true; try { ws.close(); } catch { } api("POST", `remote/${r.remote_id}/stop`).catch(() => { }); if (last) URL.revokeObjectURL(last); dlg.remove(); };
   $("[data-close]", dlg).onclick = close;
   dlg.addEventListener("cancel", e => { e.preventDefault(); close(); });
   dlg.showModal();
@@ -894,7 +927,7 @@ loaders.updates = async () => {
       (u.auto_update ? `<br><span class="muted small">העדכון האוטומטי יתקין אותה לבד כשאין משתמשים מחוברים (או בלילה)</span>` : "");
   } else if (u.remote_newer) {
     srv += `<br>⬆ יש גרסה חדשה ב-GitHub: <b class="ltr">${esc(u.remote_newer)}</b>` +
-      (can("settings") ? ` <button class="link" data-dl="${esc(u.remote_newer)}">הורדה לשרת</button>` : "");
+      (can("settings") ? ` <button class="primary" data-dlinstall="${esc(u.remote_newer)}">הורדה והתקנה על השרת</button> <button class="link" data-dl="${esc(u.remote_newer)}">רק הורדה</button>` : "");
   } else if (u.remote_checked) {
     srv += `<br><span class="muted small">השרת מעודכן (נבדק ב-${new Date(u.remote_checked * 1000).toLocaleString("he-IL")})</span>`;
   }
@@ -917,20 +950,26 @@ loaders.updates = async () => {
   pollUpdProgress();
 };
 function bindDownloadButtons() {
+  $$("[data-dlinstall]").forEach(b => b.onclick = () => dialog(`עדכון השרת לגרסה ${b.dataset.dlinstall}`,
+    [{ html: "<p>השרת יוריד את הגרסה, יבדוק אותה ויתקין אותה על עצמו. בסוף הוא עולה מחדש והלוח מתנתק לכמה שניות. העמדות מתחברות מחדש לבד.</p>" }],
+    async () => { await api("POST", "updates/download", { version: b.dataset.dlinstall, install: true }); updWatching = true; pollUpdProgress(); }, "עדכון"));
   $$("[data-dl]").forEach(b => b.onclick = () => run(async () => { b.disabled = true; b.textContent = "מוריד…"; await api("POST", "updates/download", { version: b.dataset.dl }); updWatching = true; }).then(pollUpdProgress).catch(() => pollUpdProgress()));
 }
 // The download runs in the server: after a refresh, or from another computer,
 // the panel shows the same download and how far it got.
-const DL_STAGE = { list: "מתחבר ל-GitHub", station: "מוריד את חבילת העמדות", server: "מוריד את קובץ השרת", verify: "בודק את הקבצים" };
-let updPoll = null, updWatching = false;
+const DL_STAGE = { list: "מתחבר ל-GitHub", station: "מוריד את חבילת העמדות", server: "מוריד את קובץ השרת", verify: "בודק את הקבצים", installing: "מתקין על השרת ועולה מחדש…" };
+let updPoll = null, updWatching = false, updInstalling = false;
 async function pollUpdProgress() {
   clearTimeout(updPoll);
   let p;
-  try { p = await api("GET", "updates/progress"); } catch { return; }
+  try { p = await api("GET", "updates/progress"); }
+  catch { if (updWatching) updPoll = setTimeout(pollUpdProgress, 2000); return; } // the server is restarting: wait for it
+  if (updWatching && updInstalling && !p.running) { updInstalling = false; updWatching = false; toast("השרת עודכן"); setTimeout(() => location.reload(), 500); return; }
+  updInstalling = p.running && p.stage === "installing";
   const el = $("#upd-progress");
   if (!el) return;
   const mb = b => (b / 1048576).toFixed(1);
-  $$("[data-dl]").forEach(b => { b.disabled = p.running; if (p.running && b.dataset.dl === p.version) b.textContent = "מוריד…"; });
+  $$("[data-dl],[data-dlinstall]").forEach(b => { b.disabled = p.running; if (p.running && b.dataset.dl === p.version) b.textContent = "מוריד…"; });
   if (p.running) {
     updWatching = true;
     const pct = p.total > 0 ? Math.min(100, Math.floor(p.done * 100 / p.total)) : 0;
@@ -946,7 +985,8 @@ async function pollUpdProgress() {
   } else {
     el.innerHTML = "";
   }
-  $$("[data-dl]").forEach(b => { b.disabled = false; b.textContent = "הורדה לשרת"; });
+  $$("[data-dl],[data-dlinstall]").forEach(b => { b.disabled = false; });
+  $$("[data-dl]").forEach(b => { if (b.textContent === "מוריד…") b.textContent = b.closest("#upd-server") ? "רק הורדה" : "הורדה לשרת"; });
   if (updWatching) {
     updWatching = false;
     if (p.stage === "done") { toast(`גרסה ${p.version} הורדה ונבדקה`); loaders.updates(); }

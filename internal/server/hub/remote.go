@@ -32,6 +32,68 @@ type Remote struct {
 	Frames    chan []byte
 	done      chan struct{}
 	once      sync.Once
+
+	mu      sync.Mutex
+	last    []byte        // latest frame, for viewers without a WebSocket
+	seq     int64         // number of that frame
+	lastErr string        // the station's last capture error ("" after a good frame)
+	wake    chan struct{} // closed when a new frame or error arrives
+	seen    time.Time     // last sign of a viewer (frame written / polled / input)
+}
+
+// Seen records that a viewer is still there.
+func (r *Remote) Seen() {
+	r.mu.Lock()
+	r.seen = time.Now()
+	r.mu.Unlock()
+}
+
+func (r *Remote) put(jpg []byte, errText string) {
+	r.mu.Lock()
+	if errText != "" {
+		r.lastErr = errText
+	} else {
+		r.last, r.lastErr = jpg, ""
+	}
+	r.seq++
+	if r.wake != nil {
+		close(r.wake)
+	}
+	r.wake = make(chan struct{})
+	r.mu.Unlock()
+}
+
+// Next waits (at most wait) for a frame newer than after. It returns the
+// latest frame, its number and the station's capture error, if any.
+func (r *Remote) Next(after int64, wait time.Duration) ([]byte, int64, string) {
+	r.Seen()
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	for {
+		r.mu.Lock()
+		if r.wake == nil {
+			r.wake = make(chan struct{})
+		}
+		f, n, e, w := r.last, r.seq, r.lastErr, r.wake
+		r.mu.Unlock()
+		if n > after {
+			return f, n, e
+		}
+		select {
+		case <-w:
+		case <-t.C:
+			return nil, n, e
+		case <-r.done:
+			return nil, n, e
+		}
+	}
+}
+
+// LastError is the station's capture error ("" = frames are coming).
+func (r *Remote) LastError() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.lastErr
 }
 
 func (r *Remote) close() { r.once.Do(func() { close(r.done) }) }
@@ -116,7 +178,7 @@ func (h *Hub) StartRemote(ctx context.Context, stationID string, adminID int64, 
 	if !online {
 		return nil, ErrStationOffline
 	}
-	r := &Remote{ID: randHex(12), StationID: stationID, AdminID: adminID, Level: level, Frames: make(chan []byte, 4), done: make(chan struct{})}
+	r := &Remote{ID: randHex(12), StationID: stationID, AdminID: adminID, Level: level, Frames: make(chan []byte, 4), done: make(chan struct{}), seen: time.Now()}
 	if err := h.st.WithTx(ctx, func(t *store.Tx) error {
 		if err := t.StartRemote(r.ID, adminID, stationID, level); err != nil {
 			return err
@@ -134,6 +196,24 @@ func (h *Hub) StartRemote(ctx context.Context, stationID string, adminID int64, 
 		h.StopRemote(context.Background(), r.ID, ip)
 		return nil, err
 	}
+	go func() { // the viewer is gone (tab closed, network): end the session on the station too
+		t := time.NewTicker(10 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-r.done:
+				return
+			case <-t.C:
+			}
+			r.mu.Lock()
+			idle := time.Since(r.seen)
+			r.mu.Unlock()
+			if idle > 45*time.Second {
+				h.StopRemote(context.Background(), r.ID, ip)
+				return
+			}
+		}
+	}()
 	return r, nil
 }
 
@@ -167,6 +247,11 @@ func (h *Hub) remoteFrame(c *conn, b protocol.RemoteFrameBody) {
 	if r == nil || r.StationID != c.stationID || len(b.JPEG) > maxScreenshot {
 		return
 	}
+	if b.Error != "" {
+		r.put(nil, b.Error)
+		return
+	}
+	r.put(b.JPEG, "")
 	select {
 	case r.Frames <- b.JPEG:
 	default:

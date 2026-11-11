@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -124,6 +125,7 @@ func (a *Admin) checkReleases(w http.ResponseWriter, r *http.Request, s *Session
 func (a *Admin) downloadRelease(w http.ResponseWriter, r *http.Request, s *Session) {
 	var req struct {
 		Version string `json:"version"`
+		Install bool   `json:"install"` // then install it on the server (one button in the panel)
 	}
 	if !readJSON(w, r, 1<<10, &req) || !updates.ValidVersion(req.Version) {
 		fail(w, http.StatusBadRequest, "bad_version")
@@ -138,19 +140,45 @@ func (a *Admin) downloadRelease(w http.ResponseWriter, r *http.Request, s *Sessi
 		fail(w, http.StatusConflict, "download_running")
 		return
 	}
+	if req.Install {
+		updates.SetInstall()
+	}
 	// in the background: a refresh or a closed panel does not stop it, and the
 	// panel follows it with GET /updates/progress
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 		defer cancel()
 		m, err := a.Updates.Download(ctx, c, req.Version)
-		updates.Finish(err)
+		exe := ""
+		if err == nil && req.Install {
+			if exe = a.Updates.ServerExe(req.Version); exe == "" || a.SelfUpdate == nil {
+				err = errors.New("the release has no server file")
+			}
+		}
+		if err == nil && exe != "" {
+			updates.MarkInstalling() // the panel shows "installing" until the server is back
+		} else {
+			updates.Finish(err)
+		}
 		a.St.WithTx(context.Background(), func(t *store.Tx) error {
 			if err != nil {
 				return s.audit(t, "updates.download_failed", "version:"+req.Version, map[string]string{"error": err.Error()})
 			}
+			if exe != "" {
+				s.audit(t, "updates.server", "version:"+req.Version, nil)
+			}
 			return s.audit(t, "updates.downloaded", "version:"+req.Version, m.Files)
 		})
+		if exe != "" {
+			time.Sleep(2 * time.Second) // the panel sees "installing" first
+			if err := a.SelfUpdate(exe); err != nil {
+				updates.Finish(err)
+				a.St.WithTx(context.Background(), func(t *store.Tx) error {
+					_, e := t.Audit(store.ActorSystem, "", "updates.server_failed", "", map[string]string{"error": err.Error()}, "")
+					return e
+				})
+			}
+		}
 	}()
 	writeJSON(w, http.StatusAccepted, updates.CurrentProgress())
 }

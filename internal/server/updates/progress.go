@@ -12,7 +12,8 @@ import (
 type Progress struct {
 	Running  bool   `json:"running"`
 	Version  string `json:"version,omitempty"`
-	Stage    string `json:"stage,omitempty"` // list | station | server | verify | done | failed
+	Stage    string `json:"stage,omitempty"` // list | station | server | verify | done | failed | installing
+	Install  bool   `json:"install,omitempty"` // install on the server when downloaded
 	Done     int64  `json:"done"`            // bytes downloaded so far (both files)
 	Total    int64  `json:"total"`           // 0 = not known yet
 	Error    string `json:"error,omitempty"`
@@ -42,6 +43,14 @@ func TryStart(version string) bool {
 	prog = Progress{Running: true, Version: version, Stage: "list", Started: time.Now().Unix()}
 	return true
 }
+
+// MarkInstalling: the download is done and the server replaces itself now.
+func MarkInstalling() {
+	setProgress(func(p *Progress) { p.Stage = "installing" })
+}
+
+// SetInstall marks the running download to be installed on the server.
+func SetInstall() { setProgress(func(p *Progress) { p.Install = true }) }
 
 // Finish records the result of the running download.
 func Finish(err error) {

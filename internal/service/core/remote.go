@@ -69,6 +69,7 @@ func (s *Station) startRemote(p protocol.RemoteParams) (bool, string) {
 		defer s.stopRemote(p.RemoteID)
 		t := time.NewTicker(time.Second / time.Duration(fps))
 		defer t.Stop()
+		var lastErr time.Time
 		for {
 			select {
 			case <-ctx.Done():
@@ -83,6 +84,10 @@ func (s *Station) startRemote(p protocol.RemoteParams) (bool, string) {
 			}
 			jpg, err := s.Screen.Frame(maxW, 50)
 			if err != nil {
+				if time.Since(lastErr) > 3*time.Second { // the viewer sees why the screen stays empty
+					lastErr = time.Now()
+					l.send(protocol.MsgRemoteFrame, "", protocol.RemoteFrameBody{RemoteID: p.RemoteID, Error: err.Error()})
+				}
 				continue
 			}
 			l.send(protocol.MsgRemoteFrame, "", protocol.RemoteFrameBody{RemoteID: p.RemoteID, JPEG: jpg})

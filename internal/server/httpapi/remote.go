@@ -2,9 +2,11 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -24,6 +26,10 @@ func (a *Admin) RemoteRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+p+"remote", a.authed(PermRemoteView, a.startRemote))
 	mux.HandleFunc("GET "+p+"remote/{id}/ws", a.authed(PermRemoteView, a.remoteWS))
 	mux.HandleFunc("POST "+p+"remote/{id}/stop", a.authed(PermRemoteView, a.stopRemote))
+	// the same session over plain HTTP: some filters and proxies (NetFree, some
+	// tunnels) do not pass WebSockets, and the viewer falls back to these
+	mux.HandleFunc("GET "+p+"remote/{id}/frame", a.authed(PermRemoteView, a.remoteFrameHTTP))
+	mux.HandleFunc("POST "+p+"remote/{id}/input", a.authed(PermRemoteView, a.remoteInputHTTP))
 }
 
 func (a *Admin) listScreenshots(w http.ResponseWriter, r *http.Request, s *Session) {
@@ -121,7 +127,6 @@ func (a *Admin) remoteWS(w http.ResponseWriter, r *http.Request, s *Session) {
 	defer func() {
 		cancel()
 		ws.Close(websocket.StatusNormalClosure, "")
-		a.Hub.StopRemote(context.Background(), rm.ID, s.IP)
 	}()
 	go func() { // input from the browser
 		defer cancel()
@@ -130,11 +135,15 @@ func (a *Admin) remoteWS(w http.ResponseWriter, r *http.Request, s *Session) {
 			if err != nil {
 				return
 			}
+			rm.Seen()
 			a.Hub.RemoteInput(rm, b)
 		}
 	}()
 	idle := time.NewTimer(30 * time.Minute) // hard cap per session
 	defer idle.Stop()
+	tick := time.NewTicker(3 * time.Second)
+	defer tick.Stop()
+	sentErr := ""
 	for {
 		select {
 		case <-ctx.Done():
@@ -143,7 +152,20 @@ func (a *Admin) remoteWS(w http.ResponseWriter, r *http.Request, s *Session) {
 			return
 		case <-idle.C:
 			return
+		case <-tick.C:
+			rm.Seen()
+			if e := rm.LastError(); e != sentErr { // why the screen stays empty
+				sentErr = e
+				b, _ := json.Marshal(map[string]string{"error": e})
+				wctx, c := context.WithTimeout(ctx, 10*time.Second)
+				err := ws.Write(wctx, websocket.MessageText, b)
+				c()
+				if err != nil {
+					return
+				}
+			}
 		case f := <-rm.Frames:
+			rm.Seen()
 			wctx, c := context.WithTimeout(ctx, 10*time.Second)
 			err := ws.Write(wctx, websocket.MessageBinary, f)
 			c()
@@ -152,4 +174,50 @@ func (a *Admin) remoteWS(w http.ResponseWriter, r *http.Request, s *Session) {
 			}
 		}
 	}
+}
+
+// remoteFrameHTTP: the next frame after ?after=N (waits up to 8 seconds).
+// 200 + image/jpeg with X-Frame-Seq, or 204 when nothing new came; the
+// station's capture error is in X-Remote-Error.
+func (a *Admin) remoteFrameHTTP(w http.ResponseWriter, r *http.Request, s *Session) {
+	rm := a.ownRemote(r.PathValue("id"), s)
+	if rm == nil {
+		fail(w, http.StatusNotFound, "not_found")
+		return
+	}
+	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	f, n, e := rm.Next(after, 8*time.Second)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Frame-Seq", strconv.FormatInt(n, 10))
+	if e != "" {
+		w.Header().Set("X-Remote-Error", url.QueryEscape(e))
+	}
+	if len(f) == 0 {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Write(f)
+}
+
+// remoteInputHTTP: input events from a viewer without a WebSocket.
+func (a *Admin) remoteInputHTTP(w http.ResponseWriter, r *http.Request, s *Session) {
+	rm := a.ownRemote(r.PathValue("id"), s)
+	if rm == nil {
+		fail(w, http.StatusNotFound, "not_found")
+		return
+	}
+	var evs []json.RawMessage
+	if !readJSON(w, r, 64<<10, &evs) || len(evs) > 100 {
+		fail(w, http.StatusBadRequest, "bad_request")
+		return
+	}
+	rm.Seen()
+	for _, e := range evs {
+		if err := a.Hub.RemoteInput(rm, e); err != nil {
+			fail(w, http.StatusConflict, err.Error())
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

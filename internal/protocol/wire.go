@@ -179,6 +179,7 @@ type ScreenshotBody struct {
 type RemoteFrameBody struct {
 	RemoteID string `json:"remote_id"`
 	JPEG     []byte `json:"jpeg"`
+	Error    string `json:"error,omitempty"` // the station could not capture (shown to the viewer)
 }
 
 // RemoteInputBody is forwarded from the admin's browser to the station.
