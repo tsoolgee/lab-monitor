@@ -438,7 +438,7 @@ func watchdogLoop(ctx context.Context, st *core.Station, sid, shellPath string) 
 		if err != nil {
 			continue
 		}
-		alive := false
+		alive, replaced := false, false
 		for _, p := range ps {
 			if p.UserSID != sid {
 				continue
@@ -450,12 +450,13 @@ func watchdogLoop(ctx context.Context, st *core.Station, sid, shellPath string) 
 				// the pipe does not accept it, so it would refuse every login. The new one starts below.
 				proc.Kill(p.PID)
 				st.Log.Printf("watchdog: closed an outdated kiosk screen (%s)", p.Path)
+				replaced = true
 			}
 		}
 		if alive {
 			continue
 		}
-		if maint || time.Since(started) < 90*time.Second {
+		if maint || replaced || time.Since(started) < 90*time.Second {
 			// open for maintenance (F8 / panel), or the service has just started: the Shell stays hidden but must run, it
 			// holds the tray icon that brings the lock back. Not counted as a crash.
 			if err := (proc.WinLauncher{}).Launch(shellPath, sess); err != nil {
@@ -570,6 +571,16 @@ func (w *winScreen) Frame(maxW, q int) ([]byte, error) {
 		w.h = nil
 	}
 	return b, err
+}
+
+func (w *winScreen) LockInput(seconds int) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	h, err := w.helper()
+	if err != nil {
+		return err
+	}
+	return h.LockInput(seconds)
 }
 
 func (w *winScreen) Input(in screen.Input) error {

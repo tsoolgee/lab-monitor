@@ -17,6 +17,7 @@ type Op struct {
 	MaxW    int    `json:"max_w,omitempty"`   // frame: scale down to this width
 	Quality int    `json:"quality,omitempty"` // frame: JPEG quality
 	Input   *Input `json:"input,omitempty"`
+	Seconds int    `json:"seconds,omitempty"` // lock_input: how long (0 = unlock)
 }
 
 // Input is one remote-control event. Coordinates are 0..1 of the screen.

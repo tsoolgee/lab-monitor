@@ -15,6 +15,7 @@ import (
 // The Windows host implements it with the screen-helper process.
 type Screen interface {
 	Frame(maxW, quality int) ([]byte, error)
+	LockInput(seconds int) error // block the station's own mouse and keyboard (0 = unlock)
 	Input(in screen.Input) error
 }
 
@@ -158,4 +159,36 @@ func (s *Station) periodicShots(ctx context.Context, every time.Duration) {
 			s.screenshot("")
 		}
 	}
+}
+
+// MaxInputLock is the longest lock of the station's mouse and keyboard.
+const MaxInputLock = 4 * time.Hour
+
+// lockInput: the administrator locks (minutes > 0) or frees (0) the station's
+// own mouse and keyboard; remote control from the panel keeps working.
+func (s *Station) lockInput(params json.RawMessage) (bool, string) {
+	if s.Screen == nil {
+		return false, ErrNotImplemented.Error()
+	}
+	var p struct {
+		Minutes int `json:"minutes"`
+	}
+	if json.Unmarshal(params, &p) != nil || p.Minutes < 0 || time.Duration(p.Minutes)*time.Minute > MaxInputLock {
+		return false, "bad_params"
+	}
+	if err := s.Screen.LockInput(p.Minutes * 60); err != nil {
+		return false, "lock_failed"
+	}
+	s.mu.Lock()
+	if p.Minutes == 0 {
+		s.inputLockUntil = 0
+	} else {
+		s.inputLockUntil = s.Now().Add(time.Duration(p.Minutes) * time.Minute).Unix()
+	}
+	s.mu.Unlock()
+	s.changed()
+	if p.Minutes == 0 {
+		return true, "unlocked"
+	}
+	return true, "locked"
 }

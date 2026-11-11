@@ -122,6 +122,12 @@ def self_print_text(sheets: int, r: dict) -> str:
     return f"חויבו {paid:.2f} ₪ על {sheets} דפים.\nיתרה: {left:.2f} ₪"
 
 
+def input_lock_text(until: int) -> str:
+    """The mouse and keyboard were locked by the administrator."""
+    import time
+    return f"העכבר והמקלדת נעולים על ידי האחראי עד {time.strftime('%H:%M', time.localtime(until))}."
+
+
 def station_footer(state: dict | None) -> str:
     """ "עמדה PC-01 · גרסה 0.0.19" for the corner of the screen."""
     st = state or {}

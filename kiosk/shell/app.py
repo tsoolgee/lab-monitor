@@ -160,6 +160,10 @@ class Shell:
                 self.popup(state["message"])  # from the station itself (printing): no reply box
             else:
                 self.chat_message(state["message"])
+        locked_in = (state or {}).get("input_locked_until") or 0
+        if locked_in and locked_in != getattr(self, "input_lock_shown", 0):
+            self.popup(texts.input_lock_text(locked_in))  # closes by itself (the mouse is locked)
+        self.input_lock_shown = locked_in
         remote = bool(state and state.get("remote_active"))
         if remote and not getattr(self, "remote_shown", False):
             self.popup("האחראי מתחבר למסך הזה" + (" ושולט בו" if state.get("remote_level") == "control" else ""))

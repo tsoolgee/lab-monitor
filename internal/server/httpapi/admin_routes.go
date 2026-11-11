@@ -564,7 +564,7 @@ func knownCommand(t string) bool {
 	for _, c := range []string{protocol.CmdLockStation, protocol.CmdUnlockStation, protocol.CmdForceLogoff,
 		protocol.CmdRebootHost, protocol.CmdShutdownHost, protocol.CmdSyncPolicy, protocol.CmdUpdateAgent,
 		protocol.CmdEnterMaintenance, protocol.CmdExitMaintenance, protocol.CmdStartRemote, protocol.CmdStopRemote,
-		protocol.CmdScreenshot, protocol.CmdSendMessage, protocol.CmdCollectDiag, protocol.CmdRevokeCredentials, protocol.CmdRunScript} {
+		protocol.CmdScreenshot, protocol.CmdSendMessage, protocol.CmdCollectDiag, protocol.CmdRevokeCredentials, protocol.CmdRunScript, protocol.CmdLockInput} {
 		if c == t {
 			return true
 		}

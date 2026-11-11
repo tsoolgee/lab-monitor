@@ -228,3 +228,7 @@ def test_station_footer():
     assert texts.station_footer({"station_id": "PC-01", "version": "0.0.19"}) == "עמדה PC-01 · גרסה 0.0.19"
     assert texts.station_footer({"station_id": "PC-01"}) == "עמדה PC-01"
     assert texts.station_footer(None) == ""
+
+
+def test_input_lock_text():
+    assert texts.input_lock_text(1794297600).startswith("העכבר והמקלדת נעולים על ידי האחראי עד ")

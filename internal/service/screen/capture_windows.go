@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/image/draw"
@@ -231,6 +232,8 @@ func RunHelper(in io.Reader, out io.Writer) error {
 			if op.Input != nil {
 				Inject(*op.Input)
 			}
+		case "lock_input":
+			LockInput(time.Duration(op.Seconds) * time.Second)
 		}
 	}
 	return sc.Err()
@@ -320,6 +323,15 @@ func (h *Helper) Input(in Input) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	b, _ := json.Marshal(Op{Op: "input", Input: &in})
+	_, err := h.in.Write(append(b, '\n'))
+	return err
+}
+
+// LockInput asks the helper to block the physical mouse and keyboard (0 = unlock).
+func (h *Helper) LockInput(seconds int) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	b, _ := json.Marshal(Op{Op: "lock_input", Seconds: seconds})
 	_, err := h.in.Write(append(b, '\n'))
 	return err
 }

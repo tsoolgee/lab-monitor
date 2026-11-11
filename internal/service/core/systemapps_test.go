@@ -7,6 +7,7 @@ import (
 
 	"lab-monitor/internal/matcher"
 	"lab-monitor/internal/service/pipe"
+	"lab-monitor/internal/service/screen"
 )
 
 func TestExplorerFlags(t *testing.T) {
@@ -107,3 +108,37 @@ func TestAdminToolRules(t *testing.T) {
 		t.Fatalf("outside maintenance: %v %q", err, launched)
 	}
 }
+
+// Locking the station's mouse and keyboard: shown to the kiosk screen until the end, freed with 0.
+func TestLockInputCommand(t *testing.T) {
+	st := &Station{Now: time.Now}
+	st.Screen = lockScreen{}
+	if ok, _ := st.lockInput([]byte(`{"minutes":30}`)); !ok {
+		t.Fatal("lock failed")
+	}
+	st.mu.Lock()
+	sn := st.snapshotLocked()
+	st.mu.Unlock()
+	if sn.InputLocked < time.Now().Add(29*time.Minute).Unix() {
+		t.Fatalf("locked until %d", sn.InputLocked)
+	}
+	st.lockInput([]byte(`{"minutes":0}`))
+	st.mu.Lock()
+	sn = st.snapshotLocked()
+	st.mu.Unlock()
+	if sn.InputLocked != 0 {
+		t.Fatal("must be free")
+	}
+	if ok, _ := st.lockInput([]byte(`{"minutes":-1}`)); ok {
+		t.Fatal("negative minutes accepted")
+	}
+	if ok, _ := st.lockInput([]byte(`{"minutes":999}`)); ok {
+		t.Fatal("more than 4 hours accepted")
+	}
+}
+
+type lockScreen struct{}
+
+func (lockScreen) Frame(int, int) ([]byte, error) { return nil, nil }
+func (lockScreen) LockInput(int) error            { return nil }
+func (lockScreen) Input(screen.Input) error       { return nil }

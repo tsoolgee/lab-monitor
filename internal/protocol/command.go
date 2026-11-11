@@ -29,6 +29,8 @@ const (
 	CmdRunScript = "RunScript"
 	// CmdListDir: names in one station folder (the panel's folder picker for the file browser settings).
 	CmdListDir = "ListDir"
+	// CmdLockInput locks the station's own mouse and keyboard for minutes (0 = unlock).
+	CmdLockInput = "LockInput"
 )
 
 var knownCommands = map[string]bool{
@@ -36,7 +38,7 @@ var knownCommands = map[string]bool{
 	CmdShutdownHost: true, CmdSyncPolicy: true, CmdUpdateAgent: true, CmdEnterMaintenance: true,
 	CmdExitMaintenance: true, CmdStartRemote: true, CmdStopRemote: true, CmdScreenshot: true,
 	CmdSendMessage: true, CmdCollectDiag: true, CmdRevokeCredentials: true, CmdRunScript: true,
-	CmdListDir: true,
+	CmdListDir: true, CmdLockInput: true,
 }
 
 // Command is the signed payload of a server->station command (SEC-C3).

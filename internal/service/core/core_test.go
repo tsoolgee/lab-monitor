@@ -337,6 +337,7 @@ var tinyJPEG = []byte{0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, 'J', 'F', 'I', 'F', 0, 1,
 
 func (f *fakeScreen) Frame(int, int) ([]byte, error) { return tinyJPEG, nil }
 func (f *fakeScreen) Input(in screen.Input) error    { f.inputs <- in; return nil }
+func (f *fakeScreen) LockInput(int) error              { return nil }
 
 func TestScreenshotsAndRemote(t *testing.T) {
 	s, f, db := setup(t)

@@ -227,7 +227,7 @@ function connectEvents() {
 // ---------- labels ----------
 const ROLE = { SuperAdmin: "מנהל-על", Operator: "מפעיל", Support: "תמיכה", ReadOnly: "צפייה בלבד" };
 const STATUS = { Online: "מחובר", Degraded: "לא יציב", Offline: "מנותק", Provisioning: "ממתין לרישום", Maintenance: "תחזוקה", Quarantined: "בהסגר", Revoked: "בוטל" };
-const CMD = { LockStation: "נעילה", UnlockStation: "שחרור נעילה", ForceLogoff: "ניתוק משתמש", RebootHost: "הפעלה מחדש", ShutdownHost: "כיבוי",
+const CMD = { LockInput: "נעילת עכבר ומקלדת", LockStation: "נעילה", UnlockStation: "שחרור נעילה", ForceLogoff: "ניתוק משתמש", RebootHost: "הפעלה מחדש", ShutdownHost: "כיבוי",
   SyncPolicy: "סנכרון מדיניות", UpdateAgent: "עדכון", EnterMaintenance: "מצב תחזוקה", ExitMaintenance: "סיום תחזוקה", Screenshot: "צילום מסך",
   SendMessage: "הודעה", CollectDiagnostics: "איסוף אבחון", RunScript: "PowerShell", RevokeCredentials: "ביטול הרשאות", StartRemoteSession: "שליטה מרחוק", StopRemoteSession: "סיום שליטה" };
 const CMD_STATUS = { queued: "בתור", sent: "נשלח", ack: "התקבל", running: "בביצוע", success: "הצליח", failed: "נכשל", expired: "פג תוקף" };
@@ -396,6 +396,7 @@ $$("[data-cmd]").forEach(b => b.onclick = () => {
     loaders.overview();
   });
   if (type === "SendMessage") return dialog("הודעה לעמדות", [{ name: "text", label: "טקסט", required: true }], v => send({ text: v.text }), "שליחה");
+  if (type === "LockInput") return lockInputDialog(ids.length + " עמדות", m => send({ minutes: m }));
   if (type === "EnterMaintenance") return dialog("מצב תחזוקה", [{ name: "minutes", label: "למשך (דקות)", type: "number", value: 60, min: 1, required: true }], v => send({ minutes: +v.minutes }), "הפעלה");
   const danger = ["RebootHost", "ShutdownHost", "ForceLogoff"].includes(type);
   if (danger) return dialog(`${CMD[type]} — ${ids.length} עמדות`, [{ html: `<p>לבצע "${CMD[type]}" ב: ${esc(ids.join(", "))}?</p>` }], () => send(), CMD[type]);
@@ -483,6 +484,9 @@ async function startRemoteView(station, opt) {
       <button data-send>שליחה</button>
       ${[["Enter", 13], ["⌫", 8], ["Tab", 9], ["Esc", 27], ["←", 37], ["→", 39], ["↑", 38], ["↓", 40], ["Del", 46]].map(k => `<button class="key" data-vk="${k[1]}">${k[0]}</button>`).join("")}
       <span class="muted small">או: לחיצה על התמונה ואז הקלדה ישירה</span>
+      <span class="spacer"></span>
+      <button data-lockin title="מי שיושב בעמדה לא יוכל להשתמש בעכבר ובמקלדת. אתה ממשיך לשלוט מכאן">🔒 נעילת העכבר והמקלדת בעמדה</button>
+      <button data-unlockin>🔓 שחרור</button>
     </div>` : ""}</dialog>`);
   document.body.append(dlg);
   const img = $("img", dlg), status = $("[data-status]", dlg);
@@ -547,6 +551,13 @@ async function startRemoteView(station, opt) {
     $("[data-send]", dlg).onclick = () => { sendText(); box.focus(); };
     $$("[data-vk]", dlg).forEach(b => b.onclick = () => { const vk = +b.dataset.vk; send({ type: "key_down", vk }); send({ type: "key_up", vk }); });
   }
+  const lockBtn = $("[data-lockin]", dlg), unlockBtn = $("[data-unlockin]", dlg);
+  const lockCmd = minutes => api("POST", "commands", { station_ids: [station], type: "LockInput", params: { minutes } }).then(res => {
+    if (res[0] && res[0].error) { toast("לא נשלח", true); return; }
+    toast(minutes ? `העכבר והמקלדת בעמדה נעולים ל-${minutes} דקות` : "העכבר והמקלדת בעמדה שוחררו");
+  });
+  if (lockBtn) lockBtn.onclick = () => lockInputDialog(station, lockCmd);
+  if (unlockBtn) unlockBtn.onclick = () => lockCmd(0);
   const close = () => { closed = true; try { ws.close(); } catch { } api("POST", `remote/${r.remote_id}/stop`).catch(() => { }); if (last) URL.revokeObjectURL(last); dlg.remove(); };
   $("[data-close]", dlg).onclick = close;
   dlg.addEventListener("cancel", e => { e.preventDefault(); close(); });
@@ -1296,3 +1307,12 @@ $("#btn-theme").onclick = () => {
   try { localStorage.setItem("theme", theme); } catch { }
   applyTheme(theme);
 };
+
+// lock the station's own mouse and keyboard for a while (remote control keeps working)
+function lockInputDialog(what, send) {
+  dialog(`נעילת עכבר ומקלדת — ${what}`, [
+    { name: "minutes", label: "לכמה זמן?", type: "select", value: "15",
+      options: [["5", "5 דקות"], ["15", "רבע שעה"], ["30", "חצי שעה"], ["60", "שעה"], ["120", "שעתיים"], ["240", "4 שעות"]] },
+    { html: `<p class="muted small">מי שיושב בעמדה לא יוכל להזיז את העכבר או להקליד, ויראה הודעה על כך. אתה ממשיך לשלוט מ"מסך חי". בסוף הזמן זה משתחרר לבד, ואפשר לשחרר קודם.</p>` }],
+    v => send(+v.minutes), "נעילה");
+}
