@@ -165,7 +165,7 @@ func Run(ctx context.Context, cfg Config) error {
 		w.Write(id.CA.CertPEM())
 	})
 	if cfg.Panel != nil {
-		mux.Handle("GET /", http.FileServerFS(cfg.Panel))
+		mux.Handle("GET /", PanelHandler(cfg.Panel, Version))
 	}
 
 	srv := &http.Server{
@@ -236,7 +236,7 @@ func Run(ctx context.Context, cfg Config) error {
 		devMux := http.NewServeMux()
 		devAdm.AdminRoutes(devMux)
 		if cfg.Panel != nil {
-			devMux.Handle("GET /", http.FileServerFS(cfg.Panel))
+			devMux.Handle("GET /", PanelHandler(cfg.Panel, Version))
 		}
 		dev := &http.Server{Addr: cfg.DevHTTP, Handler: securityHeaders(devMux), ReadHeaderTimeout: 10 * time.Second}
 		go func() {
