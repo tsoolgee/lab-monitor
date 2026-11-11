@@ -99,3 +99,12 @@ dialog.chat .chat-send input { flex: 1; }
 fieldset.hours .hgrid { border-collapse: collapse; margin: 6px 0; }
 fieldset.hours .hgrid td, fieldset.hours .hgrid th { padding: 2px 6px; text-align: right; font-weight: normal; }
 fieldset.hours .hgrid input[type=time] { width: 7.5em; }
+dialog.activity { width: min(900px, calc(100vw - 24px)); }
+dialog.activity .toolbar select { margin-inline-start: 8px; }
+dialog.activity .activity-list { max-height: 65vh; overflow-y: auto; }
+dialog.activity table { width: 100%; border-collapse: collapse; }
+dialog.activity td { padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+dialog.activity td.t { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; width: 1%; }
+dialog.activity tr.day td { background: var(--bg); font-weight: 600; padding-top: 10px; }
+dialog.activity tr.k-app_blocked td, dialog.activity tr.k-security td { color: var(--danger, #c0392b); }
+.st-name { font: inherit; font-weight: 700; padding: 0; }

@@ -52,6 +52,7 @@ func (a *Admin) AdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+p+"commands", a.authed(PermCommands, a.sendCommands))
 	mux.HandleFunc("GET "+p+"commands", a.authed(PermView, a.listCommands))
 	mux.HandleFunc("GET "+p+"stations/{id}/chat", a.authed(PermView, a.stationChat))
+	mux.HandleFunc("GET "+p+"stations/{id}/timeline", a.authed(PermView, a.stationTimeline))
 
 	mux.HandleFunc("GET "+p+"users", a.authed(PermView, a.listUsers))
 	mux.HandleFunc("POST "+p+"users", a.authed(PermUsers, a.createUser))
@@ -416,6 +417,17 @@ type commandReq struct {
 	TTLSec     int64           `json:"ttl_sec,omitempty"`
 }
 
+// stationTimeline: everything that happened on a station (?days=1..90, default 7).
+func (a *Admin) stationTimeline(w http.ResponseWriter, r *http.Request, s *Session) {
+	days, _ := strconv.Atoi(r.URL.Query().Get("days"))
+	if days <= 0 || days > 90 {
+		days = 7
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		return t.StationTimeline(r.PathValue("id"), t.Now()-int64(days)*86400, 1000)
+	})
+}
+
 // stationChat: the message thread with one station (admin messages + user replies).
 func (a *Admin) stationChat(w http.ResponseWriter, r *http.Request, s *Session) {
 	a.tx(w, r, func(t *store.Tx) (any, error) { return t.ListChat(r.PathValue("id"), 200) })
@@ -725,9 +737,21 @@ func (a *Admin) userLedger(w http.ResponseWriter, r *http.Request, s *Session) {
 		return
 	}
 	a.tx(w, r, func(t *store.Tx) (any, error) {
-		l, err := t.LedgerForUser(id, 500)
+		all, err := t.LedgerForUser(id, 2000)
 		if err != nil {
 			return nil, err
+		}
+		// the per-minute billing ticks are not shown: the sessions list has each
+		// session's time and cost. Printing (usage with a note) stays.
+		l := []store.LedgerEntry{}
+		for _, e := range all {
+			if e.Reason == store.ReasonUsage && (e.Note == "" || e.Note == "offline") {
+				continue
+			}
+			l = append(l, e)
+			if len(l) == 300 {
+				break
+			}
 		}
 		ss, err := t.RecentSessions(id, 100)
 		return map[string]any{"ledger": l, "sessions": ss}, err

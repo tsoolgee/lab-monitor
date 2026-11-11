@@ -295,15 +295,16 @@ loaders.overview = async () => {
     const s = sessByStation[st.StationID];
     const el = h(`<div class="st ${esc(st.Status)} ${state.selected.has(st.StationID) ? "sel" : ""}">
       <input type="checkbox" ${state.selected.has(st.StationID) ? "checked" : ""} aria-label="בחירה">
-      <div class="id">${esc(st.StationID)}</div>
+      <div class="id"><button class="link st-name" data-act title="פעילות העמדה">${esc(st.StationID)}</button></div>
       <div class="meta">${esc(st.DisplayName && st.DisplayName !== st.StationID ? st.DisplayName : "")} ${st.GroupName ? "· " + esc(st.GroupName) : ""}</div>
       <div><span class="pill ${esc(st.Status)}">${STATUS[st.Status] || esc(st.Status)}</span> <span class="meta" data-hb="${st.LastHeartbeat || 0}">${ago(st.LastHeartbeat)}</span></div>
       <div class="user">${s ? `👤 ${esc(userName(s.UserID))} <span class="meta">${s.State === "lobby" ? "באזור האישי" : fmtDur(s.SecondsUsed)}</span>` : `<span class="meta">פנויה</span>`}</div>
-      <div class="st-actions"><button class="link" data-hist>חיבורים</button><button class="link" data-shots>צילומים</button><button class="link" data-chat>צ'אט</button>${can("remote_view") && st.connected ? `<button class="link" data-remote>מסך חי</button>` : ""}</div>
+      <div class="st-actions"><button class="link" data-hist>פעילות</button><button class="link" data-shots>צילומים</button><button class="link" data-chat>צ'אט</button>${can("remote_view") && st.connected ? `<button class="link" data-remote>מסך חי</button>` : ""}</div>
     </div>`);
     el.onclick = () => { toggleSel(st.StationID); loaders.overview(); };
     const sb = $("[data-shots]", el); if (sb) sb.onclick = e => { e.stopPropagation(); showShots(st.StationID); };
-    $("[data-hist]", el).onclick = e => { e.stopPropagation(); showStationHistory(st.StationID); };
+    $("[data-hist]", el).onclick = e => { e.stopPropagation(); showActivity(st.StationID); };
+    $("[data-act]", el).onclick = e => { e.stopPropagation(); showActivity(st.StationID); };
     const rb = $("[data-remote]", el); if (rb) rb.onclick = e => { e.stopPropagation(); openRemote(st.StationID); };
     $("[data-chat]", el).onclick = e => { e.stopPropagation(); openChat(st.StationID); };
     grid.append(el);
@@ -595,9 +596,11 @@ async function history_(id) {
   const ledger = table([["זמן", e => fmtTime(e.CreatedAt)], ["סוג", e => ({ topup: "טעינה", usage: "שימוש", refund: "החזר", adjust: "תיקון", import: "ייבוא" }[e.Reason] || esc(e.Reason))],
     ["זמן", e => e.DeltaTime ? (e.DeltaTime > 0 ? "+" : "−") + fmtDur(Math.abs(e.DeltaTime)) : ""], ["קרדיט", e => e.DeltaAgorot ? fmtMoney(e.DeltaAgorot) : ""], ["הערה", e => esc(e.Note)]],
     (d.ledger || []).slice(0, 50), "אין תנועות");
-  const sess = table([["עמדה", s => esc(s.StationID)], ["התחיל", s => fmtTime(s.StartedAt)], ["זמן", s => fmtDur(s.SecondsUsed)], ["סיום", s => END[s.EndReason] || esc(s.EndReason || "פתוח")]],
-    (d.sessions || []).slice(0, 30), "אין סשנים");
-  dialog(`היסטוריה — ${u.display_name}`, [{ html: `<h4>תנועות</h4>${ledger}<h4>סשנים</h4>${sess}` }], async () => { }, "סגירה");
+  const sess = table([["נכנס", s => fmtTime(s.StartedAt)], ["יצא", s => s.EndedAt ? fmtTime(s.EndedAt) : '<span class="pill success">עדיין בפנים</span>'],
+    ["עמדה", s => esc(s.StationID)], ["זמן", s => fmtDur(s.SecondsUsed)], ["עלות", s => s.CostAgorot ? fmtMoney(s.CostAgorot) : ""],
+    ["איך יצא", s => s.EndedAt ? (END[s.EndReason] || esc(s.EndReason)) : ""]],
+    (d.sessions || []).slice(0, 50), "אין שימושים");
+  dialog(`היסטוריה — ${u.display_name}`, [{ html: `<h4>שימושים — מתי נכנס ומתי יצא</h4>${sess}<h4>טעינות, החזרים והדפסות</h4>${ledger}` }], async () => { }, "סגירה");
 }
 $("#btn-add-group").onclick = async () => {
   const pols = await api("GET", "policies") || [];

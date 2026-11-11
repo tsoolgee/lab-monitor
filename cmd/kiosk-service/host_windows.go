@@ -188,6 +188,7 @@ func startHost(ctx context.Context, st *core.Station, cfg core.Config) error {
 func enforceLoop(ctx context.Context, st *core.Station, sid, installDir string) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
+	var running proc.RunTracker // programs started / closed, for the station's activity log
 	for {
 		select {
 		case <-ctx.Done():
@@ -207,9 +208,6 @@ func enforceLoop(ctx context.Context, st *core.Station, sid, installDir string) 
 			profile = matcher.AppProfile{EnforceBlock: true, Apps: st.SystemRules()}
 			on = true
 		}
-		if !on {
-			continue
-		}
 		wantHash := false
 		for _, r := range profile.Apps {
 			if r.Kind == matcher.KindHash || r.SHA256 != "" {
@@ -220,10 +218,27 @@ func enforceLoop(ctx context.Context, st *core.Station, sid, installDir string) 
 		if err != nil {
 			continue
 		}
-		for _, v := range proc.Scan(proc.ScanInput{Procs: ps, KioskSID: sid, Profile: profile, InstallDir: installDir, Paused: sn.Maintenance}) {
-			if proc.Kill(v.Proc.PID) == nil {
-				st.ReportEvent("app", "info", map[string]any{"app_name": filepath.Base(v.Proc.Path), "path": v.Proc.Path, "decision": "blocked", "reason": v.Reason})
+		killed := map[uint32]bool{}
+		if on {
+			for _, v := range proc.Scan(proc.ScanInput{Procs: ps, KioskSID: sid, Profile: profile, InstallDir: installDir, Paused: sn.Maintenance}) {
+				if proc.Kill(v.Proc.PID) == nil {
+					killed[v.Proc.PID] = true
+					st.ReportEvent("app", "info", map[string]any{"app_name": filepath.Base(v.Proc.Path), "path": v.Proc.Path, "decision": "blocked", "reason": v.Reason})
+				}
 			}
+		}
+		var progs []string
+		for _, p := range ps {
+			if p.UserSID == sid && !killed[p.PID] && proc.IsProgram(p.Path, installDir) {
+				progs = append(progs, p.Path)
+			}
+		}
+		for _, c := range running.Update(progs, time.Now().Unix()) {
+			ev := map[string]any{"app_name": c.Name, "path": c.Path, "decision": "started"}
+			if !c.Started {
+				ev["decision"], ev["seconds"] = "ended", c.Seconds
+			}
+			st.ReportEvent("app", "info", ev)
 		}
 	}
 }

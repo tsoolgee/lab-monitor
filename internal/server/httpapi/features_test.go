@@ -117,10 +117,33 @@ func TestSitesReportsAlertsServer(t *testing.T) {
 		t.Fatalf("chat: %s", raw)
 	}
 
+	// ---- the station's activity log: logins, programs, commands, chat, in time order ----
+	a.st.WithTx(ctx, func(x *store.Tx) error {
+		x.AddAppEvent(store.AppEvent{StationID: "PC-01", UserID: uid, AppName: "WINWORD", Path: `C:\x\WINWORD.EXE`, Decision: "started"})
+		x.AddAppEvent(store.AppEvent{StationID: "PC-01", UserID: uid, AppName: "WINWORD", Path: `C:\x\WINWORD.EXE`, Decision: "ended", Reason: "60"})
+		return x.AddSecurityEvent("PC-01", "kiosk_exit", "warning", "{}")
+	})
+	_, _, raw = a.call("GET", "/api/v1/admin/stations/PC-01/timeline?days=1", nil)
+	var tl []store.TimelineItem
+	json.Unmarshal(raw, &tl)
+	kinds := map[string]bool{}
+	for i, it := range tl {
+		kinds[it.Kind] = true
+		if i > 0 && it.TS > tl[i-1].TS {
+			t.Fatal("timeline not newest first")
+		}
+	}
+	for _, k := range []string{"login", "app_start", "app_end", "security", "command", "chat_admin", "chat_user"} {
+		if !kinds[k] {
+			t.Fatalf("timeline misses %s: %s", k, raw)
+		}
+	}
+
 	// ---- groups: programs for the whole group; temporary grants end by themselves ----
 	_, gm, _ := a.call("POST", "/api/v1/admin/groups", map[string]any{"name": "כיתה ב"})
 	gid := int64(gm["id"].(float64))
-	_, am, _ := a.call("POST", "/api/v1/admin/apps", map[string]any{"name": "Word", "path": `C:\Program Files\Microsoft Officeoot\Office16\WINWORD.EXE`})
+	_, am, _ := a.call("POST", "/api/v1/admin/apps", map[string]any{"name": "Word", "path": `C:\Program Files\Microsoft Office
+oot\Office16\WINWORD.EXE`})
 	word := int64(am["id"].(float64))
 	if code, _, raw := a.call("PUT", "/api/v1/admin/groups/"+strconvI(gid)+"/apps", map[string]any{"app_ids": []int64{word}}); code != 200 {
 		t.Fatalf("group apps: %d %s", code, raw)

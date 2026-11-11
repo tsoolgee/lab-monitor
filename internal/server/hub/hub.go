@@ -774,8 +774,12 @@ func (h *Hub) event(c *conn, b protocol.EventBody) error {
 		str := func(k string) string { s, _ := b.Data[k].(string); return s }
 		switch b.Kind {
 		case "app":
+			reason := str("reason")
+			if n, ok := b.Data["seconds"].(float64); ok && str("decision") == "ended" {
+				reason = fmt.Sprintf("%d", int64(n)) // how long the program ran
+			}
 			return t.AddAppEvent(store.AppEvent{StationID: c.stationID, UserID: b.UserID, AppName: str("app_name"),
-				Path: str("path"), Decision: str("decision"), Reason: str("reason")})
+				Path: str("path"), Decision: str("decision"), Reason: reason})
 		case "chat":
 			// the user answered a message from the kiosk screen
 			text := str("text")
