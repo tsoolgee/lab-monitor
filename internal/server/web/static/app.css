@@ -23,6 +23,10 @@ input, select, textarea { background: var(--panel); border: 1px solid var(--line
 textarea { width: 100%; min-height: 260px; font-family: Consolas, monospace; font-size: 13px; }
 label { display: block; margin: 8px 0; } label > input, label > select, label > textarea { display: block; width: 100%; margin-top: 4px; }
 label.check { display: inline-flex; gap: 6px; align-items: center; margin: 0; } label.check > input { width: auto; margin: 0; }
+.dlprog { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.dlprog .dlbar { height: 10px; margin: 8px 0 4px; border-radius: 5px; background: rgba(127,127,127,.2); overflow: hidden; }
+.dlprog .dlbar span { display: block; height: 100%; background: var(--accent); transition: width .6s; }
+.dlprog.failed { border-color: var(--danger); }
 .muted { color: var(--muted); } .small { font-size: 13px; } .error { color: var(--danger); min-height: 1.2em; margin: 6px 0; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; box-shadow: var(--shadow); }
 .narrow { width: min(380px, calc(100vw - 32px)); }

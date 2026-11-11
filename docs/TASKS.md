@@ -245,3 +245,10 @@
   - כבוי כברירת מחדל: מפעילים במתג `remote_scripts`, והעמדה בודקת שהמתג פעיל גם במדיניות החתומה שלה.
   - הרשאה `run_script` למנהל-על בלבד.
   - הסקריפט המלא נשמר ביומן, הפלט חוזר כתוצאת הפקודה, ובלוח לוחצים על התוצאה כדי לראות אותה במלואה.
+
+## Time end / closing warnings (v0.0.8)
+- The session locks when the balance or a quota runs out, or at the closing time (opening hours). Warnings at 5, 2 and 1 minutes; the text says which: "your time ends" or "the station closes (opening hours)".
+- The server sends `closing` in every login/tick answer; a session ended by the hours is recorded as `closing_hours` (history: "שעות סגירה").
+
+## Server download progress (v0.0.8)
+- "Download to server" runs in the background in the server (not tied to the browser request). GET /api/v1/admin/updates/progress gives the stage, bytes and total. The panel shows a progress bar on load as well, so a refresh or another computer sees the same download; one download at a time (also the automatic one).

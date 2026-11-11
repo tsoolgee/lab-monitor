@@ -22,6 +22,7 @@ const (
 	EndPolicyViolation = "policy_violation"
 	EndLobbyTimeout    = "lobby_timeout" // sat too long in the personal area
 	EndReplaced        = "replaced"      // user logged in elsewhere with concurrent_policy=takeover
+	EndClosingHours    = "closing_hours" // the opening hours ended (balance was left)
 )
 
 // Session is one row of sessions.

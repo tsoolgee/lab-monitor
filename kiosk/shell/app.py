@@ -176,8 +176,8 @@ class Shell:
             self.time_var.set(texts.fmt_remaining(rem))
             t = texts.warning_for(rem, self.warned)
             if t:
-                self.warned.update(x for x in (60, 300) if rem <= x)
-                self.popup(f"נשארו פחות מ-{t // 60} דקות")
+                self.warned.update(x for x in texts.WARN_AT if rem <= x)
+                self.popup(texts.warning_text(t, bool(s.get("closing"))))
         self.root.after(1000, self._tick)
 
     # ---------- screens ----------

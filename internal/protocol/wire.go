@@ -220,6 +220,7 @@ type WelcomeBody struct {
 type TickBody struct {
 	SessionID  string `json:"session_id"`
 	AllowedSec int64  `json:"allowed_sec"`
+	Closing    bool   `json:"closing,omitempty"` // the limit is the closing time
 	Ended      bool   `json:"ended"`
 	EndReason  string `json:"end_reason,omitempty"`
 }

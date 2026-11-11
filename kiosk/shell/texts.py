@@ -30,6 +30,7 @@ ERRORS = {
 
 END_REASONS = {
     "time_expired": "הזמן נגמר",
+    "closing_hours": "העמדה נסגרה לפי שעות הפעילות",
     "admin_forced": "הסשן נסגר על ידי האחראי",
     "station_offline": "החיבור לשרת אבד והסשן נסגר",
     "logout": "",
@@ -97,12 +98,23 @@ def screen_for(state: dict | None) -> str:
     return "bar"
 
 
+WARN_AT = (60, 120, 300)  # seconds before the end: 1, 2 and 5 minutes
+
+
 def warning_for(remaining: int, already: set[int]) -> int | None:
-    """Return a threshold (300/60 seconds) to warn about once, else None."""
-    for t in (60, 300):
+    """Return a threshold (300/120/60 seconds) to warn about once, else None."""
+    for t in WARN_AT:
         if remaining <= t and t not in already:
             return t
     return None
+
+
+def warning_text(threshold: int, closing: bool) -> str:
+    """The warning before the station locks: closing time or the user's own time."""
+    when = "בעוד דקה" if threshold <= 60 else f"בעוד {threshold // 60} דקות"
+    if closing:
+        return f"העמדה נסגרת {when} (שעות הפעילות).\nשמרו את העבודה."
+    return f"הזמן שלכם נגמר {when} והעמדה תינעל.\nשמרו את העבודה."
 
 
 def concurrent_question(detail: dict) -> tuple[str, bool]:

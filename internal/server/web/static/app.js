@@ -225,7 +225,7 @@ const CMD = { LockStation: "נעילה", UnlockStation: "שחרור נעילה",
   SyncPolicy: "סנכרון מדיניות", UpdateAgent: "עדכון", EnterMaintenance: "מצב תחזוקה", ExitMaintenance: "סיום תחזוקה", Screenshot: "צילום מסך",
   SendMessage: "הודעה", CollectDiagnostics: "איסוף אבחון", RunScript: "PowerShell", RevokeCredentials: "ביטול הרשאות", StartRemoteSession: "שליטה מרחוק", StopRemoteSession: "סיום שליטה" };
 const CMD_STATUS = { queued: "בתור", sent: "נשלח", ack: "התקבל", running: "בביצוע", success: "הצליח", failed: "נכשל", expired: "פג תוקף" };
-const END = { logout: "יציאה", time_expired: "נגמר הזמן", admin_forced: "נותק ע\"י מנהל", station_offline: "העמדה התנתקה", crash: "קריסה", policy_violation: "הפרת מדיניות", replaced: "התחבר בעמדה אחרת" };
+const END = { logout: "יציאה", time_expired: "נגמר הזמן", closing_hours: "שעות סגירה", admin_forced: "נותק ע\"י מנהל", station_offline: "העמדה התנתקה", crash: "קריסה", policy_violation: "הפרת מדיניות", replaced: "התחבר בעמדה אחרת" };
 const ALERT = { network_loss_reboot: "העמדה אותחלה כי לא היה חיבור לשרת", station_reenrolled: "העמדה הותקנה מחדש", secure_boot_off: "Secure Boot כבוי — אפשר לאתחל מערכת אחרת", secure_boot_unknown: "לא ידוע אם Secure Boot פעיל", boot_hardening_failed: "חסימת סביבת השחזור נכשלה",
   kiosk_exit: "יציאה מהקיוסק (F8)", exit_failed: "ניסיון יציאה עם סיסמה שגויה", shell_down: "ה-Shell נסגר", quarantine: "העמדה הועברה להסגר",
   policy_rejected: "מדיניות נדחתה", command_rejected: "פקודה נדחתה", update_hash_mismatch: "עדכון עם hash שגוי", integrity: "בדיקת שלמות נכשלה", heartbeat_replay: "דופק כפול/ישן", clock_drift: "שעון לא מסונכרן", exit_password_changed_locally: "סיסמת יציאה שונתה בעמדה",
@@ -901,7 +901,42 @@ loaders.updates = async () => {
   $$("[data-srvupd]").forEach(b => b.onclick = () => dialog(`עדכון השרת לגרסה ${b.dataset.srvupd}`,
     [{ html: "<p>השרת יופעל מחדש. הלוח יתנתק לכמה שניות.</p>" }],
     async () => { await api("POST", "updates/server", { version: b.dataset.srvupd }); toast("השרת מתעדכן ועולה מחדש…"); setTimeout(() => location.reload(), 8000); }, "עדכון"));
+  pollUpdProgress();
 };
+// The download runs in the server: after a refresh, or from another computer,
+// the panel shows the same download and how far it got.
+const DL_STAGE = { list: "מתחבר ל-GitHub", station: "מוריד את חבילת העמדות", server: "מוריד את קובץ השרת", verify: "בודק את הקבצים" };
+let updPoll = null, updWatching = false;
+async function pollUpdProgress() {
+  clearTimeout(updPoll);
+  let p;
+  try { p = await api("GET", "updates/progress"); } catch { return; }
+  const el = $("#upd-progress");
+  if (!el) return;
+  const mb = b => (b / 1048576).toFixed(1);
+  $$("[data-dl]").forEach(b => { b.disabled = p.running; if (p.running && b.dataset.dl === p.version) b.textContent = "מוריד…"; });
+  if (p.running) {
+    updWatching = true;
+    const pct = p.total > 0 ? Math.min(100, Math.floor(p.done * 100 / p.total)) : 0;
+    el.innerHTML = `<div class="dlprog"><div>מוריד לשרת את גרסה <b class="ltr">${esc(p.version)}</b> — ${esc(DL_STAGE[p.stage] || "")}${p.total > 0 ? ` <b>${pct}%</b>` : ""}</div>
+      <div class="dlbar"><span style="width:${pct}%"></span></div>
+      <div class="muted small">${p.total > 0 ? `${mb(p.done)} מתוך ${mb(p.total)} MB` : `${mb(p.done)} MB`} · ההורדה נמשכת גם אם סוגרים או מרעננים את הדף</div></div>`;
+    updPoll = setTimeout(pollUpdProgress, 1000);
+    return;
+  }
+  const recent = p.finished && Date.now() / 1000 - p.finished < 600;
+  if (p.stage === "failed" && recent) {
+    el.innerHTML = `<div class="dlprog failed">ההורדה של גרסה <b class="ltr">${esc(p.version)}</b> נכשלה<div class="muted small ltr">${esc(p.error || "")}</div></div>`;
+  } else {
+    el.innerHTML = "";
+  }
+  $$("[data-dl]").forEach(b => { b.disabled = false; b.textContent = "הורדה לשרת"; });
+  if (updWatching) {
+    updWatching = false;
+    if (p.stage === "done") { toast(`גרסה ${p.version} הורדה ונבדקה`); loaders.updates(); }
+    else toast("ההורדה נכשלה", true);
+  }
+}
 $("#upd-token-form").onsubmit = ev => {
   ev.preventDefault();
   const f = ev.target;
@@ -911,12 +946,13 @@ $("#btn-upd-check").onclick = () => run(async () => {
   const rels = await api("POST", "updates/check");
   $("#upd-releases").innerHTML = table([["גרסה", r => `<b class="ltr">${esc(r.version)}</b>`], ["פורסמה", r => esc((r.published || "").slice(0, 10))],
     ["", r => `<button class="link" data-dl="${esc(r.version)}">הורדה לשרת</button>`]], rels, "אין גרסאות");
-  $$("[data-dl]").forEach(b => b.onclick = () => run(async () => { b.disabled = true; b.textContent = "מוריד…"; await api("POST", "updates/download", { version: b.dataset.dl }); }, "הורד ונבדק").then(loaders.updates).catch(() => { b.disabled = false; b.textContent = "הורדה לשרת"; }));
+  $$("[data-dl]").forEach(b => b.onclick = () => run(async () => { b.disabled = true; b.textContent = "מוריד…"; await api("POST", "updates/download", { version: b.dataset.dl }); updWatching = true; }).then(pollUpdProgress).catch(() => pollUpdProgress()));
+  pollUpdProgress(); // a download already running: its buttons stay disabled
 });
 Object.assign(ERRORS, { scripts_disabled: "הרצת PowerShell כבויה בהגדרות", bad_script: "הסקריפט ריק או ארוך מדי" });
 Object.assign(ERRORS, { bad_server: "כתובת שרת לא תקינה (למשל 192.168.1.10:8443)", bad_ip: "IP לא תקין", bad_prefix: "קידומת לא תקינה (אותיות באנגלית, ספרות, - ו-_)" });
 Object.assign(ERRORS, { bad_app_path: "נתיב לא תקין: צריך נתיב מלא לקובץ EXE בתוך Program Files או Windows" });
-Object.assign(ERRORS, { github_error: "החיבור ל-GitHub נכשל (טוקן?)", download_failed: "ההורדה או הבדיקה נכשלו", not_downloaded: "הגרסה לא הורדה לשרת", bad_version: "גרסה לא תקינה" });
+Object.assign(ERRORS, { github_error: "החיבור ל-GitHub נכשל (טוקן?)", download_failed: "ההורדה או הבדיקה נכשלו", download_running: "כבר יש הורדה שרצה עכשיו", not_downloaded: "הגרסה לא הורדה לשרת", bad_version: "גרסה לא תקינה" });
 
 // ---------- websites ----------
 loaders.sites = async () => {

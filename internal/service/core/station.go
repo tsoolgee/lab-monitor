@@ -62,6 +62,7 @@ type Session struct {
 	Lobby       bool   `json:"lobby"`
 	AllowedSec  int64  `json:"allowed_sec"` // from the last server tick
 	AllowedAt   int64  `json:"allowed_at"`  // unix time of that tick
+	Closing     bool   `json:"closing,omitempty"` // the end is the closing time (the Shell's warning text)
 	OfflineFrom int64  `json:"offline_from,omitempty"`
 }
 
@@ -431,6 +432,7 @@ type LoginResult struct {
 	DisplayName string          `json:"display_name"`
 	Lobby       bool            `json:"lobby"`
 	AllowedSec  int64           `json:"allowed_sec"`
+	Closing     bool            `json:"closing,omitempty"`
 	TimeSec     int64           `json:"time_sec"`
 	CreditAg    int64           `json:"credit_agorot"`
 	Quotas      json.RawMessage `json:"quotas,omitempty"`
@@ -463,7 +465,7 @@ func (s *Station) Login(ctx context.Context, nationalID, password string, force 
 	s.mu.Lock()
 	s.message, s.messageLocal = "", false // a new user starts without old messages
 	s.p.Session = &Session{ID: r.SessionID, UserID: r.UserID, DisplayName: r.DisplayName, Lobby: r.Lobby,
-		AllowedSec: r.AllowedSec, AllowedAt: s.Now().Unix()}
+		AllowedSec: r.AllowedSec, AllowedAt: s.Now().Unix(), Closing: r.Closing}
 	s.saveLocked()
 	s.mu.Unlock()
 	s.changed()
@@ -571,6 +573,7 @@ func (s *Station) applyTick(t protocol.TickBody) {
 	}
 	if t.AllowedSec >= 0 {
 		sess.AllowedSec, sess.AllowedAt = t.AllowedSec, s.Now().Unix()
+		sess.Closing = t.Closing
 	}
 	s.saveLocked()
 	s.mu.Unlock()
@@ -609,6 +612,9 @@ func (s *Station) Tick() {
 		end = "station_offline" // LOCK: never keep a session without the server
 	case !sess.Lobby && sess.Remaining(now.Unix()) <= 0:
 		end = "time_expired"
+		if sess.Closing {
+			end = "closing_hours"
+		}
 	}
 	if offline && sess.OfflineFrom == 0 {
 		// usage is counted from the last moment the server saw us

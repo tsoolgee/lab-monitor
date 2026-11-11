@@ -94,15 +94,15 @@ func TestOpeningHours(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.AllowedSec != 1800 {
-		t.Fatalf("allowed %d, want 30 minutes until closing", r.AllowedSec)
+	if r.AllowedSec != 1800 || !r.Closing {
+		t.Fatalf("allowed %d closing %v, want 30 minutes until closing", r.AllowedSec, r.Closing)
 	}
 	v.e.Enter(ctx, r.SessionID, "LAB-01")
 	var tr TickResult
 	for i := 0; i < 181 && !tr.Ended; i++ {
 		tr = v.tick(r.SessionID, "LAB-01", 10)
 	}
-	if !tr.Ended {
+	if !tr.Ended || tr.EndReason != store.EndClosingHours {
 		t.Fatalf("closing time must end the session: %+v", tr)
 	}
 	if _, err := v.login("LAB-02"); !errors.Is(err, ErrOutsideHours) {

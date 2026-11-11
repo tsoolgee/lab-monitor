@@ -104,7 +104,16 @@ def test_warnings_once():
     assert texts.warning_for(290, seen) == 300
     seen.add(300)
     assert texts.warning_for(200, seen) is None
+    assert texts.warning_for(119, seen) == 120
+    seen.add(120)
     assert texts.warning_for(59, seen) == 60
+
+
+def test_warning_texts():
+    assert "בעוד 5 דקות" in texts.warning_text(300, False)
+    assert "בעוד 2 דקות" in texts.warning_text(120, False)
+    assert "בעוד דקה" in texts.warning_text(60, True) and "שעות הפעילות" in texts.warning_text(60, True)
+    assert texts.END_REASONS["closing_hours"]
 
 
 def test_concurrent_detail_and_text():

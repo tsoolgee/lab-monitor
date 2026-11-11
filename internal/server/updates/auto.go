@@ -79,7 +79,12 @@ func (s Store) CheckAndDownload(ctx context.Context, c *Client) (string, error) 
 			return "", nil
 		}
 	}
-	if _, err := s.Download(ctx, c, newest); err != nil {
+	if !TryStart(newest) { // a download from the panel is running
+		return "", nil
+	}
+	_, err = s.Download(ctx, c, newest)
+	Finish(err) // the panel shows the automatic download as well
+	if err != nil {
 		return "", err
 	}
 	return newest, nil

@@ -264,6 +264,19 @@ func allowanceX(t *store.Tx, c cfg, u store.User, now int64, withHours bool) (in
 	return left, qs, nil
 }
 
+// closingFirst: the opening hours (not the balance or a quota) set this
+// allowance, so the station warns "closing in N minutes" rather than "your time".
+func closingFirst(t *store.Tx, c cfg, u store.User, now, left int64) bool {
+	if left >= Unlimited {
+		return false
+	}
+	l, err := effLimits(t, c, u)
+	if err != nil {
+		return false
+	}
+	return protocol.OpenFor(l.Hours, time.Unix(now, 0).In(c.loc), Unlimited) <= left
+}
+
 // LoginResult is returned to the station after good credentials.
 type LoginResult struct {
 	SessionID   string  `json:"session_id"`
@@ -271,6 +284,7 @@ type LoginResult struct {
 	DisplayName string  `json:"display_name"`
 	Lobby       bool    `json:"lobby"`       // show the personal area first
 	AllowedSec  int64   `json:"allowed_sec"` // billable seconds left
+	Closing     bool    `json:"closing,omitempty"` // the limit is the closing time
 	TimeSec     int64   `json:"time_sec"`    // balances, for the personal area
 	CreditAg    int64   `json:"credit_agorot"`
 	Quotas      []Quota `json:"quotas,omitempty"`
@@ -412,7 +426,7 @@ func (e *Engine) Login(ctx context.Context, nationalID, password, stationID, sou
 			return err
 		}
 		res = LoginResult{SessionID: s.SessionID, UserID: u.ID, DisplayName: u.DisplayName, Lobby: c.lobby,
-			AllowedSec: left, TimeSec: u.RemainingTimeSec, CreditAg: u.CreditAgorot, Quotas: qs}
+			AllowedSec: left, Closing: closingFirst(t, c, u, now, left), TimeSec: u.RemainingTimeSec, CreditAg: u.CreditAgorot, Quotas: qs}
 		return nil
 	})
 	if err != nil {
@@ -470,6 +484,7 @@ func (e *Engine) Enter(ctx context.Context, sessionID, stationID string) (TickRe
 // TickResult tells the station what to do after a heartbeat.
 type TickResult struct {
 	AllowedSec int64  `json:"allowed_sec"` // seconds left; the service locks at 0 even if the Shell is dead
+	Closing    bool   `json:"closing,omitempty"` // the limit is the closing time, not the balance
 	Ended      bool   `json:"ended"`
 	EndReason  string `json:"end_reason,omitempty"`
 }
@@ -553,13 +568,18 @@ func (e *Engine) charge(t *store.Tx, c cfg, s *store.Session, to int64) (TickRes
 	if err != nil {
 		return TickResult{}, err
 	}
+	closing := closingFirst(t, c, u, to, left)
 	if billable && left <= 0 {
-		if err := e.close(t, c, *s, store.EndTimeExpired, to, "system", ""); err != nil {
+		why := store.EndTimeExpired
+		if closing {
+			why = store.EndClosingHours
+		}
+		if err := e.close(t, c, *s, why, to, "system", ""); err != nil {
 			return TickResult{}, err
 		}
-		return TickResult{Ended: true, EndReason: store.EndTimeExpired}, nil
+		return TickResult{Ended: true, EndReason: why}, nil
 	}
-	return TickResult{AllowedSec: left}, t.SaveSession(*s)
+	return TickResult{AllowedSec: left, Closing: closing}, t.SaveSession(*s)
 }
 
 // close charges up to `at` (never past it) and closes the session.

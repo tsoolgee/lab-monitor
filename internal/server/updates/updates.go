@@ -62,6 +62,7 @@ type Release struct {
 	HasServer bool   `json:"has_server"`
 	stationID int64
 	serverID  int64
+	size      int64 // both files, for the download's progress
 }
 
 // Client talks to GitHub.
@@ -116,6 +117,7 @@ func (c *Client) Releases(ctx context.Context) ([]Release, error) {
 		Assets    []struct {
 			ID   int64  `json:"id"`
 			Name string `json:"name"`
+			Size int64  `json:"size"`
 		} `json:"assets"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&raw); err != nil {
@@ -131,8 +133,10 @@ func (c *Client) Releases(ctx context.Context) ([]Release, error) {
 			switch {
 			case strings.HasPrefix(a.Name, StationPrefix) && strings.HasSuffix(a.Name, ".zip"):
 				rel.stationID = a.ID
+				rel.size += a.Size
 			case a.Name == ServerAsset:
 				rel.serverID, rel.HasServer = a.ID, true
+				rel.size += a.Size
 			}
 		}
 		if rel.stationID != 0 && ValidVersion(rel.Version) {
@@ -148,7 +152,7 @@ func (c *Client) asset(ctx context.Context, id int64, max int64) ([]byte, error)
 		return nil, err
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
+	b, err := io.ReadAll(io.LimitReader(counter{resp.Body}, max+1))
 	if int64(len(b)) > max {
 		return nil, errors.New("asset too large")
 	}
@@ -175,6 +179,11 @@ func (s Store) Download(ctx context.Context, c *Client, version string) (Manifes
 	if rel == nil {
 		return Manifest{}, fmt.Errorf("release %s not found", version)
 	}
+	setProgress(func(p *Progress) {
+		if p.Running && p.Version == version {
+			p.Stage, p.Total, p.Done = "station", rel.size, 0
+		}
+	})
 	zb, err := c.asset(ctx, rel.stationID, 300<<20)
 	if err != nil {
 		return Manifest{}, err
@@ -187,12 +196,22 @@ func (s Store) Download(ctx context.Context, c *Client, version string) (Manifes
 		return Manifest{}, fmt.Errorf("package says version %s", m.Version)
 	}
 	if rel.HasServer {
+		setProgress(func(p *Progress) {
+			if p.Running {
+				p.Stage = "server"
+			}
+		})
 		b, err := c.asset(ctx, rel.serverID, 200<<20)
 		if err != nil {
 			return Manifest{}, err
 		}
 		files["server/"+ServerAsset] = b
 	}
+	setProgress(func(p *Progress) {
+		if p.Running {
+			p.Stage = "verify"
+		}
+	})
 	dir := filepath.Join(s.Dir, version)
 	tmp := dir + ".tmp"
 	os.RemoveAll(tmp)

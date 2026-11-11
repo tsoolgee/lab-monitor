@@ -39,6 +39,9 @@ func (a *Admin) UpdateRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT "+p+"/token", a.authed(PermSettings, a.setGitHubToken))
 	mux.HandleFunc("POST "+p+"/check", a.authed(PermSettings, a.checkReleases))
 	mux.HandleFunc("POST "+p+"/download", a.authed(PermSettings, a.downloadRelease))
+	mux.HandleFunc("GET "+p+"/progress", a.authed(PermView, func(w http.ResponseWriter, r *http.Request, s *Session) {
+		writeJSON(w, http.StatusOK, updates.CurrentProgress())
+	}))
 	mux.HandleFunc("POST "+p+"/deploy", a.authed(PermPower, a.deployUpdate))
 	mux.HandleFunc("POST "+p+"/server", a.authed(PermSettings, a.updateServer))
 }
@@ -118,20 +121,25 @@ func (a *Admin) downloadRelease(w http.ResponseWriter, r *http.Request, s *Sessi
 		writeErrMapped(w, err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
-	defer cancel()
-	m, err := a.Updates.Download(ctx, c, req.Version)
-	if err != nil {
-		a.St.WithTx(context.Background(), func(t *store.Tx) error {
-			return s.audit(t, "updates.download_failed", "version:"+req.Version, map[string]string{"error": err.Error()})
-		})
-		fail(w, http.StatusBadGateway, "download_failed")
+	if !updates.TryStart(req.Version) {
+		fail(w, http.StatusConflict, "download_running")
 		return
 	}
-	a.St.WithTx(r.Context(), func(t *store.Tx) error {
-		return s.audit(t, "updates.downloaded", "version:"+req.Version, m.Files)
-	})
-	writeJSON(w, http.StatusOK, m)
+	// in the background: a refresh or a closed panel does not stop it, and the
+	// panel follows it with GET /updates/progress
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		defer cancel()
+		m, err := a.Updates.Download(ctx, c, req.Version)
+		updates.Finish(err)
+		a.St.WithTx(context.Background(), func(t *store.Tx) error {
+			if err != nil {
+				return s.audit(t, "updates.download_failed", "version:"+req.Version, map[string]string{"error": err.Error()})
+			}
+			return s.audit(t, "updates.downloaded", "version:"+req.Version, m.Files)
+		})
+	}()
+	writeJSON(w, http.StatusAccepted, updates.CurrentProgress())
 }
 
 func (a *Admin) deployUpdate(w http.ResponseWriter, r *http.Request, s *Session) {

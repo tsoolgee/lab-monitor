@@ -327,7 +327,7 @@ func (h *Hub) handle(c *conn, m protocol.Msg) error {
 		} else if err != nil {
 			return err
 		}
-		c.reply(m.ID, protocol.MsgReply, protocol.TickBody{SessionID: b.SessionID, AllowedSec: r.AllowedSec, Ended: r.Ended, EndReason: r.EndReason})
+		c.reply(m.ID, protocol.MsgReply, protocol.TickBody{SessionID: b.SessionID, AllowedSec: r.AllowedSec, Closing: r.Closing, Ended: r.Ended, EndReason: r.EndReason})
 		if r.Ended {
 			return h.sessionEnded(c)
 		}
@@ -635,7 +635,7 @@ func (h *Hub) heartbeat(c *conn, b protocol.HeartbeatBody) error {
 		}
 	}
 	if tick != nil {
-		c.reply("", protocol.MsgTick, protocol.TickBody{SessionID: tickSess, AllowedSec: tick.AllowedSec, Ended: tick.Ended, EndReason: tick.EndReason})
+		c.reply("", protocol.MsgTick, protocol.TickBody{SessionID: tickSess, AllowedSec: tick.AllowedSec, Closing: tick.Closing, Ended: tick.Ended, EndReason: tick.EndReason})
 		if tick.Ended {
 			if err := h.sessionEnded(c); err != nil {
 				return err

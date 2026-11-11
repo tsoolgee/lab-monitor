@@ -60,10 +60,21 @@ func TestDownloadVerifyAndServe(t *testing.T) {
 		t.Fatalf("releases (the old agent release must be ignored): %+v %v", rels, err)
 	}
 	s := Store{Dir: t.TempDir()}
+	if !TryStart("0.0.2") || TryStart("0.0.2") {
+		t.Fatal("only one download at a time")
+	}
 	m, err := s.Download(context.Background(), c, "0.0.2")
+	if pr := CurrentProgress(); !pr.Running || pr.Stage != "verify" || pr.Done <= 0 {
+		t.Fatalf("progress during the download: %+v", pr)
+	}
+	Finish(err)
 	if err != nil || len(m.Files) != 2 {
 		t.Fatalf("%+v %v", m, err)
 	}
+	if pr := CurrentProgress(); pr.Running || pr.Stage != "done" || !TryStart("x") {
+		t.Fatalf("progress after: %+v", pr)
+	}
+	Finish(nil)
 	p, err := s.FilePath("0.0.2", "kiosk-service.exe")
 	if b, _ := os.ReadFile(p); err != nil || string(b) != "MZsvc" {
 		t.Fatal("file")

@@ -80,7 +80,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   last_charge_at INTEGER,                -- last instant already charged
   last_seen_at   INTEGER NOT NULL,       -- last verified heartbeat for this session
   ended_at       INTEGER,
-  end_reason     TEXT,                   -- logout|time_expired|admin_forced|station_offline|crash|policy_violation
+  end_reason     TEXT,                   -- logout|time_expired|closing_hours|admin_forced|station_offline|crash|policy_violation
   seconds_used   INTEGER NOT NULL DEFAULT 0,  -- billable seconds
   lobby_seconds  INTEGER NOT NULL DEFAULT 0,
   cost_agorot    INTEGER NOT NULL DEFAULT 0,
