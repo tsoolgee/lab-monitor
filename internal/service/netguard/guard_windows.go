@@ -23,6 +23,8 @@ type Guard struct {
 	SID       string
 	ProxyAddr string
 	Log       *log.Logger
+	// Debug: proxy settings only in the kiosk user's hive (see UserProxyRegistry)
+	Debug bool
 
 	mu         sync.Mutex
 	firewallOK bool
@@ -47,11 +49,19 @@ func powershell(ctx context.Context, script string) (string, error) {
 	return strings.TrimSpace(out.String()), err
 }
 
+// regRoot splits "HKLM\..." / "HKU\..." into the root key and the sub path.
+func regRoot(path string) (registry.Key, string) {
+	if p, ok := strings.CutPrefix(path, `HKU\`); ok {
+		return registry.USERS, p
+	}
+	return registry.LOCAL_MACHINE, strings.TrimPrefix(path, `HKLM\`)
+}
+
 func setRegistry(values map[string]any) error {
 	for k, v := range values {
 		path, name, _ := strings.Cut(k, "|")
-		path = strings.TrimPrefix(path, `HKLM\`)
-		key, _, err := registry.CreateKey(registry.LOCAL_MACHINE, path, registry.SET_VALUE|registry.QUERY_VALUE)
+		root, path := regRoot(path)
+		key, _, err := registry.CreateKey(root, path, registry.SET_VALUE|registry.QUERY_VALUE)
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
@@ -72,7 +82,8 @@ func setRegistry(values map[string]any) error {
 func checkRegistry(values map[string]any) bool {
 	for k, v := range values {
 		path, name, _ := strings.Cut(k, "|")
-		key, err := registry.OpenKey(registry.LOCAL_MACHINE, strings.TrimPrefix(path, `HKLM\`), registry.QUERY_VALUE)
+		root, path := regRoot(path)
+		key, err := registry.OpenKey(root, path, registry.QUERY_VALUE)
 		if err != nil {
 			return false
 		}
@@ -113,7 +124,17 @@ func (g *Guard) Ensure(ctx context.Context) (firewallOK, proxyOK bool) {
 		}
 	}
 	reg := ProxyRegistry(g.ProxyAddr)
-	proxyOK = checkRegistry(reg)
+	hiveLoaded := true
+	if g.Debug {
+		reg = UserProxyRegistry(g.SID, g.ProxyAddr)
+		// the kiosk user's hive exists only while that user is logged on
+		if k, err := registry.OpenKey(registry.USERS, g.SID, registry.QUERY_VALUE); err != nil {
+			hiveLoaded = false
+		} else {
+			k.Close()
+		}
+	}
+	proxyOK = !hiveLoaded || checkRegistry(reg)
 	if !proxyOK {
 		if err := setRegistry(reg); err != nil {
 			g.Log.Printf("netguard: proxy settings: %v", err)

@@ -23,6 +23,11 @@ type Config struct {
 	ServerName string `json:"server_name"` // name/IP in the server certificate (default: host of Server)
 	KioskUser  string `json:"kiosk_user"`  // local Windows account the kiosk runs as (firewall/proxy apply to it)
 	ProxyPort  int    `json:"proxy_port"`  // local allow-list proxy port (default 3128)
+	// Debug: a test station on the developer's own PC (server on the same PC).
+	// Only the kiosk user is locked down; nothing machine-wide: no autologon, no
+	// hidden "switch user", no boot/recovery/accessibility hardening, no
+	// reboot when the server is unreachable.
+	Debug bool `json:"debug,omitempty"`
 }
 
 // Files lays out the station's data folder (ProgramData\TSOOL GEE\KioskService).

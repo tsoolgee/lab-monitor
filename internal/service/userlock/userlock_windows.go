@@ -116,13 +116,18 @@ type Guard struct {
 	SID        string
 	ShellPath  string
 	Log        *log.Logger
+	Debug      bool // only the kiosk user's own hive; nothing machine-wide
 	logoffDone bool
 }
 
 // Ensure applies everything that drifted. ok=false means something couldn't be fixed.
 func (g *Guard) Ensure() (ok bool) {
 	ok = true
-	if n, err := apply(registry.LOCAL_MACHINE, append(AutologonValues(g.User), MachineValues()...)); err != nil {
+	machine := append(AutologonValues(g.User), MachineValues()...)
+	if g.Debug {
+		machine = nil
+	}
+	if n, err := apply(registry.LOCAL_MACHINE, machine); err != nil {
 		g.Log.Printf("userlock machine: %v", err)
 		ok = false
 	} else if n > 0 {

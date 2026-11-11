@@ -89,6 +89,18 @@ func VerifyScript(rules []RuleSpec) string {
 	return b.String()
 }
 
+// UserProxyRegistry is the debug-station variant: the proxy only for the kiosk
+// user (HKU\<SID>), so the developer's own account on the same PC browses normally.
+// The firewall still allows the kiosk user out only through the proxy.
+func UserProxyRegistry(sid, proxyAddr string) map[string]any {
+	p := `HKU\` + sid + `\Software\Microsoft\Windows\CurrentVersion\Internet Settings|`
+	return map[string]any{
+		p + "ProxyEnable":   uint32(1),
+		p + "ProxyServer":   proxyAddr,
+		p + "ProxyOverride": "<local>",
+	}
+}
+
 // ProxyRegistry is the machine-wide proxy policy for the kiosk session
 // (WinINet/Edge/Chrome honour it). ProxySettingsPerUser=0 stops the user from
 // overriding it; the firewall makes the proxy the only way out anyway.

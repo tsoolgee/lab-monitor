@@ -124,7 +124,7 @@ func startHost(ctx context.Context, st *core.Station, cfg core.Config) error {
 	if sid == "" {
 		return nil
 	}
-	ul := &userlock.Guard{User: cfg.KioskUser, SID: sid, ShellPath: shellPath, Log: st.Log}
+	ul := &userlock.Guard{User: cfg.KioskUser, SID: sid, ShellPath: shellPath, Log: st.Log, Debug: cfg.Debug}
 	var ulOK atomic.Bool
 	go func() {
 		t := time.NewTicker(time.Minute)
@@ -151,8 +151,12 @@ func startHost(ctx context.Context, st *core.Station, cfg core.Config) error {
 		i.Unchecked = keep
 		return i
 	}
-	// boot / recovery / logon-screen hardening, re-applied every hour
+	// boot / recovery / logon-screen hardening, re-applied every hour (not on a debug station)
 	go func() {
+		if cfg.Debug {
+			st.Log.Print("DEBUG station: machine-wide hardening and autologon are off")
+			return
+		}
 		if on, known := userlock.SecureBoot(); known && !on {
 			st.ReportEvent("security", "critical", map[string]any{"kind": "secure_boot_off"})
 		} else if !known {

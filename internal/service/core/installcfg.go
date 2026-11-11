@@ -24,6 +24,7 @@ type InstallConfig struct {
 		First   string `json:"first"`
 	} `json:"static_ip"`
 	ExpiresAt int64 `json:"expires_at"`
+	Debug     bool  `json:"debug,omitempty"` // see Config.Debug
 }
 
 var prefixRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,24}$`)
@@ -91,6 +92,6 @@ func InstallWithConfig(ctx context.Context, files Files, c InstallConfig, n int)
 	if err != nil {
 		return "", err
 	}
-	cfg := Config{StationID: id, Server: c.Server, KioskUser: c.KioskUser}
+	cfg := Config{StationID: id, Server: c.Server, KioskUser: c.KioskUser, Debug: c.Debug}
 	return id, EnrollNamed(ctx, files, cfg, ca, c.InstallKey, display)
 }

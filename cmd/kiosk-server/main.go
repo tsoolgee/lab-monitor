@@ -5,6 +5,8 @@
 //	kiosk-server -install-service      register as a Windows service (boot start, SYSTEM) — run as administrator
 //	kiosk-server -uninstall-service
 //	kiosk-server -version
+//	kiosk-server -station-config FILE [-debug-station]
+//	                                   write kiosk-station.json for a station on this same PC (127.0.0.1)
 //
 // Installed as a Windows service (by the installer, T-16) it runs the same way
 // under the service control manager.
@@ -13,6 +15,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -23,10 +26,13 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"lab-monitor/internal/pki"
 	"lab-monitor/internal/server/app"
 	"lab-monitor/internal/server/backup"
 	"lab-monitor/internal/server/httpapi"
+	"lab-monitor/internal/server/identity"
 	"lab-monitor/internal/server/web"
 )
 
@@ -40,6 +46,8 @@ func main() {
 	install := flag.Bool("install-service", false, "register as the KioskServer Windows service (starts at boot, runs as SYSTEM) and start it")
 	uninstall := flag.Bool("uninstall-service", false, "stop and remove the KioskServer service")
 	restore := flag.String("restore", "", "restore the database from this backup file (stop the service first)")
+	stationCfg := flag.String("station-config", "", "write kiosk-station.json (install key, 1 day, 5 uses) for a station on this PC and exit")
+	debugStation := flag.Bool("debug-station", false, "with -station-config: mark it as a debug station (no machine-wide lockdown)")
 	flag.Parse()
 
 	if *restore != "" {
@@ -55,6 +63,15 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("restored. The previous database was kept next to it as kiosk.db.before-restore-*. Start the service again.")
+		return
+	}
+
+	if *stationCfg != "" {
+		if err := doStationConfig(*dataDir, *listen, *stationCfg, *debugStation); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		fmt.Println("wrote", *stationCfg)
 		return
 	}
 
@@ -134,6 +151,37 @@ func flagSet(name string) bool {
 		}
 	})
 	return set
+}
+
+// doStationConfig makes kiosk-station.json for a station running on the server PC itself.
+func doStationConfig(dataDir, listen, out string, debug bool) error {
+	ctx := context.Background()
+	st, err := app.OpenStore(dataDir)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	id, err := identity.Load(ctx, st)
+	if err != nil {
+		return err
+	}
+	_, port, err := net.SplitHostPort(listen)
+	if err != nil || port == "" {
+		port = "8443"
+	}
+	ttl := 24 * time.Hour
+	key, err := id.NewInstallKey(ctx, "this PC (command line)", ttl, 5, nil, "local")
+	if err != nil {
+		return err
+	}
+	cfg := httpapi.InstallConfig{Server: "127.0.0.1:" + port, CAFingerprint: pki.Fingerprint(id.CA.DER),
+		InstallKey: key, StationPrefix: "PC-", KioskUser: "kiosk",
+		ExpiresAt: time.Now().Add(ttl).Unix(), Debug: debug}
+	b, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(out, b, 0o600)
 }
 
 func doCreateAdmin(dataDir, user string) error {

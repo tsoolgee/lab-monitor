@@ -43,7 +43,7 @@ func startEnforcement(ctx context.Context, st *core.Station, cfg core.Config, en
 		if err != nil {
 			return fmt.Errorf("kiosk user %q: %w", cfg.KioskUser, err)
 		}
-		guard = &netguard.Guard{SID: sid, ProxyAddr: addr, Log: st.Log}
+		guard = &netguard.Guard{SID: sid, ProxyAddr: addr, Log: st.Log, Debug: cfg.Debug}
 		go guard.Run(ctx, time.Minute)
 	}
 	st.Integrity = func() protocol.Integrity {

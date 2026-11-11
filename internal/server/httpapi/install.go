@@ -20,6 +20,7 @@ type InstallConfig struct {
 	KioskUser     string   `json:"kiosk_user"`
 	StaticIP      StaticIP `json:"static_ip"`
 	ExpiresAt     int64    `json:"expires_at"`
+	Debug         bool     `json:"debug,omitempty"` // test station on the server PC itself
 }
 
 // StaticIP: station N gets First + (N-1), in the same subnet the PC is in now

@@ -17,6 +17,9 @@ const (
 )
 
 func (s *Station) netLossLimit() time.Duration {
+	if s.cfg.Debug {
+		return 0
+	}
 	if s.policy != nil && s.policy.NetLossRebootSec != nil {
 		return time.Duration(*s.policy.NetLossRebootSec) * time.Second
 	}

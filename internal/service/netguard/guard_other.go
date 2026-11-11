@@ -14,6 +14,7 @@ type Guard struct {
 	SID       string
 	ProxyAddr string
 	Log       *log.Logger
+	Debug     bool
 }
 
 func LookupUserSID(string) (string, error)                { return "", errors.New("windows only") }
