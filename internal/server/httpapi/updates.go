@@ -40,6 +40,19 @@ func (a *Admin) UpdateRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT "+p+"/token", a.authed(PermSettings, a.setGitHubToken))
 	mux.HandleFunc("POST "+p+"/check", a.authed(PermSettings, a.checkReleases))
 	mux.HandleFunc("POST "+p+"/download", a.authed(PermSettings, a.downloadRelease))
+	mux.HandleFunc("DELETE "+p+"/downloaded/{version}", a.authed(PermSettings, func(w http.ResponseWriter, r *http.Request, s *Session) {
+		v := r.PathValue("version")
+		if pr := updates.CurrentProgress(); pr.Running && pr.Version == v {
+			fail(w, http.StatusConflict, "download_running")
+			return
+		}
+		if err := a.Updates.Remove(v); err != nil {
+			fail(w, http.StatusNotFound, "not_downloaded")
+			return
+		}
+		a.St.WithTx(r.Context(), func(t *store.Tx) error { return s.audit(t, "updates.removed", "version:"+v, nil) })
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	}))
 	mux.HandleFunc("GET "+p+"/progress", a.authed(PermView, func(w http.ResponseWriter, r *http.Request, s *Session) {
 		writeJSON(w, http.StatusOK, updates.CurrentProgress())
 	}))

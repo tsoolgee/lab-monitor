@@ -1060,7 +1060,10 @@ loaders.updates = async () => {
   $("#upd-downloaded").innerHTML = table([["גרסה", v => `<b class="ltr">${esc(v)}</b>`],
     ["שרת", v => ({ current: '<span class="pill success">רצה עכשיו בשרת</span>', newer: '<span class="pill warning">חדשה יותר מהשרת</span>', older: '<span class="muted small">ישנה יותר</span>' })[rel(v)] || ""],
     ["", v => (can("settings") && rel(v) !== "current" ? `<button class="${rel(v) === "newer" ? "primary" : "link"}" data-srvupd="${esc(v)}">התקנה על השרת</button> ` : "") +
-      (can("power") ? `<button class="link" data-deploy="${esc(v)}">עדכון כל העמדות</button>` : "")]], (u.downloaded || []).slice().reverse(), "עוד לא הורדו גרסאות");
+      (can("power") ? `<button class="link" data-deploy="${esc(v)}">עדכון כל העמדות</button>` : "") +
+      (can("settings") && rel(v) === "older" ? `<button class="link danger" data-updrm="${esc(v)}">מחיקה</button>` : "")]], (u.downloaded || []).slice().reverse(), "עוד לא הורדו גרסאות");
+  $$("[data-updrm]").forEach(b => b.onclick = () => dialog(`מחיקת גרסה ${b.dataset.updrm} מהשרת`, [{ html: "<p>הקבצים של הגרסה הישנה יימחקו מהשרת. השרת והעמדות ממשיכים לעבוד כרגיל.</p>" }],
+    async () => { await api("DELETE", `updates/downloaded/${encodeURIComponent(b.dataset.updrm)}`); toast("נמחקה"); loaders.updates(); }, "מחיקה"));
   $("#upd-stations").innerHTML = table([["עמדה", x => esc(x.station_id)], ["גרסה", x => `<span class="ltr">${esc(x.version || "—")}</span>`], ["מצב", x => STATUS[x.status] || esc(x.status)]], u.stations, "אין עמדות");
   $$("[data-deploy]").forEach(b => b.onclick = () => dialog(`עדכון העמדות לגרסה ${b.dataset.deploy}`,
     [{ html: "<p>כל עמדה תוריד את הקבצים מהשרת, תבדוק אותם ותתעדכן.</p>" },
@@ -1261,3 +1264,8 @@ Object.assign(ERRORS, { bad_domain: "כתובת אתר לא תקינה", backup_
 start().catch(() => showLogin());
 
 loaders.programs = loaders.limits = loaders.kiosk = loaders.explorer = Object.assign(() => settingsPage(), { withSettings: true });
+
+// the updates page refreshes itself (a download that finished, an automatic one, another admin)
+setInterval(() => {
+  if ((location.hash.slice(1) || "overview") === "updates" && !$("#app").classList.contains("hidden") && !document.querySelector("dialog[open]")) loaders.updates().catch(() => { });
+}, 15000);

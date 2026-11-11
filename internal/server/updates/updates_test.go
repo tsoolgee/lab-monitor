@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -142,5 +143,26 @@ func TestVersionsAndAuto(t *testing.T) {
 	s.MarkSelfUpdateTried("0.0.2")
 	if v, _ := s.SelfUpdateDue("0.0.1"); v != "" {
 		t.Fatal("restart loop: tried again")
+	}
+}
+
+// A downloaded version can be removed; anything else is refused.
+func TestRemoveVersion(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	for _, v := range []string{"0.0.9", "0.0.10"} {
+		os.MkdirAll(filepath.Join(s.Dir, v), 0o700)
+		os.WriteFile(filepath.Join(s.Dir, v, "manifest.json"), []byte(`{"version":"`+v+`"}`), 0o600)
+	}
+	if got := s.Versions(); len(got) != 2 || got[0] != "0.0.9" || got[1] != "0.0.10" {
+		t.Fatalf("numeric order: %v", got)
+	}
+	if err := s.Remove("0.0.9"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Versions(); len(got) != 1 || got[0] != "0.0.10" {
+		t.Fatalf("after remove: %v", got)
+	}
+	if s.Remove("../x") == nil || s.Remove("0.0.9") == nil {
+		t.Fatal("bad or missing version must be refused")
 	}
 }

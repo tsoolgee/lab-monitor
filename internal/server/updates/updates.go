@@ -328,6 +328,18 @@ func (s Store) FilePath(version, name string) (string, error) {
 }
 
 // ServerExe returns the downloaded server executable of a version ("" if none).
+// Remove deletes a downloaded version (cleanup of old ones in the panel).
+func (s Store) Remove(version string) error {
+	if !ValidVersion(version) {
+		return errors.New("bad version")
+	}
+	dir := filepath.Join(s.Dir, version)
+	if _, err := os.Stat(filepath.Join(dir, "manifest.json")); err != nil {
+		return os.ErrNotExist
+	}
+	return os.RemoveAll(dir)
+}
+
 func (s Store) ServerExe(version string) string {
 	if !ValidVersion(version) {
 		return ""
