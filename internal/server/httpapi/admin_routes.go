@@ -105,6 +105,7 @@ func (a *Admin) AdminRoutes(mux *http.ServeMux) {
 	a.SiteRoutes(mux)
 	a.RemoteRoutes(mux)
 	a.UpdateRoutes(mux)
+	mux.HandleFunc("POST "+p+"browse", a.authed(PermSettings, a.browseStation))
 }
 
 // tx runs fn and maps known errors to HTTP codes; on success writes out.

@@ -96,7 +96,7 @@ func Capture() (*image.RGBA, error) {
 	defer pDeleteObject.Call(bmp)
 	old, _, _ := pSelectObject.Call(mem, bmp)
 	defer pSelectObject.Call(mem, old)
-	if r, _, _ := pBitBlt.Call(mem, 0, 0, w, h, src, 0, 0, srccopy|captureblt); r == 0 {
+	if r, _, _ := pBitBlt.Call(mem, 0, 0, w, h, src, 0, 0, srccopy); r == 0 { // no CAPTUREBLT: it makes the cursor flicker and is slow
 		return nil, errors.New("BitBlt failed")
 	}
 	hdr := bitmapInfoHeader{Size: 40, Width: int32(w), Height: -int32(h), Planes: 1, BitCount: 32}
@@ -210,12 +210,22 @@ func RunHelper(in io.Reader, out io.Writer) error {
 		}
 		switch op.Op {
 		case "frame":
+			img, err := Capture()
 			var data []byte
-			if img, err := Capture(); err == nil {
-				data, _ = JPEG(img, op.MaxW, op.Quality)
+			if err == nil {
+				data, err = JPEG(img, op.MaxW, op.Quality)
 			}
-			binary.Write(w, binary.BigEndian, uint32(len(data)))
-			w.Write(data)
+			if err != nil || len(data) == 0 { // the error text, flagged by the length's high bit
+				msg := "capture failed"
+				if err != nil {
+					msg = err.Error()
+				}
+				binary.Write(w, binary.BigEndian, uint32(len(msg))|errFlag)
+				w.Write([]byte(msg))
+			} else {
+				binary.Write(w, binary.BigEndian, uint32(len(data)))
+				w.Write(data)
+			}
 			w.Flush()
 		case "input":
 			if op.Input != nil {
@@ -225,6 +235,14 @@ func RunHelper(in io.Reader, out io.Writer) error {
 	}
 	return sc.Err()
 }
+
+const errFlag = 1 << 31
+
+// CaptureError: the helper is running but could not capture the screen
+// (it is kept: the next frame may work, e.g. after the lock screen).
+type CaptureError struct{ Msg string }
+
+func (e *CaptureError) Error() string { return e.Msg }
 
 // Helper drives a screen-helper process in a user session.
 type Helper struct {
@@ -275,6 +293,13 @@ func (h *Helper) Frame(maxW, quality int) ([]byte, error) {
 	var n uint32
 	if err := binary.Read(h.out, binary.BigEndian, &n); err != nil {
 		return nil, err
+	}
+	if n&errFlag != 0 { // the helper could not capture: its reason
+		msg := make([]byte, min(n&^errFlag, 1024))
+		if _, err := io.ReadFull(h.out, msg); err != nil {
+			return nil, err
+		}
+		return nil, &CaptureError{Msg: string(msg)}
 	}
 	if n > 16<<20 {
 		return nil, errors.New("frame too large")

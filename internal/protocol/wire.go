@@ -204,6 +204,8 @@ type RemoteParams struct {
 	Level    string `json:"level,omitempty"` // view | control
 	FPS      int    `json:"fps,omitempty"`
 	MaxW     int    `json:"max_w,omitempty"`
+	Quality  int    `json:"quality,omitempty"` // JPEG quality (0 = the station's default)
+	Silent   bool   `json:"silent,omitempty"`  // the user is not told that someone is watching (the audit log still records it)
 }
 
 // WelcomeBody is the first message after the station connects.

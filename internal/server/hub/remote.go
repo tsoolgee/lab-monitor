@@ -168,7 +168,29 @@ func randHex(n int) string {
 var ErrStationOffline = errors.New("station_offline")
 
 // StartRemote opens a remote session: records it, sends the signed command.
+// RemoteOpts: speed/quality and whether the user is told.
+type RemoteOpts struct {
+	FPS, MaxW, Quality int
+	Silent             bool
+}
+
+// RemotePreset maps the panel's choice to frame settings.
+func RemotePreset(name string) RemoteOpts {
+	switch name {
+	case "fast": // smooth over a slow link
+		return RemoteOpts{FPS: 15, MaxW: 1024, Quality: 40}
+	case "sharp": // reading small text
+		return RemoteOpts{FPS: 6, MaxW: 1920, Quality: 70}
+	}
+	return RemoteOpts{FPS: 12, MaxW: 1366, Quality: 50}
+}
+
 func (h *Hub) StartRemote(ctx context.Context, stationID string, adminID int64, level, ip string) (*Remote, error) {
+	return h.StartRemoteX(ctx, stationID, adminID, level, ip, RemotePreset(""))
+}
+
+// StartRemoteX opens a remote session with the given frame settings.
+func (h *Hub) StartRemoteX(ctx context.Context, stationID string, adminID int64, level, ip string, o RemoteOpts) (*Remote, error) {
 	if level != "view" && level != "control" {
 		return nil, errors.New("bad level")
 	}
@@ -178,12 +200,12 @@ func (h *Hub) StartRemote(ctx context.Context, stationID string, adminID int64, 
 	if !online {
 		return nil, ErrStationOffline
 	}
-	r := &Remote{ID: randHex(12), StationID: stationID, AdminID: adminID, Level: level, Frames: make(chan []byte, 4), done: make(chan struct{}), seen: time.Now()}
+	r := &Remote{ID: randHex(12), StationID: stationID, AdminID: adminID, Level: level, Frames: make(chan []byte, 1), done: make(chan struct{}), seen: time.Now()}
 	if err := h.st.WithTx(ctx, func(t *store.Tx) error {
 		if err := t.StartRemote(r.ID, adminID, stationID, level); err != nil {
 			return err
 		}
-		_, err := t.Audit(store.ActorAdmin, fmt.Sprint(adminID), "remote.start", "station:"+stationID, map[string]string{"remote": r.ID, "level": level}, ip)
+		_, err := t.Audit(store.ActorAdmin, fmt.Sprint(adminID), "remote.start", "station:"+stationID, map[string]string{"remote": r.ID, "level": level, "silent": fmt.Sprint(o.Silent)}, ip)
 		return err
 	}); err != nil {
 		return nil, err
@@ -192,7 +214,7 @@ func (h *Hub) StartRemote(ctx context.Context, stationID string, adminID int64, 
 	rs.mu.Lock()
 	rs.m[r.ID] = r
 	rs.mu.Unlock()
-	if _, err := h.Enqueue(ctx, stationID, protocol.CmdStartRemote, protocol.RemoteParams{RemoteID: r.ID, Level: level, FPS: 4, MaxW: 1280}, time.Minute, fmt.Sprintf("admin:%d", adminID)); err != nil {
+	if _, err := h.Enqueue(ctx, stationID, protocol.CmdStartRemote, protocol.RemoteParams{RemoteID: r.ID, Level: level, FPS: o.FPS, MaxW: o.MaxW, Quality: o.Quality, Silent: o.Silent}, time.Minute, fmt.Sprintf("admin:%d", adminID)); err != nil {
 		h.StopRemote(context.Background(), r.ID, ip)
 		return nil, err
 	}
@@ -252,9 +274,16 @@ func (h *Hub) remoteFrame(c *conn, b protocol.RemoteFrameBody) {
 		return
 	}
 	r.put(b.JPEG, "")
-	select {
-	case r.Frames <- b.JPEG:
-	default:
+	for { // a slow viewer gets the newest frame, never a queue of old ones
+		select {
+		case r.Frames <- b.JPEG:
+			return
+		default:
+		}
+		select {
+		case <-r.Frames:
+		default:
+		}
 	}
 }
 

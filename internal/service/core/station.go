@@ -223,7 +223,7 @@ func (s *Station) snapshotLocked() Snapshot {
 	sn.CanLogin = s.connected && !s.p.Locked && s.p.Session == nil
 	sv, lc := s.exitLocked()
 	sn.ExitEnabled = sv != nil || lc != nil
-	if s.remote != nil {
+	if s.remote != nil && !s.remote.silent {
 		sn.RemoteActive, sn.RemoteLevel = true, s.remote.level
 	}
 	if s.cfg.Server != "" {
@@ -722,6 +722,8 @@ func (s *Station) execute(c protocol.Command) (bool, string) {
 		return s.screenshot(c.ID)
 	case protocol.CmdRunScript:
 		return s.runScript(c.Params)
+	case protocol.CmdListDir:
+		return listDir(c.Params)
 	case protocol.CmdUpdateAgent:
 		var up protocol.UpdateParams
 		if err := json.Unmarshal(c.Params, &up); err != nil {

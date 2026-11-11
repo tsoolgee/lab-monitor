@@ -252,3 +252,9 @@
 
 ## Server download progress (v0.0.8)
 - "Download to server" runs in the background in the server (not tied to the browser request). GET /api/v1/admin/updates/progress gives the stage, bytes and total. The panel shows a progress bar on load as well, so a refresh or another computer sees the same download; one download at a time (also the automatic one).
+
+## מסך חי, סייר ועדכון שרת (v0.0.8)
+- **מסך חי:** 12 פריימים בשנייה. נשלח רק מסך שהשתנה, והשרת תמיד מעביר את הפריים החדש ביותר. לפני החיבור בוחרים: האם העמדה תראה שהתחברת, ומהירות (מהיר/רגיל/חד). כל חיבור נרשם ביומן.
+- **כשאין WebSocket** (נטפרי, טאנל): ממשיך ב-HTTP. שגיאת הצילום של העמדה מוצגת בחלון, למשל כשמשתמש הקיוסק לא על המסך.
+- **הסייר:** עורך תיקיות (צפייה / קריאה וכתיבה, שם, נתיב). "בחירה מעמדה" ו"מה להסתיר בתוכה" מעיינים בתיקיות של עמדה מחוברת, דרך פקודה חתומה `ListDir` (שמות בלבד). אפשר גם לקבוע תצוגת ברירת מחדל.
+- **עדכון השרת:** השרת בודק כל 6 שעות ומציג "יש גרסה חדשה". כפתור אחד מוריד ומתקין. עם עדכון אוטומטי, השרת מתקין לבד כשאין משתמשים מחוברים או בלילה. ההורדה רצה ברקע, וההתקדמות נראית גם אחרי רענון.

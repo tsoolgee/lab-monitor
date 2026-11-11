@@ -112,3 +112,15 @@ dialog.activity td.t { white-space: nowrap; color: var(--muted); font-variant-nu
 dialog.activity tr.day td { background: var(--bg); font-weight: 600; padding-top: 10px; }
 dialog.activity tr.k-app_blocked td, dialog.activity tr.k-security td { color: var(--danger, #c0392b); }
 .st-name { font: inherit; font-weight: 700; padding: 0; }
+
+/* file browser settings: folders and the folder picker */
+.exrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.exrow select { width: auto; }
+.exrow input[data-exk=Title] { flex: 1 1 120px; min-width: 100px; }
+.exrow input[data-exk=Path] { flex: 2 1 200px; min-width: 160px; }
+.link.danger { color: var(--danger); }
+.cols2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+dialog.picker { width: min(620px, 94vw); }
+dialog.picker .pathbar { margin: 8px 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+dialog.picker .pickerlist { max-height: 50vh; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); padding: 6px; }
+dialog.picker .pickitem { display: flex; gap: 6px; align-items: center; padding: 2px 0; }

@@ -3,6 +3,8 @@
 package main
 
 import (
+	"errors"
+	"unsafe"
 	"context"
 	"fmt"
 	"os"
@@ -475,8 +477,42 @@ type winScreen struct {
 	ses uint32
 }
 
+// kioskSession: the session of the kiosk Shell (the kiosk user) when it runs,
+// else the console. ok=false: that session is not on any screen (another
+// Windows user was switched to), so a capture would only be black.
+func kioskSession() (sess uint32, ok bool) {
+	sess = windows.WTSGetActiveConsoleSessionId()
+	if ps, err := proc.List(false); err == nil {
+		for _, p := range ps {
+			if p.SessionID != 0 && strings.EqualFold(filepath.Base(p.Path), "kiosk-shell.exe") {
+				sess = p.SessionID
+				if p.SessionID == windows.WTSGetActiveConsoleSessionId() {
+					break // the Shell on the screen wins over one in another session
+				}
+			}
+		}
+	}
+	var info *windows.WTS_SESSION_INFO
+	var n uint32
+	if err := windows.WTSEnumerateSessions(0, 0, 1, &info, &n); err != nil {
+		return sess, true
+	}
+	defer windows.WTSFreeMemory(uintptr(unsafe.Pointer(info)))
+	for _, si := range unsafe.Slice(info, n) {
+		if si.SessionID == sess {
+			return sess, si.State == windows.WTSActive
+		}
+	}
+	return sess, true
+}
+
+var errSessionHidden = errors.New("משתמש הקיוסק לא מוצג כרגע על המסך (במחשב הזה מחובר עכשיו משתמש Windows אחר)")
+
 func (w *winScreen) helper() (*screen.Helper, error) {
-	sess := windows.WTSGetActiveConsoleSessionId()
+	sess, onScreen := kioskSession()
+	if !onScreen {
+		return nil, errSessionHidden
+	}
 	if w.h != nil && w.ses == sess {
 		return w.h, nil
 	}
@@ -500,6 +536,10 @@ func (w *winScreen) Frame(maxW, q int) ([]byte, error) {
 		return nil, err
 	}
 	b, err := h.Frame(maxW, q)
+	var ce *screen.CaptureError
+	if errors.As(err, &ce) {
+		return nil, err // the helper is fine; the screen could not be captured this time
+	}
 	if err != nil { // helper died (session switch, crash): start a new one next time
 		h.Close()
 		w.h = nil

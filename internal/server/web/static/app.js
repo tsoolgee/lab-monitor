@@ -434,12 +434,26 @@ async function openChat(station) {
   if (form) form.t.focus();
 }
 
-async function openRemote(station) {
+function openRemote(station) {
+  let pref = {};
+  try { pref = JSON.parse(localStorage.getItem("remote_pref") || "{}"); } catch { }
+  dialog(`חיבור למסך ${station}`, [
+    { name: "notify", label: "העמדה תראה שהתחברתי", type: "checkbox", value: pref.notify !== false },
+    { name: "speed", label: "מהירות", type: "select", value: pref.speed || "normal",
+      options: [["fast", "מהיר (תמונה קטנה יותר)"], ["normal", "רגיל"], ["sharp", "חד (לקריאת טקסט קטן)"]] },
+    { html: `<p class="muted small">כל חיבור נרשם ביומן, גם בלי הודעה בעמדה.</p>` }],
+    async v => {
+      try { localStorage.setItem("remote_pref", JSON.stringify({ notify: v.notify, speed: v.speed })); } catch { }
+      startRemoteView(station, v);
+    }, "חיבור");
+}
+
+async function startRemoteView(station, opt) {
   const control = can("remote_control");
   let r;
-  try { r = await api("POST", "remote", { station_id: station, level: control ? "control" : "view" }); }
+  try { r = await api("POST", "remote", { station_id: station, level: control ? "control" : "view", speed: opt.speed, silent: !opt.notify }); }
   catch (e) { toast(e.code === "station_offline" ? "העמדה לא מחוברת" : e.code === "remote_disabled" ? "שליטה מרחוק כבויה בהגדרות" : e.message, true); return; }
-  const dlg = h(`<dialog class="remote"><div class="toolbar"><b>${esc(station)}</b><span class="muted">${control ? "שליטה" : "צפייה בלבד"} · נרשם ביומן</span><span class="spacer"></span><button data-close>סגירה</button></div>
+  const dlg = h(`<dialog class="remote"><div class="toolbar"><b>${esc(station)}</b><span class="muted">${control ? "שליטה" : "צפייה בלבד"} · ${opt.notify ? "העמדה רואה שהתחברת" : "בלי הודעה בעמדה"} · נרשם ביומן</span><span class="spacer"></span><button data-close>סגירה</button></div>
     <img alt="" tabindex="0" draggable="false"><p class="muted small" data-status>מתחבר…</p>
     ${control ? `<div class="typebar">
       <input data-type placeholder="הקלידו כאן טקסט ולחצו Enter — הוא יוקלד בעמדה" autocomplete="off">
@@ -491,7 +505,7 @@ async function openRemote(station) {
   const pos = e => { const b = img.getBoundingClientRect(); return { x: Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)), y: Math.min(1, Math.max(0, (e.clientY - b.top) / b.height)) }; };
   if (control) {
     let lastMove = 0;
-    img.onmousemove = e => { if (Date.now() - lastMove > 50) { lastMove = Date.now(); send({ type: "move", ...pos(e) }); } };
+    img.onmousemove = e => { if (Date.now() - lastMove > 30) { lastMove = Date.now(); send({ type: "move", ...pos(e) }); } };
     img.onmousedown = e => { e.preventDefault(); img.focus(); send({ type: "down", button: e.button, ...pos(e) }); };
     img.onmouseup = e => send({ type: "up", button: e.button, ...pos(e) });
     img.oncontextmenu = e => e.preventDefault();

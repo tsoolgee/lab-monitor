@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ type Screen interface {
 type remoteSession struct {
 	id     string
 	level  string
+	silent bool // the Shell does not show "someone is watching"
 	cancel context.CancelFunc
 }
 
@@ -52,8 +54,12 @@ func (s *Station) startRemote(p protocol.RemoteParams) (bool, string) {
 		return false, "bad_params"
 	}
 	fps := p.FPS
-	if fps <= 0 || fps > 10 {
-		fps = 4
+	if fps <= 0 || fps > 20 {
+		fps = 10
+	}
+	quality := p.Quality
+	if quality <= 0 || quality > 90 {
+		quality = 50
 	}
 	maxW := p.MaxW
 	if maxW <= 0 || maxW > 1920 {
@@ -62,14 +68,15 @@ func (s *Station) startRemote(p protocol.RemoteParams) (bool, string) {
 	s.stopRemote("")
 	ctx, cancel := context.WithTimeout(context.Background(), MaxRemote)
 	s.mu.Lock()
-	s.remote = &remoteSession{id: p.RemoteID, level: p.Level, cancel: cancel}
+	s.remote = &remoteSession{id: p.RemoteID, level: p.Level, silent: p.Silent, cancel: cancel}
 	s.mu.Unlock()
 	s.changed() // the Shell shows "someone is viewing this screen"
 	go func() {
 		defer s.stopRemote(p.RemoteID)
 		t := time.NewTicker(time.Second / time.Duration(fps))
 		defer t.Stop()
-		var lastErr time.Time
+		var lastErr, lastSent time.Time
+		var prev []byte
 		for {
 			select {
 			case <-ctx.Done():
@@ -82,7 +89,7 @@ func (s *Station) startRemote(p protocol.RemoteParams) (bool, string) {
 			if l == nil {
 				return
 			}
-			jpg, err := s.Screen.Frame(maxW, 50)
+			jpg, err := s.Screen.Frame(maxW, quality)
 			if err != nil {
 				if time.Since(lastErr) > 3*time.Second { // the viewer sees why the screen stays empty
 					lastErr = time.Now()
@@ -90,6 +97,12 @@ func (s *Station) startRemote(p protocol.RemoteParams) (bool, string) {
 				}
 				continue
 			}
+			// an unchanged screen is not sent again (the same pixels give the same
+			// JPEG), except a keep-alive every 2 seconds
+			if bytes.Equal(jpg, prev) && time.Since(lastSent) < 2*time.Second {
+				continue
+			}
+			prev, lastSent = jpg, time.Now()
 			l.send(protocol.MsgRemoteFrame, "", protocol.RemoteFrameBody{RemoteID: p.RemoteID, JPEG: jpg})
 		}
 	}()

@@ -202,44 +202,182 @@ document.addEventListener("click", e => {
 function explorerParse(raw) {
   try { const o = JSON.parse(raw || "{}"); return o && typeof o === "object" ? o : {}; } catch { return {}; }
 }
-const rootsToText = rs => (rs || []).map(r => r.Title && r.Title !== r.Path ? `${r.Path} | ${r.Title}` : r.Path).join("\n");
-function textToRoots(t) {
-  return t.split("\n").map(l => l.trim()).filter(Boolean).map(l => {
-    const [p, title] = l.split("|").map(x => x.trim());
-    if (!/^[a-zA-Z]:\\|^\\\\/.test(p)) throw new Error(`נתיב לא תקין: ${p} (צריך נתיב מלא, למשל D:\\חומרים)`);
-    return { Path: p, Title: title || p.split("\\").filter(Boolean).pop() || p, Exclusions: [] };
-  });
-}
 // the browser keeps types with a leading dot (".docx")
 const extList = t => [...new Set(t.split(/[,;|\s]+/).map(x => x.trim().replace(/^\*/, "").replace(/^\./, "").toLowerCase()).filter(Boolean).map(x => "." + x))];
+const EX_VIEWS = [["Details", "פרטים"], ["List", "רשימה"], ["S", "סמלים קטנים"], ["M", "סמלים בינוניים"], ["L", "סמלים גדולים"], ["XL", "סמלים גדולים מאוד"], ["Tiles", "אריחים"]];
+const EX_PANES = [["Preview", "תצוגה מקדימה"], ["Details", "פרטי הקובץ"], ["None", "בלי חלונית"]];
+const validPath = p => /^[a-zA-Z]:\\|^\\\\/.test(p);
+const lastName = p => p.split("\\").filter(Boolean).pop() || p;
+
+// The folders of the browser: each one is "view and copy only" or "read and
+// write", with a name and what is hidden inside it (picked from a station).
+function exFolderRows() {
+  const rows = state.exFolders || [];
+  if (!rows.length) return `<p class="muted small">אין תיקיות נוספות — רק "המסמכים שלי" והתקנים.</p>`;
+  return rows.map((f, i) => `<div class="exrow" data-exi="${i}">
+      <select data-exk="work"><option value="0" ${f.work ? "" : "selected"}>צפייה והעתקה בלבד</option><option value="1" ${f.work ? "selected" : ""}>קריאה וכתיבה</option></select>
+      <input data-exk="Title" value="${esc(f.Title || "")}" placeholder="שם בסייר">
+      <input data-exk="Path" dir="ltr" value="${esc(f.Path || "")}" placeholder="D:\\חומרי לימוד">
+      <button type="button" class="link" data-expick="${i}">בחירה מעמדה…</button>
+      <button type="button" class="link" data-exhide="${i}">מה להסתיר בתוכה${f.Exclusions && f.Exclusions.length ? ` (${f.Exclusions.length})` : ""}…</button>
+      <button type="button" class="link danger" data-exdel="${i}" title="הסרה">✕</button>
+    </div>`).join("");
+}
+function exReadRows() { // the inputs back into state.exFolders
+  $$("#ex-folders .exrow").forEach(row => {
+    const f = state.exFolders[+row.dataset.exi];
+    if (!f) return;
+    f.work = $("[data-exk=work]", row).value === "1";
+    f.Title = $("[data-exk=Title]", row).value.trim();
+    f.Path = $("[data-exk=Path]", row).value.trim();
+  });
+}
+function exRedraw() { exReadRows(); $("#ex-folders").innerHTML = exFolderRows(); exBindRows(); }
+function exBindRows() {
+  const off = !can("settings");
+  $$("#ex-folders input, #ex-folders select, #ex-folders button").forEach(x => x.disabled = off);
+  $$("[data-exdel]").forEach(b => b.onclick = () => { exReadRows(); state.exFolders.splice(+b.dataset.exdel, 1); $("#ex-folders").innerHTML = exFolderRows(); exBindRows(); });
+  $$("[data-expick]").forEach(b => b.onclick = () => {
+    exReadRows();
+    const f = state.exFolders[+b.dataset.expick];
+    folderPicker({ mode: "pick", start: f.Path ? f.Path.replace(/\\[^\\]*\\?$/, "") : "" }, p => {
+      f.Path = p; if (!f.Title) f.Title = lastName(p);
+      $("#ex-folders").innerHTML = exFolderRows(); exBindRows();
+    });
+  });
+  $$("[data-exhide]").forEach(b => b.onclick = () => {
+    exReadRows();
+    const f = state.exFolders[+b.dataset.exhide];
+    if (!validPath(f.Path)) { toast("קודם בוחרים את התיקייה (נתיב מלא)", true); return; }
+    folderPicker({ mode: "hide", start: f.Path, root: f.Path, selected: f.Exclusions || [] }, list => {
+      f.Exclusions = list; $("#ex-folders").innerHTML = exFolderRows(); exBindRows();
+    });
+  });
+}
+
+// Folder picker: browses one online station (names only, through a signed
+// command). mode "pick" returns a folder; mode "hide" returns the ticked
+// files/folders inside root (hidden in the browser).
+async function folderPicker(o, done) {
+  let sts;
+  try { sts = (await api("GET", "stations")).filter(x => x.Status === "Online" || x.Status === "Maintenance"); } catch { sts = []; }
+  if (!sts.length) { toast("אין עמדה מחוברת לעיון בתיקיות. אפשר לכתוב את הנתיב ידנית.", true); return; }
+  const sel = new Set((o.selected || []).map(x => x.toLowerCase()));
+  const orig = new Map((o.selected || []).map(x => [x.toLowerCase(), x]));
+  const dlg = h(`<dialog class="picker"><div class="toolbar"><b>${o.mode === "hide" ? "מה להסתיר בתיקייה" : "בחירת תיקייה"}</b><span class="spacer"></span>
+      <label class="small">עמדה <select data-st>${sts.map(x => `<option>${esc(x.StationID)}</option>`).join("")}</select></label></div>
+    <div class="pathbar"><button type="button" class="link" data-up>⬆ למעלה</button> <span class="ltr" data-path></span></div>
+    <div class="pickerlist" data-list><p class="muted">טוען…</p></div>
+    ${o.mode === "hide" ? `<p class="muted small">מה שמסומן לא יופיע בסייר (גם מה שבתוכו). אפשר להיכנס לתיקיות ולסמן גם בתוכן.</p>
+      <label class="small">או נתיב ידני להסתרה <input data-manual dir="ltr" placeholder="${esc(o.root)}\\..."></label>` : ""}
+    <div class="toolbar"><span class="muted small" data-count></span><span class="spacer"></span>
+      <button type="button" data-cancel>ביטול</button><button type="button" class="primary" data-ok>${o.mode === "hide" ? "שמירה" : "בחירת התיקייה הזאת"}</button></div></dialog>`);
+  document.body.append(dlg);
+  let cur = o.start || "";
+  const join = (a, b) => a.endsWith("\\") ? a + b : a + "\\" + b;
+  const inRoot = p => !o.root || p.toLowerCase() === o.root.toLowerCase() || p.toLowerCase().startsWith(o.root.toLowerCase().replace(/\\$/, "") + "\\");
+  const count = () => { $("[data-count]", dlg).textContent = o.mode === "hide" ? `${sel.size} מוסתרים` : ""; };
+  async function load(p) {
+    $("[data-list]", dlg).innerHTML = `<p class="muted">טוען…</p>`;
+    $("[data-path]", dlg).textContent = p || "כוננים";
+    $("[data-up]", dlg).disabled = !p || (o.root && p.toLowerCase() === o.root.toLowerCase());
+    $("[data-ok]", dlg).disabled = o.mode === "pick" && !p;
+    let l;
+    try { l = await api("POST", "browse", { station_id: $("[data-st]", dlg).value, path: p }); }
+    catch (e) {
+      const m = { station_offline: "העמדה לא מחוברת", station_timeout: "העמדה לא ענתה", station_failed: "העמדה לא יודעת להציג תיקיות (צריך לעדכן אותה)" };
+      $("[data-list]", dlg).innerHTML = `<p class="error">${esc(m[e.code] || e.message)}</p>`; return;
+    }
+    cur = l.path || "";
+    $("[data-path]", dlg).textContent = cur || "כוננים";
+    if (l.error) { $("[data-list]", dlg).innerHTML = `<p class="error ltr">${esc(l.error)}</p>`; return; }
+    const item = (name, dir) => {
+      const full = cur ? join(cur, name) : name;
+      const box = o.mode === "hide" && cur ? `<input type="checkbox" data-full="${esc(full)}" ${sel.has(full.toLowerCase()) ? "checked" : ""}>` : "";
+      return `<div class="pickitem">${box}${dir ? `<button type="button" class="link" data-into="${esc(full)}">📁 ${esc(name)}</button>` : `<span>📄 ${esc(name)}</span>`}</div>`;
+    };
+    $("[data-list]", dlg).innerHTML = (l.dirs || []).map(d => item(d, true)).join("") + (o.mode === "hide" ? (l.files || []).map(f => item(f, false)).join("") : "") +
+      (!(l.dirs || []).length && !(o.mode === "hide" && (l.files || []).length) ? `<p class="muted">ריק</p>` : "") +
+      (l.more ? `<p class="muted small">יש עוד פריטים שלא מוצגים</p>` : "");
+    $$("[data-into]", dlg).forEach(b => b.onclick = () => load(b.dataset.into));
+    $$("[data-full]", dlg).forEach(c => c.onchange = () => {
+      const k = c.dataset.full.toLowerCase();
+      if (c.checked) { sel.add(k); orig.set(k, c.dataset.full); } else sel.delete(k);
+      count();
+    });
+    count();
+  }
+  $("[data-up]", dlg).onclick = () => {
+    const up = /^[a-zA-Z]:\\?$/.test(cur) ? "" : cur.replace(/\\[^\\]*\\?$/, "").replace(/^([a-zA-Z]:)$/, "$1\\");
+    if (o.root && !inRoot(up)) return;
+    load(up);
+  };
+  $("[data-st]", dlg).onchange = () => load(cur);
+  const close = () => dlg.remove();
+  $("[data-cancel]", dlg).onclick = close;
+  dlg.addEventListener("cancel", e => { e.preventDefault(); close(); });
+  $("[data-ok]", dlg).onclick = () => {
+    if (o.mode === "pick") { done(cur); close(); return; }
+    const m = $("[data-manual]", dlg).value.trim();
+    if (m) {
+      if (!validPath(m) || !inRoot(m)) { toast("הנתיב צריך להיות בתוך התיקייה", true); return; }
+      sel.add(m.toLowerCase()); orig.set(m.toLowerCase(), m);
+    }
+    done([...sel].map(k => orig.get(k) || k)); close();
+  };
+  dlg.showModal();
+  load(cur);
+}
+
 function renderExplorer(s) {
   const el = $("#explorer-form");
   if (!el) return;
   const c = explorerParse(s.settings.explorer_config);
+  state.exFolders = [...(c.Roots || []).map(r => ({ ...r, work: false })), ...(c.WorkRoots || []).map(r => ({ ...r, work: true }))]
+    .map(r => ({ Path: r.Path || "", Title: r.Title || "", Exclusions: r.Exclusions || [], work: r.work }));
   const chk = (id, label, on) => `<label class="check"><input type="checkbox" id="${id}" ${on ? "checked" : ""}> ${label}</label>`;
+  const opts = (list, v) => list.map(([k, t]) => `<option value="${k}" ${k === v ? "selected" : ""}>${t}</option>`).join("");
   el.innerHTML = `
     <label>כותרת החלון<input id="ex-title" value="${esc(c.WindowTitle || "סייר הקבצים")}"></label>
-    <label>תיקיות לצפייה והעתקה בלבד (שורה לכל תיקייה: נתיב | שם)<textarea id="ex-roots" dir="ltr" rows="3" placeholder="D:\\חומרי לימוד | חומרי לימוד">${esc(rootsToText(c.Roots))}</textarea></label>
-    <label>תיקיות עבודה — קריאה וכתיבה (בנוסף ל"המסמכים שלי")<textarea id="ex-work" dir="ltr" rows="2" placeholder="D:\\עבודות | עבודות">${esc(rootsToText(c.WorkRoots))}</textarea></label>
+    <h4>תיקיות בסייר (בנוסף ל"המסמכים שלי")</h4>
+    <div id="ex-folders"></div>
+    <button type="button" class="link" id="btn-ex-add" data-perm="settings">+ הוספת תיקייה</button>
+    <h4>קבצים</h4>
     <label>להציג רק את סוגי הקבצים האלה (ריק = הכל)<input id="ex-show" dir="ltr" value="${esc((c.ShowExt || []).map(x => x.replace(/^\./, "")).join(", "))}" placeholder="docx, pdf, jpg"></label>
+    ${chk("ex-extdev", "הסינון לפי סוג חל גם על התקנים", c.ExtOnDevices !== false)}
     ${chk("ex-open", "פתיחת קבצים בלחיצה כפולה (בתוכנה המשויכת, אם היא מותרת)", c.OpenFiles)}
     <label>סוגים שמותר לפתוח (ריק = כל מה שמוצג)<input id="ex-openext" dir="ltr" value="${esc((c.OpenExt || []).map(x => x.replace(/^\./, "")).join(", "))}" placeholder="docx, pdf"></label>
     <h4>דיסק-און-קי והתקנים</h4>
     ${chk("ex-hidedev", "בלי התקנים חיצוניים בכלל", c.HideDevices)}
     ${chk("ex-single", "רק התקן אחד בכל פעם (שלא יעבירו קבצים בין שני התקנים)", c.SingleDevice)}
     ${chk("ex-alldrives", "להציג גם כוננים פנימיים נוספים כהתקן", c.AllDriveTypes)}
-    ${chk("ex-del", "מותר למחוק קבצים בהתקן", c.AllowDeviceDelete !== false)}`;
-  $$("#explorer-form input, #explorer-form textarea").forEach(i => i.disabled = !can("settings"));
+    ${chk("ex-del", "מותר למחוק קבצים בהתקן", c.AllowDeviceDelete !== false)}
+    <h4>תצוגה (למי שעוד לא שינה לעצמו)</h4>
+    <div class="cols2">
+      <label>תצוגת הקבצים<select id="ex-view">${opts(EX_VIEWS, c.ViewMode || "Details")}</select></label>
+      <label>חלונית בצד<select id="ex-pane">${opts(EX_PANES, c.Pane || "Preview")}</select></label>
+    </div>
+    ${chk("ex-checks", "תיבות סימון ליד הקבצים", c.CheckBoxes !== false)}`;
+  $("#ex-folders").innerHTML = exFolderRows();
+  exBindRows();
+  $("#btn-ex-add").onclick = () => { exReadRows(); state.exFolders.push({ Path: "", Title: "", Exclusions: [], work: false }); $("#ex-folders").innerHTML = exFolderRows(); exBindRows(); };
+  $$("#explorer-form > label input, #explorer-form > label select, #explorer-form .check input, #explorer-form .cols2 select, #btn-ex-add").forEach(i => i.disabled = !can("settings"));
   state.explorerBase = c;
 }
 function saveExplorer() {
   return run(async () => {
+    exReadRows();
+    const fs = state.exFolders.filter(f => f.Path);
+    for (const f of fs) if (!validPath(f.Path)) throw new Error(`נתיב לא תקין: ${f.Path} (צריך נתיב מלא, למשל D:\\חומרים)`);
+    const def = f => ({ Path: f.Path, Title: f.Title || lastName(f.Path), Exclusions: f.Exclusions || [] });
     const c = Object.assign({}, state.explorerBase || {}, {
       WindowTitle: $("#ex-title").value.trim() || "סייר הקבצים",
-      Roots: textToRoots($("#ex-roots").value), WorkRoots: textToRoots($("#ex-work").value),
-      ShowExt: extList($("#ex-show").value), OpenFiles: $("#ex-open").checked, OpenExt: extList($("#ex-openext").value),
+      Roots: fs.filter(f => !f.work).map(def), WorkRoots: fs.filter(f => f.work).map(def),
+      ShowExt: extList($("#ex-show").value), ExtOnDevices: $("#ex-extdev").checked,
+      OpenFiles: $("#ex-open").checked, OpenExt: extList($("#ex-openext").value),
       HideDevices: $("#ex-hidedev").checked, SingleDevice: $("#ex-single").checked, AllDriveTypes: $("#ex-alldrives").checked,
-      AllowDeviceDelete: $("#ex-del").checked, ExtOnDevices: true,
+      AllowDeviceDelete: $("#ex-del").checked,
+      ViewMode: $("#ex-view").value, Pane: $("#ex-pane").value, CheckBoxes: $("#ex-checks").checked,
     });
     await api("PUT", "settings", { settings: { explorer_config: JSON.stringify(c) } });
     state.explorerBase = c;

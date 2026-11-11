@@ -69,6 +69,8 @@ func (a *Admin) startRemote(w http.ResponseWriter, r *http.Request, s *Session) 
 	var req struct {
 		StationID string `json:"station_id"`
 		Level     string `json:"level"`
+		Speed     string `json:"speed"`  // fast | normal | sharp
+		Silent    bool   `json:"silent"` // the user is not shown that someone connected
 	}
 	if !readJSON(w, r, 1<<10, &req) {
 		return
@@ -83,7 +85,9 @@ func (a *Admin) startRemote(w http.ResponseWriter, r *http.Request, s *Session) 
 		fail(w, http.StatusForbidden, "remote_disabled")
 		return
 	}
-	rm, err := a.Hub.StartRemote(r.Context(), req.StationID, s.Admin.ID, req.Level, s.IP)
+	o := hub.RemotePreset(req.Speed)
+	o.Silent = req.Silent
+	rm, err := a.Hub.StartRemoteX(r.Context(), req.StationID, s.Admin.ID, req.Level, s.IP, o)
 	if errors.Is(err, hub.ErrStationOffline) {
 		fail(w, http.StatusConflict, "station_offline")
 		return
