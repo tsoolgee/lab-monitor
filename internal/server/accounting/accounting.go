@@ -230,6 +230,12 @@ func quotas(t *store.Tx, c cfg, u store.User, now int64) ([]Quota, error) {
 
 // allowance is how many more billable seconds the user may use now.
 func allowance(t *store.Tx, c cfg, u store.User, now int64) (int64, []Quota, error) {
+	return allowanceX(t, c, u, now, true)
+}
+
+// allowanceX: withHours=false leaves the opening hours out (offline usage that
+// already happened, or billing up to the closing time itself).
+func allowanceX(t *store.Tx, c cfg, u store.User, now int64, withHours bool) (int64, []Quota, error) {
 	left := Unlimited
 	l, err := effLimits(t, c, u)
 	if err != nil {
@@ -242,7 +248,9 @@ func allowance(t *store.Tx, c cfg, u store.User, now int64) (int64, []Quota, err
 		left = min(left, max(0, (u.CreditAgorot+l.MaxDebt)*60/c.price))
 	}
 	// opening hours: the session ends at closing time
-	left = min(left, protocol.OpenFor(l.Hours, time.Unix(now, 0).In(c.loc), Unlimited))
+	if withHours {
+		left = min(left, max(0, protocol.OpenFor(l.Hours, time.Unix(now, 0).In(c.loc), Unlimited)))
+	}
 	var qs []Quota
 	if c.quotas {
 		var err error
@@ -506,9 +514,14 @@ func (e *Engine) charge(t *store.Tx, c cfg, s *store.Session, to int64) (TickRes
 		if err != nil {
 			return TickResult{}, err
 		}
-		left, _, err := allowance(t, c, u, to)
+		// billable up to the closing time: the hours are counted from the start
+		// of the interval, the balance and quotas at its end
+		left, _, err := allowanceX(t, c, u, to, false)
 		if err != nil {
 			return TickResult{}, err
+		}
+		if l, err := effLimits(t, c, u); err == nil {
+			left = min(left, max(0, protocol.OpenFor(l.Hours, time.Unix(*s.LastChargeAt, 0).In(c.loc), Unlimited)))
 		}
 		secs := min(want, left)
 		if secs > 0 {
@@ -699,7 +712,8 @@ func (e *Engine) ReportOfflineUsage(ctx context.Context, sessionID, stationID st
 		if err != nil {
 			return err
 		}
-		left, _, err := allowance(t, c, u, t.Now())
+		// the seconds were used while offline: only the balance limits them, not the hours now
+		left, _, err := allowanceX(t, c, u, t.Now(), false)
 		if err != nil {
 			return err
 		}

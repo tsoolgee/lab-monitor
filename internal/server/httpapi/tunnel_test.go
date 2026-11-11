@@ -15,6 +15,13 @@ func TestTunnelClientIPAndGuard(t *testing.T) {
 		}
 		return r
 	}
+	// no tunnel configured (no public panel address): a local process can't forge the address
+	TrustTunnel.Store(false)
+	if ip := ClientIP(req("127.0.0.1:5000", "203.0.113.7", "/")); ip != "127.0.0.1" {
+		t.Fatalf("header trusted without a tunnel: %s", ip)
+	}
+	TrustTunnel.Store(true)
+	defer TrustTunnel.Store(false)
 	if ip := ClientIP(req("127.0.0.1:5000", "203.0.113.7", "/")); ip != "203.0.113.7" {
 		t.Fatalf("tunnel ip: %s", ip)
 	}

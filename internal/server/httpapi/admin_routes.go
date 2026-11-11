@@ -189,8 +189,16 @@ func (a *Admin) setOwn2FA(w http.ResponseWriter, r *http.Request, s *Session) {
 	if !readJSON(w, r, 2<<10, &req) {
 		return
 	}
+	if !a.loginLim.Allow("reauth:" + strconvI(s.Admin.ID)) {
+		fail(w, http.StatusTooManyRequests, "rate_limited")
+		return
+	}
 	if !passwd.Verify(req.Password, s.Admin.PasswordHash) {
 		fail(w, http.StatusForbidden, "bad_credentials")
+		return
+	}
+	if req.Enabled == !s.Admin.TOTPOff { // already so: don't touch a working authenticator
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		return
 	}
 	a.tx(w, r, func(t *store.Tx) (any, error) {
@@ -211,6 +219,10 @@ func (a *Admin) changeOwnPassword(w http.ResponseWriter, r *http.Request, s *Ses
 		New string `json:"new"`
 	}
 	if !readJSON(w, r, 2<<10, &req) {
+		return
+	}
+	if !a.loginLim.Allow("reauth:" + strconvI(s.Admin.ID)) {
+		fail(w, http.StatusTooManyRequests, "rate_limited")
 		return
 	}
 	if !passwd.Verify(req.Old, s.Admin.PasswordHash) {
@@ -630,6 +642,10 @@ func (a *Admin) createUser(w http.ResponseWriter, r *http.Request, s *Session) {
 		fail(w, http.StatusInternalServerError, "internal")
 		return
 	}
+	if _, err := checkHours(req.HoursJSON); err != nil {
+		fail(w, http.StatusBadRequest, "bad_hours")
+		return
+	}
 	a.tx(w, r, func(t *store.Tx) (any, error) {
 		id, err := t.CreateUser(req.NationalID, h, req.fields())
 		if err != nil {
@@ -649,12 +665,17 @@ func (a *Admin) updateUser(w http.ResponseWriter, r *http.Request, s *Session) {
 	if !readJSON(w, r, 8<<10, &req) {
 		return
 	}
+	if _, err := checkHours(req.HoursJSON); err != nil {
+		fail(w, http.StatusBadRequest, "bad_hours")
+		return
+	}
 	a.tx(w, r, func(t *store.Tx) (any, error) {
 		if err := t.UpdateUser(id, req.fields()); err != nil {
 			return nil, err
 		}
 		return nil, s.audit(t, "user.update", "user:"+strconvI(id), req.fields())
 	})
+	a.Hub.RefreshPolicy("") // the group (its programs and sites) may have changed
 }
 
 func (a *Admin) setUserPassword(w http.ResponseWriter, r *http.Request, s *Session) {
@@ -974,6 +995,9 @@ func (a *Admin) putSettings(w http.ResponseWriter, r *http.Request, s *Session) 
 		}
 		return nil, s.audit(t, "settings.update", "", req)
 	})
+	if v, ok := req.Settings[store.SetPanelPublicURL]; ok {
+		TrustTunnel.Store(v != "")
+	}
 	a.Hub.RefreshPolicy("") // features travel inside the policy
 }
 
@@ -1158,7 +1182,7 @@ func (a *Admin) reset2FA(w http.ResponseWriter, r *http.Request, s *Session) {
 		return
 	}
 	a.tx(w, r, func(t *store.Tx) (any, error) {
-		if err := t.SetAdminTOTP(id, ""); err != nil {
+		if err := t.SetAdminTOTPOff(id, false); err != nil { // also undoes "2FA off"
 			return nil, err
 		}
 		if err := t.DeleteAdminSessions(id); err != nil {
@@ -1256,7 +1280,7 @@ func (a *Admin) setUserApps(w http.ResponseWriter, r *http.Request, s *Session) 
 	a.Hub.RefreshPolicy("") // a station with this user logged in gets the new list now
 }
 
-// hoursOrNil drops invalid or empty opening hours (= inherit from the group / general).
+// hoursOrNil: empty opening hours = inherit from the group / general (invalid ones are refused before).
 func hoursOrNil(h *string) *string {
 	v, err := checkHours(h)
 	if err != nil {

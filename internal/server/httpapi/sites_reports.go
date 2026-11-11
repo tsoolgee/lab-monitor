@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"strings"
 	"encoding/csv"
 	"fmt"
 	"net/http"
@@ -203,13 +204,10 @@ func (a *Admin) report(w http.ResponseWriter, r *http.Request, s *Session) {
 			}
 			return err
 		case "sites":
-			res, err := t.BlockedSites(from, 500)
+			res, err := t.BlockedSitesBetween(from, to, 500)
 			data = res
 			header = []string{"אתר", "ניסיונות", "עמדות", "משתמשים", "אחרון"}
 			for _, x := range res {
-				if x.Last >= to {
-					continue
-				}
 				rows = append(rows, []string{x.Host, fmt.Sprint(x.Count), fmt.Sprint(x.Stations), fmt.Sprint(x.Users), ts(x.Last)})
 			}
 			return err
@@ -230,5 +228,12 @@ func (a *Admin) report(w http.ResponseWriter, r *http.Request, s *Session) {
 	w.Write([]byte("\xef\xbb\xbf"))
 	cw := csv.NewWriter(w)
 	cw.Write(header)
+	for _, row := range rows { // a value from a station (host, file name) must not become an Excel formula
+		for i, v := range row {
+			if v != "" && strings.ContainsRune("=+-@\t\r", rune(v[0])) {
+				row[i] = "'" + v
+			}
+		}
+	}
 	cw.WriteAll(rows)
 }

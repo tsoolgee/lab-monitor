@@ -84,7 +84,6 @@ func (n *Notifier) Send(ctx context.Context, kind, station, detail string, force
 		n.mu.Unlock()
 		return nil
 	}
-	n.last[key] = time.Now()
 	n.mu.Unlock()
 	c, on := n.cfg(ctx)
 	if !on && !force {
@@ -106,6 +105,11 @@ func (n *Notifier) Send(ctx context.Context, kind, station, detail string, force
 	err := send(ctx, c, subject, body)
 	if err != nil && n.Log != nil {
 		n.Log.Printf("alert %s: %v", kind, err)
+	}
+	if err == nil { // only a delivered alert silences the same one for 30 minutes
+		n.mu.Lock()
+		n.last[key] = time.Now()
+		n.mu.Unlock()
 	}
 	return err
 }
@@ -168,16 +172,32 @@ func sendMail(c alertCfg, subject, body string) error {
 		to[i] = strings.TrimSpace(to[i])
 	}
 	addr := net.JoinHostPort(c.Host, port)
+	var conn net.Conn
+	var err error
+	d := &net.Dialer{Timeout: 15 * time.Second}
 	if port == "465" { // implicit TLS
-		conn, err := tls.Dial("tcp", addr, &tls.Config{ServerName: c.Host})
-		if err != nil {
-			return err
-		}
+		conn, err = tls.DialWithDialer(d, "tcp", addr, &tls.Config{ServerName: c.Host})
+	} else {
+		conn, err = d.Dial("tcp", addr)
+	}
+	if err != nil {
+		return err
+	}
+	conn.SetDeadline(time.Now().Add(45 * time.Second)) // a stalled server can't block the alerts forever
+	{
 		cl, err := smtp.NewClient(conn, c.Host)
 		if err != nil {
+			conn.Close()
 			return err
 		}
 		defer cl.Close()
+		if port != "465" {
+			if ok, _ := cl.Extension("STARTTLS"); ok {
+				if err := cl.StartTLS(&tls.Config{ServerName: c.Host}); err != nil {
+					return err
+				}
+			}
+		}
 		if auth != nil {
 			if err := cl.Auth(auth); err != nil {
 				return err
@@ -203,7 +223,6 @@ func sendMail(c alertCfg, subject, body string) error {
 		}
 		return cl.Quit()
 	}
-	return smtp.SendMail(addr, auth, from, to, []byte(msg)) // STARTTLS when offered
 }
 
 // AlertRoutes: SMTP password + test button.

@@ -188,6 +188,19 @@ func Compute(t *store.Tx, stationID string, userID int64) (Effective, error) {
 			k += "\x00system" // the same exe can be the desktop (system) and File Explorer (app)
 		}
 		if seenApp[k] {
+			// a policy already allows this exe: keep one rule, with the catalog's name
+			// (for the menu), hash pin and kind
+			for i := range e.Apps.Apps {
+				r := &e.Apps.Apps[i]
+				if r.Kind == matcher.KindPath && strings.EqualFold(r.Value, a.Path) && r.System == sys {
+					if r.AppName == "" {
+						r.AppName = a.Name
+					}
+					if r.SHA256 == "" {
+						r.SHA256 = a.SHA256
+					}
+				}
+			}
 			continue
 		}
 		seenApp[k] = true

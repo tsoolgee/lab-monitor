@@ -149,6 +149,11 @@ func Run(ctx context.Context, cfg Config) error {
 	adm.Updates, adm.ServerVersion, adm.SelfUpdate = us, Version, SelfUpdate
 	adm.DataDir, adm.Started = cfg.DataDir, time.Now()
 	adm.Notifier = &httpapi.Notifier{St: st, Log: lg}
+	st.WithTx(ctx, func(t *store.Tx) error {
+		u, _ := t.Setting(store.SetPanelPublicURL)
+		httpapi.TrustTunnel.Store(u != "")
+		return nil
+	})
 
 	mux := http.NewServeMux()
 	httpapi.StationRoutes(mux, id, h.ServeStation)

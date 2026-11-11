@@ -5,6 +5,7 @@
 package httpapi
 
 import (
+	"sync/atomic"
 	"encoding/json"
 	"errors"
 	"net"
@@ -76,8 +77,18 @@ func ClientIP(r *http.Request) string {
 	return h
 }
 
+// TrustTunnel: a tunnel is configured (panel_public_url is set); set at start and on save.
+var TrustTunnel atomic.Bool
+
 // ViaTunnel reports a request that came through a local Cloudflare tunnel.
+//
+// The Cloudflare headers are trusted only after the admin set the panel's
+// public address (a tunnel is in use): otherwise any local process could
+// forge a client address.
 func ViaTunnel(r *http.Request) bool {
+	if !TrustTunnel.Load() {
+		return false
+	}
 	h, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return false

@@ -89,9 +89,15 @@ func Allowed(ws []Window, t time.Time) bool {
 // OpenFor returns how many seconds from t the windows stay open without a
 // break (windows that touch, e.g. a day ending 24:00 and the next one starting
 // 00:00, count as one). 0 = closed now. No windows = always open (max).
+//
+// nil windows = always open; an empty, non-nil list = closed all week (the
+// panel's hours table with no day ticked).
 func OpenFor(ws []Window, t time.Time, max int64) int64 {
-	if len(ws) == 0 {
+	if ws == nil {
 		return max
+	}
+	if len(ws) == 0 {
+		return 0
 	}
 	var total int64
 	cur := t
@@ -113,10 +119,13 @@ func OpenFor(ws []Window, t time.Time, max int64) int64 {
 		if best < 0 {
 			break
 		}
-		day := time.Date(cur.Year(), cur.Month(), cur.Day(), 0, 0, 0, 0, cur.Location())
-		end := day.Add(time.Duration(best) * time.Minute)
+		// the closing time on the wall clock (correct on DST change days)
+		end := time.Date(cur.Year(), cur.Month(), cur.Day(), best/60, best%60, 0, 0, cur.Location())
 		if best == 24*60 {
-			end = day.AddDate(0, 0, 1)
+			end = time.Date(cur.Year(), cur.Month(), cur.Day()+1, 0, 0, 0, 0, cur.Location())
+		}
+		if !end.After(cur) {
+			break
 		}
 		total += int64(end.Sub(cur) / time.Second)
 		cur = end
@@ -153,7 +162,7 @@ func ParseHours(s string) (ws []Window, set bool, err error) {
 		}
 	}
 	if len(ws) == 0 {
-		return nil, true, nil
+		return []Window{}, true, nil // every day unticked: closed all week
 	}
 	return ws, true, nil
 }

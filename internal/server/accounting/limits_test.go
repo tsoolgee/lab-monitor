@@ -127,6 +127,23 @@ func TestOpenFor(t *testing.T) {
 	if got := protocol.OpenFor(ws, tue.Add(-4*time.Hour), 1<<40); got != 0 {
 		t.Fatalf("closed: %d", got)
 	}
+	// DST end day (25/10/2026, clocks go back at 02:00): 20:30 -> 22:00 is 90 minutes
+	daily := []protocol.Window{{Days: []int{0, 1, 2, 3, 4, 5, 6}, From: "08:00", To: "22:00"}}
+	if got := protocol.OpenFor(daily, time.Date(2026, 10, 25, 20, 30, 0, 0, loc), 1<<40); got != 5400 {
+		t.Fatalf("DST end day: %d", got)
+	}
+	if got := protocol.OpenFor(daily, time.Date(2026, 3, 27, 21, 30, 0, 0, loc), 1<<40); got != 1800 {
+		t.Fatalf("DST start day: %d", got)
+	}
+	// every day unticked = closed all week; "always" = open
+	closed, set, err := protocol.ParseHours("[]")
+	if err != nil || !set || protocol.OpenFor(closed, tue, 1<<40) != 0 {
+		t.Fatalf("[] must be closed: %v %v %v", closed, set, err)
+	}
+	always, _, _ := protocol.ParseHours("always")
+	if protocol.OpenFor(always, tue, 99) != 99 {
+		t.Fatal("always must be open")
+	}
 }
 
 // Printing: charged per sheet from the credit, into the allowed debt, refused beyond it.

@@ -147,9 +147,14 @@ type BlockedSite struct {
 
 // BlockedSites aggregates proxy refusals since `since` by host (port dropped), most frequent first.
 func (t *Tx) BlockedSites(since int64, limit int) ([]BlockedSite, error) {
+	return t.BlockedSitesBetween(since, 1<<62, limit)
+}
+
+// BlockedSitesBetween is BlockedSites for [since, until).
+func (t *Tx) BlockedSitesBetween(since, until int64, limit int) ([]BlockedSite, error) {
 	rows, err := t.query(`SELECT CASE WHEN instr(dest, ':') > 0 THEN substr(dest, 1, instr(dest, ':') - 1) ELSE dest END AS host,
 		COUNT(*), COUNT(DISTINCT station_id), COUNT(DISTINCT user_id), MAX(ts)
-		FROM proxy_logs WHERE ts>=? AND decision LIKE 'blocked:%' GROUP BY host ORDER BY 2 DESC LIMIT ?`, since, limit)
+		FROM proxy_logs WHERE ts>=? AND ts<? AND decision LIKE 'blocked:%' GROUP BY host ORDER BY 2 DESC LIMIT ?`, since, until, limit)
 	if err != nil {
 		return nil, err
 	}

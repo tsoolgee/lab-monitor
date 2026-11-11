@@ -1,6 +1,7 @@
 package store
 
 import (
+	"net/url"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -236,6 +237,11 @@ func (t *Tx) SetSetting(key, val string) error {
 	def, ok := DefaultSettings[key]
 	if !ok {
 		return fmt.Errorf("%w: %q", ErrUnknownSetting, key)
+	}
+	if key == SetPanelPublicURL && val != "" {
+		if u, err := url.Parse(val); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return fmt.Errorf("setting %q: must start with https://", key)
+		}
 	}
 	if key == SetExplorerConfig && val != "" {
 		var o map[string]any

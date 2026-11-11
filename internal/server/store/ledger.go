@@ -66,6 +66,19 @@ func (t *Tx) ApplyLedger(e LedgerEntry) (ApplyResult, error) {
 			return ApplyResult{}, err
 		}
 	}
+	if e.DeltaAgorot < 0 && e.Reason != ReasonUsage {
+		// only billing (usage, with its own debt limit) may take the credit below 0
+		var have int64
+		if err := t.queryRow(`SELECT credit_agorot FROM users WHERE id=?`, e.UserID).Scan(&have); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ApplyResult{}, ErrNotFound
+			}
+			return ApplyResult{}, err
+		}
+		if have+e.DeltaAgorot < 0 {
+			return ApplyResult{}, ErrInsufficient
+		}
+	}
 	var r ApplyResult
 	err := t.queryRow(`UPDATE users SET remaining_time_sec = remaining_time_sec + ?, credit_agorot = credit_agorot + ?,
 		updated_at=? WHERE id=? RETURNING remaining_time_sec, credit_agorot`,

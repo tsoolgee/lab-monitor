@@ -71,6 +71,7 @@ type conn struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
 
+	polMu          sync.Mutex // sendPolicy
 	mu             sync.Mutex
 	sessionID      string
 	userID         int64
@@ -344,6 +345,13 @@ func (h *Hub) handle(c *conn, m protocol.Msg) error {
 		err := h.acct.End(c.ctx, b.SessionID, c.stationID, reason, "station:"+c.stationID, c.ip)
 		if code := accountingCode(err); code != "" {
 			c.fail(m.ID, code)
+			// already ended on the server (admin logoff): forget it here too
+			c.mu.Lock()
+			mine := c.sessionID == b.SessionID
+			c.mu.Unlock()
+			if mine {
+				return h.sessionEnded(c)
+			}
 			return nil
 		} else if err != nil {
 			return err
@@ -524,7 +532,7 @@ func (h *Hub) sessionEnded(c *conn) error {
 func (h *Hub) heartbeat(c *conn, b protocol.HeartbeatBody) error {
 	var tick *accounting.TickResult
 	var tickSess string
-	var lock bool
+	var lock, alert bool
 	var refresh bool
 	err := h.st.WithTx(c.ctx, func(t *store.Tx) error {
 		integ, _ := json.Marshal(b.Integrity)
@@ -568,6 +576,7 @@ func (h *Hub) heartbeat(c *conn, b protocol.HeartbeatBody) error {
 			if err := t.AddSecurityEvent(c.stationID, "integrity", "critical", string(d)); err != nil {
 				return err
 			}
+			alert = true
 			if lock, err = t.Feature(store.FeatAutoLockOnTamper); err != nil {
 				return err
 			}
@@ -599,6 +608,8 @@ func (h *Hub) heartbeat(c *conn, b protocol.HeartbeatBody) error {
 		if _, err := h.Enqueue(c.ctx, c.stationID, protocol.CmdLockStation, nil, 5*time.Minute, "system:tamper"); err != nil {
 			return err
 		}
+	}
+	if alert { // the panel, e-mail and webhook hear about it even when nothing is locked
 		h.publish(Event{Kind: "alert", StationID: c.stationID, Detail: "integrity"})
 	}
 	if b.Seq == 1 {
@@ -609,6 +620,14 @@ func (h *Hub) heartbeat(c *conn, b protocol.HeartbeatBody) error {
 		if code := accountingCode(err); code != "" {
 			// the station thinks a session is open but the server doesn't: tell it to end it
 			c.reply("", protocol.MsgTick, protocol.TickBody{SessionID: b.Session.SessionID, Ended: true, EndReason: code})
+			c.mu.Lock()
+			mine := c.sessionID == b.Session.SessionID
+			c.mu.Unlock()
+			if mine {
+				if err := h.sessionEnded(c); err != nil {
+					return err
+				}
+			}
 		} else if err != nil {
 			return err
 		} else {
@@ -632,6 +651,10 @@ func (h *Hub) heartbeat(c *conn, b protocol.HeartbeatBody) error {
 }
 
 func (h *Hub) sendPolicy(c *conn) error {
+	// serialized per connection: versions reach the station in the order they
+	// were issued, and the user is read right before issuing
+	c.polMu.Lock()
+	defer c.polMu.Unlock()
 	c.mu.Lock()
 	uid := c.userID
 	c.mu.Unlock()
@@ -704,7 +727,7 @@ func (h *Hub) Enqueue(ctx context.Context, stationID, typ string, params any, tt
 	c := h.conns[stationID]
 	h.mu.Unlock()
 	if c != nil {
-		if err := h.flushCommands(c, 0); err != nil {
+		if err := h.flushCommands(c, 10); err != nil { // 0 only on connect (fresh replay guard)
 			return id, err
 		}
 	}
