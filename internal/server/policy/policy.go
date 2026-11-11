@@ -182,12 +182,16 @@ func Compute(t *store.Tx, stationID string, userID int64) (Effective, error) {
 		return Effective{}, err
 	}
 	for _, a := range cat {
+		sys := a.Kind == store.AppKindSystem
 		k := matcher.KindPath + "\x00" + strings.ToLower(a.Path)
+		if sys {
+			k += "\x00system" // the same exe can be the desktop (system) and File Explorer (app)
+		}
 		if seenApp[k] {
 			continue
 		}
 		seenApp[k] = true
-		e.Apps.Apps = append(e.Apps.Apps, matcher.AppRule{Kind: matcher.KindPath, Value: a.Path, AppName: a.Name, SHA256: a.SHA256})
+		e.Apps.Apps = append(e.Apps.Apps, matcher.AppRule{Kind: matcher.KindPath, Value: a.Path, AppName: a.Name, SHA256: a.SHA256, System: sys})
 	}
 	if len(cat) > 0 {
 		e.Sources = append(e.Sources, "קטלוג תוכנות")

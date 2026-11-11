@@ -30,6 +30,30 @@ var SystemAllow = []matcher.AppRule{
 	{Kind: matcher.KindPath, Value: `c:\windows\immersivecontrolpanel\`},
 }
 
+// UserFacingSystemApps are programs inside the OS folders that a user opens
+// (from the desktop, the Start menu or "Open with"). The OS folders are allowed
+// for the background processes a session needs, so these are blocked
+// separately: they run only when the catalog allows them explicitly
+// (e.g. the "Notepad" preset). Settings (SystemSettings.exe) is here too.
+var UserFacingSystemApps = []string{
+	"notepad.exe", "calc.exe", "mspaint.exe", "write.exe", "wordpad.exe", "charmap.exe",
+	"snippingtool.exe", "screensketch.exe", "stikynot.exe", "xpsrchvw.exe", "mstsc.exe",
+	"msinfo32.exe", "dxdiag.exe", "perfmon.exe", "resmon.exe", "cleanmgr.exe", "dfrgui.exe",
+	"systemsettings.exe", "msra.exe", "quickassist.exe", "winver.exe", "magnify.exe",
+	"narrator.exe", "psr.exe", "recdisc.exe", "rstrui.exe", "sdclt.exe", "osk.exe",
+	"fsquirt.exe", "eudcedit.exe", "iexpress.exe", "mip.exe", "wmplayer.exe", "notepad++.exe",
+}
+
+func userFacingSystemApp(path string) bool {
+	n := strings.ToLower(filepath.Base(path))
+	for _, x := range UserFacingSystemApps {
+		if n == x {
+			return true
+		}
+	}
+	return false
+}
+
 // ScanInput is everything Scan needs.
 type ScanInput struct {
 	Procs      []Proc
@@ -62,7 +86,15 @@ func Scan(in ScanInput) []Verdict {
 		if p.UserSID != in.KioskSID || p.Path == "" {
 			continue
 		}
-		d, why := matcher.Decide(matcher.ProcInfo{Path: p.Path, FileName: filepath.Base(p.Path), SHA256: p.SHA256}, prof, nil, nil)
+		info := matcher.ProcInfo{Path: p.Path, FileName: filepath.Base(p.Path), SHA256: p.SHA256}
+		if userFacingSystemApp(p.Path) {
+			// allowed only by the policy itself, never by the OS-folder rule
+			if d, _ := matcher.Decide(info, in.Profile, nil, nil); d != matcher.Allowed {
+				out = append(out, Verdict{Proc: p, Reason: "not_in_catalog"})
+			}
+			continue
+		}
+		d, why := matcher.Decide(info, prof, nil, nil)
 		if d == matcher.Blocked && (prof.EnforceBlock || why == "always_block" || why == "blocked_location") {
 			out = append(out, Verdict{Proc: p, Reason: why})
 		}

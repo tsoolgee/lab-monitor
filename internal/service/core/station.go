@@ -105,6 +105,10 @@ type Snapshot struct {
 	// RemoteActive: an administrator is viewing (or controlling) this screen
 	RemoteActive bool   `json:"remote_active"`
 	RemoteLevel  string `json:"remote_level,omitempty"`
+	// Desktop: start the Windows desktop behind the kiosk screens (explorer is a
+	// system program). FileExplorer: File Explorer windows are allowed.
+	Desktop      bool `json:"desktop"`
+	FileExplorer bool `json:"file_explorer"`
 }
 
 // Station is the running service core.
@@ -114,8 +118,11 @@ type Station struct {
 	Actions   Actions
 	Integrity IntegrityFunc
 	Version   string
-	Log       *log.Logger
-	Now       func() time.Time
+	// AppInstalled reports whether a program exists on this PC (nil = all do);
+	// the menu and the autostart skip programs that aren't installed here.
+	AppInstalled func(path string) bool
+	Log          *log.Logger
+	Now          func() time.Time
 	// OnChange is called (without locks held) whenever the snapshot may have changed.
 	OnChange func(Snapshot)
 	// DisconnectTolerance: how long a lost connection is tolerated before the
@@ -198,6 +205,7 @@ func (s *Station) snapshotLocked() Snapshot {
 		if v, ok := s.policy.Features["station_id_on_lock"]; ok {
 			sn.ShowID = v
 		}
+		sn.Desktop, sn.FileExplorer = explorerFlags(s.policy.Apps.Apps)
 	}
 	sn.CanLogin = s.connected && !s.p.Locked && s.p.Session == nil
 	sv, lc := s.exitLocked()

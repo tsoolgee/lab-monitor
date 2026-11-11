@@ -111,6 +111,7 @@ func startHost(ctx context.Context, st *core.Station, cfg core.Config) error {
 		}
 	}
 	st.Actions = winActions{kioskSID: sid, shellPath: shellPath}
+	st.AppInstalled = core.FileInstalled
 	st.Screen = &winScreen{exe: exe}
 
 	l := &pipe.Listener{KioskSID: sid, ShellPath: shellPath, Policy: pipe.Policy{RequireShellImage: true},
@@ -178,6 +179,7 @@ func startHost(ctx context.Context, st *core.Station, cfg core.Config) error {
 	}()
 	go enforceLoop(ctx, st, sid, installDir)
 	go watchdogLoop(ctx, st, sid, shellPath)
+	go autostartLoop(ctx, st, sid)
 	return nil
 }
 
@@ -198,10 +200,9 @@ func enforceLoop(ctx context.Context, st *core.Station, sid, installDir string) 
 			on = p.Features["app_control"]
 		}
 		if sn.Session == nil {
-			// nobody logged in: the desktop shows behind the login screen, but no
-			// program may run (not even the ones open to everyone) until someone logs in
-			profile = matcher.AppProfile{EnforceBlock: true, Apps: []matcher.AppRule{
-				{Kind: matcher.KindPath, Value: filepath.Join(os.Getenv("SystemRoot"), "explorer.exe")}}}
+			// nobody logged in: only the system programs (the desktop...) may run,
+			// not even the programs open to everyone, until someone logs in
+			profile = matcher.AppProfile{EnforceBlock: true, Apps: st.SystemRules()}
 			on = true
 		}
 		if !on {
@@ -220,6 +221,46 @@ func enforceLoop(ctx context.Context, st *core.Station, sid, installDir string) 
 		for _, v := range proc.Scan(proc.ScanInput{Procs: ps, KioskSID: sid, Profile: profile, InstallDir: installDir, Paused: sn.Maintenance}) {
 			if proc.Kill(v.Proc.PID) == nil {
 				st.ReportEvent("app", "info", map[string]any{"app_name": filepath.Base(v.Proc.Path), "path": v.Proc.Path, "decision": "blocked", "reason": v.Reason})
+			}
+		}
+	}
+}
+
+// autostartLoop keeps the system programs (catalog kind "system") running in the
+// kiosk session, before and after login. Not in maintenance (F8 / admin).
+func autostartLoop(ctx context.Context, st *core.Station, sid string) {
+	var a core.Autostarter
+	t := time.NewTicker(5 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		if st.Snapshot().Maintenance {
+			continue
+		}
+		sess := proc.KioskSession(sid)
+		paths := st.AutostartPaths()
+		if sess == 0 || len(paths) == 0 {
+			continue
+		}
+		ps, err := proc.List(false)
+		if err != nil {
+			continue
+		}
+		running := func(path string) bool {
+			for _, p := range ps {
+				if p.UserSID == sid && strings.EqualFold(p.Path, path) {
+					return true
+				}
+			}
+			return false
+		}
+		for _, path := range a.Due(paths, running, time.Now().Unix()) {
+			if err := (proc.WinLauncher{}).Launch(path, sess); err != nil {
+				st.Log.Printf("autostart %s: %v", path, err)
 			}
 		}
 	}

@@ -88,6 +88,7 @@ func (a *Admin) AdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT "+p+"admins/{id}", a.authed(PermAdmins, a.updateAdmin))
 	mux.HandleFunc("POST "+p+"admins/{id}/reset-2fa", a.authed(PermAdmins, a.reset2FA))
 	mux.HandleFunc("GET "+p+"apps", a.authed(PermView, a.listApps))
+	a.PresetRoutes(mux)
 	mux.HandleFunc("POST "+p+"apps", a.authed(PermPolicy, a.createApp))
 	mux.HandleFunc("PUT "+p+"apps/{id}", a.authed(PermPolicy, a.updateApp))
 	mux.HandleFunc("DELETE "+p+"apps/{id}", a.authed(PermPolicy, a.deleteApp))

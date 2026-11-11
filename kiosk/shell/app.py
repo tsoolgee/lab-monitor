@@ -34,6 +34,7 @@ FG = "white"
 SUB = "#9DB8D6"
 ERR = "#FF9B9B"
 FONT = "Segoe UI"
+BAR_W = 540
 
 
 class Shell:
@@ -46,6 +47,8 @@ class Shell:
         self.warned: set[int] = set()
         self.last_message = ""
         self.exit_dialog: tk.Toplevel | None = None
+        self.bar_x: int | None = None  # the bar's place along the top edge (dragged by the user)
+        self._drag_dx = 0
         # the Windows desktop in a session, without File Explorer (not in the windowed dev mode)
         self.desktop = Desktop(enabled=False) if WINDOWED else Desktop()
 
@@ -111,8 +114,10 @@ class Shell:
         else:
             self.root.attributes("-fullscreen", False)
             self.root.overrideredirect(True)
-            w = 520
-            self.root.geometry(f"{w}x46+{(self.root.winfo_screenwidth() - w) // 2}+0")
+            w = BAR_W
+            if self.bar_x is None:
+                self.bar_x = (self.root.winfo_screenwidth() - w) // 2
+            self.root.geometry(f"{w}x46+{self.bar_x}+0")
 
     # ---------- state ----------
     def apply(self, state: dict | None) -> None:
@@ -135,11 +140,14 @@ class Shell:
 
     def _tick(self) -> None:
         try:
-            # the desktop shows behind every kiosk screen (login, lobby, session);
-            # before login the service lets no program run, only the desktop
-            if self.screen != "hidden":
+            st = self.state or {}
+            # the desktop (explorer as a system program in the catalog) shows behind
+            # every kiosk screen; before login the service lets only system programs run
+            if self.screen != "hidden" and st.get("desktop"):
                 self.desktop.ensure()
-            if self.screen != "hidden":  # after F8 / maintenance the full desktop is allowed
+            # File Explorer windows: closed unless File Explorer is an allowed program
+            # (after F8 / maintenance everything is allowed)
+            if self.screen != "hidden" and not st.get("file_explorer"):
                 self.desktop.close_folders()
         except Exception:  # never let the desktop helper stop the Shell
             pass
@@ -293,8 +301,16 @@ class Shell:
         bar = tk.Frame(self.body, bg=BG)
         bar.pack(fill="both", expand=True, padx=8, pady=6)
         self.time_var = tk.StringVar(value="")
-        tk.Label(bar, text="זמן נותר", fg=SUB, bg=BG, font=(FONT, 11)).pack(side="right")
-        tk.Label(bar, textvariable=self.time_var, fg=FG, bg=BG, font=(FONT, 14, "bold"), width=8).pack(side="right")
+        grip = tk.Label(bar, text="⋮⋮", fg=SUB, bg=BG, font=(FONT, 14), cursor="sb_h_double_arrow")
+        grip.pack(side="right", padx=(0, 6))
+        t1 = tk.Label(bar, text="זמן נותר", fg=SUB, bg=BG, font=(FONT, 11))
+        t1.pack(side="right")
+        t2 = tk.Label(bar, textvariable=self.time_var, fg=FG, bg=BG, font=(FONT, 14, "bold"), width=8)
+        t2.pack(side="right")
+        # drag the bar sideways (along the top edge) by the handle or any non-button part
+        for w in (bar, grip, t1, t2):
+            w.bind("<ButtonPress-1>", self._drag_start)
+            w.bind("<B1-Motion>", self._drag_move)
         tk.Button(bar, text="יציאה", command=self.do_logout).pack(side="left", padx=4)
         self.apps_btn = tk.Menubutton(bar, text="תוכנות ▾", relief="raised")
         self.apps_btn.pack(side="left", padx=4)
@@ -310,6 +326,17 @@ class Shell:
             if not apps:
                 menu.add_command(label="(אין תוכנות מורשות)", state="disabled")
         self.background(lambda: self.client.call("apps"), got)
+
+    def _drag_start(self, e) -> None:
+        self._drag_dx = e.x_root - self.root.winfo_x()
+
+    def _drag_move(self, e) -> None:
+        if self.screen != "bar":
+            return
+        w = self.root.winfo_width()
+        x = max(0, min(self.root.winfo_screenwidth() - w, e.x_root - self._drag_dx))
+        self.bar_x = x
+        self.root.geometry(f"+{x}+{0 if not WINDOWED else self.root.winfo_y()}")
 
     def do_logout(self) -> None:
         self.background(lambda: self.client.call("logout"), self.on_result)

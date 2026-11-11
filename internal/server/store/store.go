@@ -108,7 +108,7 @@ func (t *Tx) queryRow(q string, args ...any) *sql.Row        { return t.tx.Query
 func (t *Tx) query(q string, args ...any) (*sql.Rows, error) { return t.tx.Query(q, args...) }
 
 // schema version, bumped by future migrations.
-const schemaVersion = 2
+const schemaVersion = 3
 
 func migrate(db *sql.DB) error {
 	var v int
@@ -124,8 +124,50 @@ func migrate(db *sql.DB) error {
 			return err
 		}
 	}
+	if v >= 1 && v < 3 {
+		if err := migrateAppKinds(db); err != nil {
+			return fmt.Errorf("v3 app kinds: %w", err)
+		}
+	}
 	_, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion))
 	return err
+}
+
+// migrateAppKinds (v3): app_catalog gets a kind (app / system) and the unique
+// key becomes (path, kind). SQLite can't change a constraint in place, so the
+// table is rebuilt (ids kept, so user_apps stays valid). explorer.exe entries
+// existing before v3 were added for the desktop: they become "system".
+func migrateAppKinds(db *sql.DB) error {
+	var has int
+	db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('app_catalog') WHERE name='kind'`).Scan(&has)
+	if has > 0 {
+		return nil
+	}
+	if _, err := db.Exec(`PRAGMA foreign_keys=OFF`); err != nil {
+		return err
+	}
+	defer db.Exec(`PRAGMA foreign_keys=ON`)
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, q := range []string{
+		`CREATE TABLE app_catalog_v3 (
+		  id INTEGER PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL,
+		  sha256 TEXT NOT NULL DEFAULT '', for_all INTEGER NOT NULL DEFAULT 0,
+		  kind TEXT NOT NULL DEFAULT 'app', UNIQUE (path, kind))`,
+		`INSERT INTO app_catalog_v3 (id, name, path, sha256, for_all, kind)
+		  SELECT id, name, path, sha256, for_all,
+		    CASE WHEN lower(path) LIKE '%\explorer.exe' THEN 'system' ELSE 'app' END FROM app_catalog`,
+		`DROP TABLE app_catalog`,
+		`ALTER TABLE app_catalog_v3 RENAME TO app_catalog`,
+	} {
+		if _, err := tx.Exec(q); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func nullInt(p *int64) any {

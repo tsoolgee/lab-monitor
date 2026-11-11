@@ -116,12 +116,17 @@ CREATE TABLE IF NOT EXISTS exit_passwords (
 );
 
 -- approved programs: open to everyone (for_all) or opened per user (user_apps)
+-- kind: app = shown in the user's programs menu; system = not shown, starts by
+-- itself on the station (the desktop = explorer.exe, helpers). The same exe may be
+-- both (explorer: the desktop as system, File Explorer as app).
 CREATE TABLE IF NOT EXISTS app_catalog (
   id      INTEGER PRIMARY KEY,
   name    TEXT NOT NULL,
-  path    TEXT UNIQUE NOT NULL,          -- full path in a protected folder (never a bare name)
+  path    TEXT NOT NULL,                 -- full path in a protected folder (never a bare name)
   sha256  TEXT NOT NULL DEFAULT '',      -- optional pin: path AND hash must match
-  for_all INTEGER NOT NULL DEFAULT 0
+  for_all INTEGER NOT NULL DEFAULT 0,
+  kind    TEXT NOT NULL DEFAULT 'app',
+  UNIQUE (path, kind)
 );
 CREATE TABLE IF NOT EXISTS user_apps (
   user_id INTEGER NOT NULL REFERENCES users(id),

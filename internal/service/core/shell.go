@@ -98,14 +98,21 @@ func (s *Station) LauncherApps() []App {
 	if p == nil {
 		return out
 	}
+	seen := map[string]bool{}
 	for _, r := range p.Apps.Apps {
-		if r.Kind != matcher.KindPath || !strings.HasSuffix(strings.ToLower(r.Value), ".exe") {
+		// system programs start by themselves and are never in the menu; programs
+		// not installed on this PC are left out (a preset lists several folders)
+		if r.System || r.Kind != matcher.KindPath || !strings.HasSuffix(strings.ToLower(r.Value), ".exe") || !s.installed(r.Value) {
 			continue
 		}
 		name := r.AppName
 		if name == "" {
 			name = strings.TrimSuffix(filepath.Base(r.Value), filepath.Ext(r.Value))
 		}
+		if seen[strings.ToLower(name)] {
+			continue // the same program in two folders (32/64-bit): once in the menu
+		}
+		seen[strings.ToLower(name)] = true
 		out = append(out, App{ID: appID(r.Value), Name: name, Path: r.Value})
 	}
 	return out

@@ -45,6 +45,9 @@ type AppRule struct {
 	// SHA256 (path rules only): the file must ALSO have this hash, so a renamed
 	// or replaced file at the same path is not allowed.
 	SHA256 string `json:"sha256,omitempty"`
+	// System: allowed like any rule, but not shown in the user's programs menu;
+	// the station starts it by itself (the desktop, helpers).
+	System bool `json:"system,omitempty"`
 }
 
 type AppProfile struct {

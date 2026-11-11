@@ -21,6 +21,20 @@ type CatalogApp struct {
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256,omitempty"`
 	ForAll bool   `json:"for_all"`
+	Kind   string `json:"kind"` // AppKindApp (in the menu) or AppKindSystem (hidden, starts by itself)
+}
+
+// App kinds.
+const (
+	AppKindApp    = "app"
+	AppKindSystem = "system"
+)
+
+func normKind(k string) string {
+	if k == AppKindSystem {
+		return AppKindSystem
+	}
+	return AppKindApp
 }
 
 var (
@@ -65,7 +79,7 @@ func ValidateApp(a CatalogApp) error {
 func scanApp(r interface{ Scan(...any) error }) (CatalogApp, error) {
 	var a CatalogApp
 	var all int64
-	err := r.Scan(&a.ID, &a.Name, &a.Path, &a.SHA256, &all)
+	err := r.Scan(&a.ID, &a.Name, &a.Path, &a.SHA256, &all, &a.Kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrNotFound
 	}
@@ -74,7 +88,7 @@ func scanApp(r interface{ Scan(...any) error }) (CatalogApp, error) {
 }
 
 func (t *Tx) apps(q string, args ...any) ([]CatalogApp, error) {
-	rows, err := t.query(`SELECT id, name, path, sha256, for_all FROM app_catalog `+q, args...)
+	rows, err := t.query(`SELECT id, name, path, sha256, for_all, kind FROM app_catalog `+q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -98,8 +112,8 @@ func (t *Tx) CreateApp(a CatalogApp) (int64, error) {
 	if err := ValidateApp(a); err != nil {
 		return 0, err
 	}
-	res, err := t.exec(`INSERT INTO app_catalog (name, path, sha256, for_all) VALUES (?,?,?,?)`,
-		strings.TrimSpace(a.Name), strings.TrimSpace(a.Path), strings.ToLower(a.SHA256), boolInt(a.ForAll))
+	res, err := t.exec(`INSERT INTO app_catalog (name, path, sha256, for_all, kind) VALUES (?,?,?,?,?)`,
+		strings.TrimSpace(a.Name), strings.TrimSpace(a.Path), strings.ToLower(a.SHA256), boolInt(a.ForAll), normKind(a.Kind))
 	if isUnique(err) {
 		return 0, ErrConflict
 	}
@@ -114,8 +128,11 @@ func (t *Tx) UpdateApp(a CatalogApp) error {
 	if err := ValidateApp(a); err != nil {
 		return err
 	}
-	res, err := t.exec(`UPDATE app_catalog SET name=?, path=?, sha256=?, for_all=? WHERE id=?`,
-		strings.TrimSpace(a.Name), strings.TrimSpace(a.Path), strings.ToLower(a.SHA256), boolInt(a.ForAll), a.ID)
+	res, err := t.exec(`UPDATE app_catalog SET name=?, path=?, sha256=?, for_all=?, kind=? WHERE id=?`,
+		strings.TrimSpace(a.Name), strings.TrimSpace(a.Path), strings.ToLower(a.SHA256), boolInt(a.ForAll), normKind(a.Kind), a.ID)
+	if isUnique(err) {
+		return ErrConflict
+	}
 	return mustAffect(res, err)
 }
 

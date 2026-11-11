@@ -685,12 +685,31 @@ loaders.settings = async () => {
     return `<label>${esc(SETTING[k][0])}${input}${SETTING[k][1] ? `<span class="muted small">${esc(SETTING[k][1])}</span>` : ""}</label>`;
   }).join("");
   $$("[data-set]").forEach(i => i.disabled = !editable);
-  const apps = await api("GET", "apps");
-  $("#app-table").innerHTML = table([["שם", a => `<b>${esc(a.name)}</b>`], ["נתיב", a => `<span class="ltr small">${esc(a.path)}</span>${a.sha256 ? ' <span class="pill">🔒 hash</span>' : ""}`],
-    ["", a => a.for_all ? "פתוחה לכולם" : '<span class="muted">לפי משתמש</span>'],
-    ["", a => can("policy") ? `<button class="link" data-appedit="${a.id}">עריכה</button><button class="link danger" data-appdel="${a.id}">מחיקה</button>` : ""]], apps, "אין תוכנות — הכל חסום");
+  const [apps, presets] = await Promise.all([api("GET", "apps"), api("GET", "apps/presets")]);
+  $("#preset-list").innerHTML = presets.map(p => `<div class="preset">
+      <b>${esc(p.name)}</b> <span class="pill">${p.kind === "system" ? "מערכת" : "בתפריט"}</span>
+      ${p.added === "for_all" ? '<span class="pill success">✔ פתוחה לכולם</span>' : p.added === "per_user" ? '<span class="pill">✔ בקטלוג, לפי משתמש</span>' : ""}
+      ${p.note ? `<div class="muted small">${esc(p.note)}</div>` : ""}
+      ${can("policy") && p.added !== "for_all" ? `<div><button class="link" data-preset="${esc(p.key)}" data-all="1">לכולם</button>${p.added ? "" : `<button class="link" data-preset="${esc(p.key)}" data-all="">רק לקטלוג</button>`}</div>` : ""}
+    </div>`).join("");
+  $$("[data-preset]").forEach(b => b.onclick = () => run(() => api("POST", `apps/presets/${b.dataset.preset}`, { for_all: !!b.dataset.all }),
+    b.dataset.all ? "נוספה לכולם ונשלחה לעמדות" : "נוספה לקטלוג. פותחים אותה למשתמשים בעריכת משתמש").then(loaders.settings));
+  // one row per program: a preset adds the same program in several folders (32/64-bit, Office versions)
+  const groups = [];
+  for (const a of apps) {
+    const g = groups.find(x => x.name === a.name && x.kind === a.kind && x.for_all === a.for_all);
+    if (g) g.items.push(a); else groups.push({ name: a.name, kind: a.kind, for_all: a.for_all, items: [a] });
+  }
+  $("#app-table").innerHTML = table([["שם", g => `<b>${esc(g.name)}</b>`],
+    ["נתיב", g => g.items.length === 1
+      ? `<span class="ltr small">${esc(g.items[0].path)}</span>${g.items[0].sha256 ? ' <span class="pill">🔒 hash</span>' : ""}`
+      : `<details><summary class="small">${g.items.length} נתיבים אפשריים (כל עמדה משתמשת במה שמותקן אצלה)</summary>${g.items.map(a => `<div class="ltr small">${esc(a.path)}</div>`).join("")}</details>`],
+    ["סוג", g => g.kind === "system" ? '<span class="pill">מערכת — עולה לבד</span>' : "בתפריט"],
+    ["", g => g.for_all ? "פתוחה לכולם" : '<span class="muted">לפי משתמש</span>'],
+    ["", g => can("policy") ? (g.items.length === 1 ? `<button class="link" data-appedit="${g.items[0].id}">עריכה</button>` : "") +
+      `<button class="link danger" data-appdel="${g.items.map(a => a.id).join(",")}">מחיקה</button>` : ""]], groups, "אין תוכנות — הכל חסום");
   $$("[data-appedit]").forEach(b => b.onclick = () => editApp(apps.find(a => a.id === +b.dataset.appedit)));
-  $$("[data-appdel]").forEach(b => b.onclick = () => run(() => api("DELETE", `apps/${b.dataset.appdel}`), "נמחקה").then(loaders.settings));
+  $$("[data-appdel]").forEach(b => b.onclick = () => run(async () => { for (const id of b.dataset.appdel.split(",")) await api("DELETE", `apps/${id}`); }, "נמחקה").then(loaders.settings));
   $("#exit-scope").innerHTML = `<option value="*">סיסמת שרת — כל העמדות</option>` +
     sts.map(x => `<option value="${esc(x.StationID)}">סיסמת שרת — עמדה ${esc(x.StationID)} בלבד</option>`).join("") +
     sts.map(x => `<option value="local:${esc(x.StationID)}">הסיסמה המקומית של עמדה ${esc(x.StationID)}</option>`).join("");
@@ -705,9 +724,10 @@ function editApp(a) {
     { name: "name", label: "שם (כפי שיוצג במשגר)", value: a ? a.name : "", required: true },
     { name: "path", label: "נתיב מלא לקובץ ה-EXE", value: a ? a.path : "", required: true, ltr: true, placeholder: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" },
     { name: "sha256", label: "SHA-256 (לא חובה)", value: a ? a.sha256 : "", ltr: true, hint: "עם hash: רק הקובץ המדויק הזה מותר. שימו לב שעדכון של התוכנה משנה את ה-hash." },
+    { name: "kind", label: "סוג", type: "select", value: a ? a.kind : "app", options: [["app", "בתפריט — המשתמש מפעיל אותה"], ["system", "מערכת — לא מוצגת, עולה לבד בעמדה"]] },
     { name: "for_all", label: "פתוחה לכל המשתמשים", type: "checkbox", value: a ? a.for_all : false },
   ], async v => {
-    const body = { name: v.name, path: v.path.trim(), sha256: v.sha256.trim(), for_all: v.for_all };
+    const body = { name: v.name, path: v.path.trim(), sha256: v.sha256.trim(), for_all: v.for_all, kind: v.kind };
     if (a) await api("PUT", `apps/${a.id}`, body); else await api("POST", "apps", body);
     toast("נשמר ונשלח לעמדות"); loaders.settings();
   });

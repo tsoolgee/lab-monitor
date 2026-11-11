@@ -76,3 +76,29 @@ func TestWatchdog(t *testing.T) {
 		t.Fatalf("after an hour: %s", a)
 	}
 }
+
+
+// Notepad, Calculator, Settings... sit in System32 (allowed for OS helpers) but
+// open only when the catalog allows them.
+func TestUserFacingSystemApps(t *testing.T) {
+	procs := []Proc{
+		{PID: 1, UserSID: kiosk, Path: `C:\Windows\System32\notepad.exe`},
+		{PID: 2, UserSID: kiosk, Path: `C:\Windows\System32\calc.exe`},
+		{PID: 3, UserSID: kiosk, Path: `C:\Windows\ImmersiveControlPanel\SystemSettings.exe`},
+		{PID: 4, UserSID: kiosk, Path: `C:\Windows\System32\RuntimeBroker.exe`},
+		{PID: 5, UserSID: "S-1-5-18", Path: `C:\Windows\System32\notepad.exe`},
+	}
+	prof := matcher.AppProfile{EnforceBlock: true, Apps: []matcher.AppRule{{Kind: matcher.KindPath, Value: `C:\Windows\System32\calc.exe`}}}
+	got := map[uint32]bool{}
+	for _, v := range Scan(ScanInput{Procs: procs, KioskSID: kiosk, Profile: prof}) {
+		got[v.Proc.PID] = true
+	}
+	if !got[1] || got[2] || !got[3] || got[4] || got[5] {
+		t.Fatalf("killed %v: want notepad + settings only", got)
+	}
+	// audit mode (enforcement off) never kills
+	prof.EnforceBlock = false
+	if v := Scan(ScanInput{Procs: procs, KioskSID: kiosk, Profile: prof}); len(v) != 0 {
+		t.Fatalf("audit mode killed %d", len(v))
+	}
+}
