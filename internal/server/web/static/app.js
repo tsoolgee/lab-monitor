@@ -644,6 +644,16 @@ async function editUser(u) {
     toast("נשמר"); loaders.users();
   });
   bindRevoke(u.id);
+  if (can("users")) { // delete, at the bottom of the card
+    const del = h(`<button type="button" class="danger" id="dlg-del-user">מחיקת המשתמש</button>`);
+    $("#dlg .actions").append(del);
+    del.onclick = () => {
+      $("#dlg").close();
+      dialog(`מחיקת ${u.display_name}`, [{ html: `<p>המשתמש לא יוכל להיכנס יותר ולא יופיע ברשימות. ההיסטוריה שלו (שימושים, תשלומים, פניות) נשמרת בדוחות ובקופה.</p><p>אם הוא מחובר עכשיו לעמדה, הוא ינותק.</p>` }],
+        async () => { await api("DELETE", `users/${u.id}`); toast("המשתמש נמחק"); loaders.users(); }, "מחיקה");
+    };
+    $("#dlg").addEventListener("close", () => del.remove(), { once: true });
+  }
 }
 function topup(id) {
   const u = state.users.find(x => x.id === id);

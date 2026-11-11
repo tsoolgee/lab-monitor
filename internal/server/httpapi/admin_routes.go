@@ -69,6 +69,7 @@ func (a *Admin) AdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+p+"users", a.authed(PermView, a.listUsers))
 	mux.HandleFunc("POST "+p+"users", a.authed(PermUsers, a.createUser))
 	mux.HandleFunc("PUT "+p+"users/{id}", a.authed(PermUsers, a.updateUser))
+	mux.HandleFunc("DELETE "+p+"users/{id}", a.authed(PermUsers, a.deleteUser))
 	mux.HandleFunc("POST "+p+"users/{id}/password", a.authed(PermUsers, a.setUserPassword))
 	mux.HandleFunc("POST "+p+"users/{id}/ledger", a.authed(PermBalance, a.addLedger))
 	mux.HandleFunc("GET "+p+"users/{id}/ledger", a.authed(PermView, a.userLedger))
@@ -1383,4 +1384,41 @@ func (a *Admin) chatToUser(w http.ResponseWriter, r *http.Request, s *Session) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"station": station, "delivered": delivered})
+}
+
+// deleteUser ends the user's open sessions and removes them from the panel and
+// from login (the history stays). Audited.
+func (a *Admin) deleteUser(w http.ResponseWriter, r *http.Request, s *Session) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	var open []string
+	var name string
+	if err := a.St.WithTx(r.Context(), func(t *store.Tx) error {
+		u, err := t.UserByID(id)
+		if err != nil {
+			return err
+		}
+		name = u.DisplayName
+		ss, err := t.OpenSessionsForUser(id)
+		for _, x := range ss {
+			open = append(open, x.SessionID)
+		}
+		return err
+	}); err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	for _, sid := range open { // outside the transaction (one store connection)
+		a.Acct.End(r.Context(), sid, "", store.EndAdminForced, "admin:"+s.aid(), s.IP)
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		if err := t.DeleteUser(id); err != nil {
+			return nil, err
+		}
+		return map[string]bool{"ok": true}, s.audit(t, "user.delete", "user:"+strconvI(id), map[string]string{"name": name})
+	})
+	a.Hub.RefreshPolicy("")
 }

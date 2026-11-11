@@ -108,7 +108,7 @@ func (t *Tx) queryRow(q string, args ...any) *sql.Row        { return t.tx.Query
 func (t *Tx) query(q string, args ...any) (*sql.Rows, error) { return t.tx.Query(q, args...) }
 
 // schema version, bumped by future migrations.
-const schemaVersion = 7
+const schemaVersion = 8
 
 func migrate(db *sql.DB) error {
 	var v int
@@ -149,6 +149,12 @@ func migrate(db *sql.DB) error {
 	if v >= 1 && v < 7 {
 		// v7: a chat line belongs to a user too (requests from the personal area, history per user)
 		if _, err := db.Exec(`ALTER TABLE chat_messages ADD COLUMN user_id INTEGER`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return err
+		}
+	}
+	if v >= 1 && v < 8 {
+		// v8: deleting a user keeps the row (ledger, usage, chat stay whole) but hides it
+		if _, err := db.Exec(`ALTER TABLE users ADD COLUMN deleted_at INTEGER`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			return err
 		}
 	}

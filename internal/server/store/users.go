@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"database/sql"
 	"errors"
 	"strings"
@@ -154,7 +155,7 @@ func (t *Tx) UserByNationalID(nid string) (User, error) {
 
 // ListUsers returns all users ordered by display name.
 func (t *Tx) ListUsers() ([]User, error) {
-	rows, err := t.query(`SELECT ` + userCols + ` FROM users ORDER BY display_name, id`)
+	rows, err := t.query(`SELECT ` + userCols + ` FROM users WHERE deleted_at IS NULL ORDER BY display_name, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -255,4 +256,24 @@ func (t *Tx) SetUserKioskAdmin(id int64, on bool) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// DeleteUser removes a user from the panel and from login. The row stays, so
+// the ledger (and its integrity check), usage history, reports and chat keep
+// working and keep the name; the ID number is freed for a new user.
+func (t *Tx) DeleteUser(id int64) error {
+	u, err := t.UserByID(id)
+	if err != nil {
+		return err
+	}
+	res, err := t.exec(`UPDATE users SET deleted_at=?, is_active=0, kiosk_admin=0, national_id=?, updated_at=? WHERE id=? AND deleted_at IS NULL`,
+		t.now, fmt.Sprintf("deleted-%d-%s", id, u.NationalID), t.now, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	_, err = t.exec(`DELETE FROM user_apps WHERE user_id=?`, id)
+	return err
 }
