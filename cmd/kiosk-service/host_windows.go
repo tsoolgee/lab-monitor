@@ -3,6 +3,7 @@
 package main
 
 import (
+	"runtime"
 	"context"
 	"fmt"
 	"os"
@@ -113,6 +114,14 @@ func startHost(ctx context.Context, st *core.Station, cfg core.Config) error {
 	}
 	st.Actions = winActions{kioskSID: sid, shellPath: shellPath}
 	st.AppInstalled = core.FileInstalled
+	core.Is64BitOS = func() bool {
+		if runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64" {
+			return true
+		}
+		var wow bool
+		windows.IsWow64Process(windows.CurrentProcess(), &wow)
+		return wow
+	}
 	// restart from the tray menu: exit after the reply; the service manager starts
 	// it again (recovery: restart), and the watchdog brings the Shell back
 	st.RestartService = func() {
@@ -281,9 +290,9 @@ func explorerConfigLoop(ctx context.Context, st *core.Station) {
 // printLoop makes printing paid: the kiosk user's jobs are held until the
 // server charged them (printmon). Free during maintenance (F8 / admin).
 func printLoop(ctx context.Context, st *core.Station, kioskUser string) {
-	m := &printmon.Monitor{Sp: printmon.Winspool{}, KioskUser: kioskUser,
-		Charge: func(sheets int64, color bool, what string) (string, error) {
-			r, err := st.ChargePrint(ctx, sheets, color, what)
+	m := &printmon.Monitor{Sp: printmon.Winspool{}, KioskUser: kioskUser, Done: &printmon.FileSet{Path: filepath.Join(st.Files().Dir, "print-done.json")},
+		Charge: func(sheets int64, color bool, what string, started bool) (string, error) {
+			r, err := st.ChargePrint(ctx, sheets, color, what, started)
 			if err != nil {
 				st.Log.Printf("print: %d sheets refused: %v", sheets, err)
 			}

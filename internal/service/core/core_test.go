@@ -286,7 +286,7 @@ func TestTamperedCacheRejected(t *testing.T) {
 	var pol map[string]any
 	json.Unmarshal(p.Policy.Payload, &pol)
 	pol["fail_mode"] = "GRACE"
-	pol["valid_until"] = 9999999999
+	pol["valid_until"] = int64(9999999999)
 	p.Policy.Payload, _ = json.Marshal(pol)
 	f.writeJSON("state.json", p)
 	st2, err := Open(f)

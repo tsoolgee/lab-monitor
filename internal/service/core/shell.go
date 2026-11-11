@@ -189,6 +189,12 @@ func (b PipeBackend) Reply(text string) error {
 	if text == "" || len([]rune(text)) > 500 {
 		return ErrBadReply
 	}
+	b.S.mu.Lock()
+	online := b.S.link != nil && b.S.connected
+	b.S.mu.Unlock()
+	if !online {
+		return ErrOffline
+	}
 	b.S.event("chat", "info", map[string]any{"text": text})
 	return nil
 }
@@ -230,7 +236,7 @@ func (b PipeBackend) Launch(id string, c pipe.ClientInfo) error {
 func (s *Station) LockLocal(message string) {
 	s.mu.Lock()
 	s.p.Locked = true
-	s.message = message
+	s.p.LockMessage = message
 	s.saveLocked()
 	s.mu.Unlock()
 	s.endSession("policy_violation")

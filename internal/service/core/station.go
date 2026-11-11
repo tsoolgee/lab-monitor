@@ -83,7 +83,8 @@ type persisted struct {
 	OfflineUsage map[string]int64 `json:"offline_usage,omitempty"`
 	Seen         map[string]int64 `json:"seen_commands,omitempty"` // command id -> expires_at
 	Locked       bool             `json:"locked"`
-	NetReboots   []int64          `json:"net_reboots,omitempty"` // times of reboots for lost network (last 24 h)
+	LockMessage  string           `json:"lock_message,omitempty"` // why the station itself locked (quarantine)
+	NetReboots   []int64          `json:"net_reboots,omitempty"`  // times of reboots for lost network (last 24 h)
 	// DeferredUpdate: an "at restart" update (from a signed command) waiting for the next start
 	DeferredUpdate   *protocol.UpdateParams `json:"deferred_update,omitempty"`
 	NetRebootWaiting bool                   `json:"net_reboot_waiting,omitempty"` // rebooted for lost network, not connected since
@@ -95,6 +96,7 @@ type Snapshot struct {
 	StationID    string   `json:"station_id"`
 	Mode         string   `json:"mode"`
 	Locked       bool     `json:"locked"`
+	LockMessage  string   `json:"lock_message,omitempty"` // shown on the lock screen (not the chat message)
 	Maintenance  bool     `json:"maintenance"`
 	CanLogin     bool     `json:"can_login"`
 	ExitEnabled  bool     `json:"exit_enabled"`
@@ -205,7 +207,7 @@ func (s *Station) StationID() string { return s.cfg.StationID }
 
 func (s *Station) snapshotLocked() Snapshot {
 	now := s.Now().Unix()
-	sn := Snapshot{StationID: s.cfg.StationID, Mode: ModeOffline, Locked: s.p.Locked,
+	sn := Snapshot{StationID: s.cfg.StationID, Mode: ModeOffline, Locked: s.p.Locked, LockMessage: s.p.LockMessage,
 		Maintenance: s.p.MaintUntil > now, Message: s.message, MessageID: s.messageID, MessageLocal: s.messageLocal, ShowID: true}
 	if s.connected {
 		sn.Mode = ModeOnline
@@ -534,6 +536,7 @@ func (s *Station) endSession(reason string) {
 		s.mu.Unlock()
 		return
 	}
+	s.message, s.messageLocal = "", false // the next user must not see it
 	if sess.OfflineFrom > 0 && !sess.Lobby {
 		used := s.Now().Unix() - sess.OfflineFrom
 		if used > 0 {
@@ -580,13 +583,18 @@ func (s *Station) Tick() {
 	now := s.Now()
 	s.mu.Lock()
 	sess := s.p.Session
+	maintEnded := false
 	if s.p.MaintUntil > 0 && s.p.MaintUntil <= now.Unix() {
 		s.p.MaintUntil = 0
 		s.saveLocked()
+		maintEnded = true
 		go s.Actions.Maintenance(false)
 	}
 	if sess == nil {
 		s.mu.Unlock()
+		if maintEnded {
+			s.changed() // the Shell shows the kiosk again right away
+		}
 		return
 	}
 	offline := !s.connected && now.Sub(s.lostAt) > s.DisconnectTolerance
@@ -656,6 +664,7 @@ func (s *Station) execute(c protocol.Command) (bool, string) {
 		lock := c.Type == protocol.CmdLockStation
 		s.mu.Lock()
 		s.p.Locked = lock
+		s.p.LockMessage = "" // an admin lock shows the default text; unlock clears a quarantine reason
 		s.saveLocked()
 		s.mu.Unlock()
 		if lock {

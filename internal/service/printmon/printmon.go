@@ -50,7 +50,13 @@ type Monitor struct {
 	Sp        Spooler
 	KioskUser string
 	// Charge asks the server; nil error = charged (or free), release the job.
-	Charge func(sheets int64, color bool, what string) (notice string, err error)
+	// started = the printer is already printing it (charged after the fact).
+	Charge func(sheets int64, color bool, what string, started bool) (notice string, err error)
+	// Done remembers handled jobs across a restart (nil = memory only).
+	Done interface {
+		Has(key string) bool
+		Add(key string)
+	}
 	// Notice shows a message on the kiosk screen.
 	Notice func(string)
 	// Free: no charging now (maintenance after F8, or the station isn't enforcing).
@@ -88,6 +94,10 @@ func (m *Monitor) Step(now time.Time) error {
 			continue
 		}
 		t := m.jobs[k]
+		if t == nil && m.Done != nil && m.Done.Has(k+"\x00"+j.Document) {
+			m.jobs[k] = &tracked{first: now, done: true} // charged before the service restarted
+			continue
+		}
 		if t == nil {
 			t = &tracked{first: now}
 			m.jobs[k] = t
@@ -115,7 +125,10 @@ func (m *Monitor) Step(now time.Time) error {
 		pages, copies := max(1, j.Pages), max(1, j.Copies)
 		sheets := int64(pages * copies)
 		what := strings.TrimSpace(j.Printer + " · " + j.Document)
-		notice, err := m.Charge(sheets, j.Color, what)
+		notice, err := m.Charge(sheets, j.Color, what, started)
+		if m.Done != nil {
+			m.Done.Add(k + "\x00" + j.Document)
+		}
 		switch {
 		case started:
 			// a fast printer was quicker than us: it is charged anyway (into the debt if needed)

@@ -24,6 +24,12 @@ type PrintResult struct {
 // ChargePrint charges sheets pages (pages x copies) of a job printed in an open
 // session on stationID. Nothing is charged when printing is free.
 func (e *Engine) ChargePrint(ctx context.Context, sessionID, stationID string, sheets int64, color bool, what string) (PrintResult, error) {
+	return e.ChargePrintX(ctx, sessionID, stationID, sheets, color, what, false)
+}
+
+// ChargePrintX: started = the printer already printed it, so it is charged even
+// beyond the debt limit (the station could not hold it).
+func (e *Engine) ChargePrintX(ctx context.Context, sessionID, stationID string, sheets int64, color bool, what string, started bool) (PrintResult, error) {
 	var r PrintResult
 	if sheets <= 0 || sheets > 5000 {
 		return r, errors.New("bad_pages")
@@ -56,7 +62,7 @@ func (e *Engine) ChargePrint(ctx context.Context, sessionID, stationID string, s
 		if cost == 0 {
 			return nil
 		}
-		if u.CreditAgorot+maxDebt(t, c, u) < cost {
+		if !started && u.CreditAgorot+maxDebt(t, c, u) < cost {
 			return ErrNoCredit
 		}
 		note := fmt.Sprintf("הדפסה: %d דפים", sheets)

@@ -54,6 +54,23 @@ func userFacingSystemApp(path string) bool {
 	return false
 }
 
+// storeAppAllowed: on Windows 11, System32\notepad.exe (and Paint) start the
+// Store app under Program Files\WindowsApps. It is allowed when the catalog
+// allows the program of the same name.
+func storeAppAllowed(path string, prof matcher.AppProfile) bool {
+	p := strings.ToLower(path)
+	if !strings.Contains(p, `\program files\windowsapps\`) {
+		return false
+	}
+	name := strings.ToLower(filepath.Base(p))
+	for _, r := range prof.Apps {
+		if r.Kind == matcher.KindPath && strings.ToLower(filepath.Base(r.Value)) == name {
+			return true
+		}
+	}
+	return false
+}
+
 // ScanInput is everything Scan needs.
 type ScanInput struct {
 	Procs      []Proc
@@ -89,6 +106,9 @@ func Scan(in ScanInput) []Verdict {
 		info := matcher.ProcInfo{Path: p.Path, FileName: filepath.Base(p.Path), SHA256: p.SHA256}
 		if userFacingSystemApp(p.Path) {
 			// allowed only by the policy itself, never by the OS-folder rule
+			if storeAppAllowed(p.Path, in.Profile) {
+				continue
+			}
 			if d, _ := matcher.Decide(info, in.Profile, nil, nil); d != matcher.Allowed {
 				out = append(out, Verdict{Proc: p, Reason: "not_in_catalog"})
 			}

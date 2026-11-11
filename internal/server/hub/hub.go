@@ -400,7 +400,7 @@ func (h *Hub) handle(c *conn, m protocol.Msg) error {
 			c.fail(m.ID, "bad_request")
 			return nil
 		}
-		res, err := h.acct.ChargePrint(c.ctx, b.SessionID, c.stationID, b.Sheets, b.Color, b.What)
+		res, err := h.acct.ChargePrintX(c.ctx, b.SessionID, c.stationID, b.Sheets, b.Color, b.What, b.Started)
 		if errors.Is(err, accounting.ErrNoCredit) {
 			c.fail(m.ID, "no_credit")
 			return nil

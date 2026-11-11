@@ -33,7 +33,7 @@ func TestPaidPrinting(t *testing.T) {
 	credit := int64(3) // sheets the user can pay for
 	var notices []string
 	m := &Monitor{Sp: sp, KioskUser: "KIOSK",
-		Charge: func(sheets int64, color bool, what string) (string, error) {
+		Charge: func(sheets int64, color bool, what string, started bool) (string, error) {
 			charged = append(charged, sheets)
 			if sheets > credit {
 				return "no credit", errors.New("no_credit")

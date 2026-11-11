@@ -89,6 +89,9 @@ func (s *Station) applyUpdate(p protocol.UpdateParams) (bool, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	for name, want := range p.Files {
+		if _, skip := s.updateTarget(name, p.Files); skip {
+			continue
+		}
 		url := fmt.Sprintf("https://%s/api/v1/station/update/%s/%s", s.cfg.serverName(), p.Version, name)
 		req, _ := httpNewRequest(ctx, url)
 		resp, err := cl.Do(req)
@@ -112,16 +115,18 @@ func (s *Station) applyUpdate(p protocol.UpdateParams) (bool, string) {
 		}
 	}
 	// swap: current -> .old, staged -> current; undo everything on any failure
-	var done []string
+	var done []string // full paths
 	undo := func() {
-		for _, n := range done {
-			cur := filepath.Join(s.InstallDir, n)
+		for _, cur := range done {
 			os.Remove(cur)
 			os.Rename(cur+".old", cur)
 		}
 	}
 	for name := range p.Files {
-		cur := filepath.Join(s.InstallDir, name)
+		cur, skip := s.updateTarget(name, p.Files)
+		if skip {
+			continue
+		}
 		os.Remove(cur + ".old")
 		if _, err := os.Stat(cur); err == nil {
 			if err := os.Rename(cur, cur+".old"); err != nil { // works for a running exe
@@ -134,7 +139,7 @@ func (s *Station) applyUpdate(p protocol.UpdateParams) (bool, string) {
 			undo()
 			return false, "swap_failed"
 		}
-		done = append(done, name)
+		done = append(done, cur)
 	}
 	os.RemoveAll(filepath.Join(s.InstallDir, ".update"))
 	st := updateState{Version: p.Version, Files: done}
@@ -162,7 +167,7 @@ func CheckUpdateTrial(f Files, installDir string) (rolledBack bool, err error) {
 		return false, f.writeJSON("update.json", st)
 	}
 	for _, n := range st.Files {
-		cur := filepath.Join(installDir, n)
+		cur := updatePath(installDir, n)
 		if _, err := os.Stat(cur + ".old"); err != nil {
 			continue
 		}
@@ -207,7 +212,7 @@ func (s *Station) confirmUpdate() {
 		return
 	}
 	for _, n := range st.Files {
-		os.Remove(filepath.Join(s.InstallDir, n) + ".old")
+		os.Remove(updatePath(s.InstallDir, n) + ".old")
 	}
 	os.Remove(filepath.Join(s.files.Dir, "update.json"))
 	s.Log.Printf("update to %s confirmed", st.Version)

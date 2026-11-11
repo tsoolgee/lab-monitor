@@ -102,3 +102,15 @@ func TestUserFacingSystemApps(t *testing.T) {
 		t.Fatalf("audit mode killed %d", len(v))
 	}
 }
+
+
+func TestStoreAppAllowed(t *testing.T) {
+	prof := matcher.AppProfile{EnforceBlock: true, Apps: []matcher.AppRule{{Kind: matcher.KindPath, Value: `C:\Windows\System32\notepad.exe`}}}
+	store := `C:\Program Files\WindowsApps\Microsoft.WindowsNotepad_11.2410.21.0_x64__8wekyb3d8bbwe\Notepad\Notepad.exe`
+	if v := Scan(ScanInput{Procs: []Proc{{PID: 1, UserSID: kiosk, Path: store}}, KioskSID: kiosk, Profile: prof}); len(v) != 0 {
+		t.Fatalf("Windows 11 Notepad killed although the catalog allows Notepad: %+v", v)
+	}
+	if v := Scan(ScanInput{Procs: []Proc{{PID: 1, UserSID: kiosk, Path: store}}, KioskSID: kiosk, Profile: matcher.AppProfile{EnforceBlock: true}}); len(v) != 1 {
+		t.Fatal("Notepad without a catalog entry must be closed")
+	}
+}

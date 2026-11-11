@@ -24,7 +24,7 @@ type PrintCharge struct {
 }
 
 // ChargePrint asks the server to charge sheets pages. Any error means: delete the job.
-func (s *Station) ChargePrint(ctx context.Context, sheets int64, color bool, what string) (PrintCharge, error) {
+func (s *Station) ChargePrint(ctx context.Context, sheets int64, color bool, what string, started bool) (PrintCharge, error) {
 	var r PrintCharge
 	s.mu.Lock()
 	sess, l := s.p.Session, s.link
@@ -37,7 +37,7 @@ func (s *Station) ChargePrint(ctx context.Context, sheets int64, color bool, wha
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	raw, err := l.request(ctx, protocol.MsgPrint, protocol.PrintBody{SessionID: sess.ID, Sheets: sheets, Color: color, What: what})
+	raw, err := l.request(ctx, protocol.MsgPrint, protocol.PrintBody{SessionID: sess.ID, Sheets: sheets, Color: color, What: what, Started: started})
 	if err != nil {
 		return r, err
 	}

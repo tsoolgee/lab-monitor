@@ -33,7 +33,12 @@ func startEnforcement(ctx context.Context, st *core.Station, cfg core.Config, en
 		},
 		Report: func(d netguard.Decision) {
 			if !d.Allowed { // allowed traffic is not reported one by one (volume)
-				st.ReportEvent("proxy", "info", map[string]any{"dest": fmt.Sprintf("%s:%d", d.Host, d.Port), "decision": "blocked:" + d.Reason})
+				prefix := "blocked:"
+				switch d.Reason {
+				case "upstream_error", "bad_tls", "sni_mismatch":
+					prefix = "error:" // the site is allowed but couldn't be reached: not for the "blocked sites" list
+				}
+				st.ReportEvent("proxy", "info", map[string]any{"dest": fmt.Sprintf("%s:%d", d.Host, d.Port), "decision": prefix + d.Reason})
 			}
 		}}
 	if _, err := px.Listen(addr); err != nil {

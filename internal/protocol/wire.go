@@ -147,7 +147,8 @@ type PrintBody struct {
 	SessionID string `json:"session_id"`
 	Sheets    int64  `json:"sheets"` // pages x copies
 	Color     bool   `json:"color"`
-	What      string `json:"what,omitempty"` // printer · document, for the user's history
+	What      string `json:"what,omitempty"`    // printer · document, for the user's history
+	Started   bool   `json:"started,omitempty"` // already printing: charge even beyond the debt limit
 }
 
 type OfflineUsageBody struct {
