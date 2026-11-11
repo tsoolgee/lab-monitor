@@ -258,6 +258,7 @@ const SETTING = {
   offline_after_sec: ["מנותק אחרי (שניות בלי דופק)", "גם הסשן נסגר אז, לפי הדופק האחרון"],
   session_grace_sec: ["תוספת חיוב בניתוק (שניות)", ""],
   concurrent_policy: ["משתמש שכבר מחובר בעמדה אחרת", ""],
+  bar_mode: ["הסרגל בזמן שימוש", "איך המשתמש יכול להזיז את הסרגל בעמדה. המיקום נשמר בעמדה גם למשתמש הבא"],
   lobby_max_sec: ["זמן מרבי באזור האישי (שניות)", "0 = ללא הגבלה. אפשר לקבוע אחרת לכל משתמש"],
   net_loss_reboot_sec: ["אתחול עמדה שאין לה חיבור לשרת אחרי (שניות)", "180 = שלוש דקות. 0 = לא לאתחל. מוגן מלולאה: לכל היותר 3 ביממה, ולא שוב עד שהחיבור חזר או עברה שעה"],
   policy_validity_sec: ["תוקף מדיניות בעמדה ללא שרת (שניות)", ""],
@@ -754,19 +755,92 @@ loaders.policies = async () => {
   $("#pv-station").innerHTML = sts.map(s => `<option>${esc(s.StationID)}</option>`).join("");
   $("#pv-user").innerHTML = `<option value="">(בלי משתמש)</option>` + users.map(u => `<option value="${u.id}">${esc(u.display_name)}</option>`).join("");
 };
-function editPolicy(p) {
+// Policy editor: a form like the rest of the panel; the JSON is still there
+// under "advanced" for anything the form does not cover.
+const POL_KINDS = [["path", "נתיב (קובץ, או תיקייה שמסתיימת ב-\\)"], ["signature", "מפרסם חתום"], ["hash", "SHA-256 של הקובץ"]];
+function polAppRow(a) {
+  return `<div class="exrow polapp">
+    <input data-pa="app_name" value="${esc(a.app_name || "")}" placeholder="שם בתפריט">
+    <select data-pa="kind">${POL_KINDS.map(k => `<option value="${k[0]}" ${k[0] === (a.kind || "path") ? "selected" : ""}>${k[1]}</option>`).join("")}</select>
+    <input data-pa="value" dir="ltr" value="${esc(a.value || "")}" placeholder="C:\\Program Files\\...\\app.exe">
+    <label class="check small"><input type="checkbox" data-pa="system" ${a.system ? "checked" : ""}> מערכת (מוסתרת, עולה לבד)</label>
+    <button type="button" class="link danger" data-padel title="הסרה">✕</button></div>`;
+}
+async function editPolicy(p) {
   const isNew = !p;
+  let b;
+  try { b = p ? JSON.parse(p.BodyJSON) : JSON.parse(JSON.stringify(POLICY_TEMPLATE)); } catch { b = {}; }
+  const catalog = await api("GET", "apps").catch(() => []);
+  const feats = b.features || {};
+  const triple = k => `<select data-feat="${k}">${[["", "כמו בהגדרות"], ["1", "פעיל"], ["0", "כבוי"]].map(o => `<option value="${o[0]}" ${(o[0] === "" ? !(k in feats) : (k in feats) && feats[k] === (o[0] === "1")) ? "selected" : ""}>${o[1]}</option>`).join("")}</select>`;
+  const known = new Set(["enforce_block", "apps", "allow_urls", "block_urls", "fail_mode", "schedule", "features"]);
   dialog(isNew ? "מדיניות חדשה" : `עריכה — ${p.Name}`, [
     { name: "name", label: "שם", value: p ? p.Name : "", required: true },
-    { name: "body", label: "תוכן (JSON)", type: "textarea", value: JSON.stringify(p ? JSON.parse(p.BodyJSON) : POLICY_TEMPLATE, null, 2), required: true },
-    { html: `<p class="muted small">apps: kind = path (נתיב מלא, או תיקייה שמסתיימת ב-\\) / hash (SHA-256) / signature (מפרסם חתום). schedule: ימים 0=ראשון. fail_mode: LOCK או GRACE. features: דריסת מתגים.</p>` },
+    { html: `<div class="poled">
+      <h4>תוכנות</h4>
+      <label class="check"><input type="checkbox" name="enforce_block" ${b.enforce_block !== false ? "checked" : ""}> לחסום כל תוכנה שאינה ברשימה</label>
+      <div id="pol-apps">${(b.apps || []).map(polAppRow).join("") || ""}</div>
+      <div class="toolbar">
+        <select id="pol-cat"><option value="">+ הוספה מהקטלוג…</option>${catalog.map(c => `<option value="${c.id}">${esc(c.name)}${c.kind === "system" ? " (מערכת)" : ""} — ${esc(c.path.length > 50 ? "…" + c.path.slice(-50) : c.path)}</option>`).join("")}</select>
+        <button type="button" class="link" id="pol-add">+ שורה ריקה</button>
+      </div>
+      <h4>אתרים</h4>
+      <div class="cols2">
+        <label>אתרים מותרים (שורה לכל אתר)<textarea name="allow_urls" dir="ltr" rows="4" placeholder="wikipedia.org">${esc((b.allow_urls || []).join("\n"))}</textarea></label>
+        <label>אתרים חסומים (שורה לכל אתר)<textarea name="block_urls" dir="ltr" rows="4">${esc((b.block_urls || []).join("\n"))}</textarea></label>
+      </div>
+      ${hoursHtml("ph", b.schedule && b.schedule.length ? JSON.stringify(b.schedule) : "always", null)}
+      <h4>כשאין חיבור לשרת</h4>
+      <label><select name="fail_mode">${[["", "כמו בהגדרות"], ["LOCK", "לנעול את העמדה"], ["GRACE", "להמשיך לעבוד זמנית"]].map(o => `<option value="${o[0]}" ${o[0] === (b.fail_mode || "") ? "selected" : ""}>${o[1]}</option>`).join("")}</select></label>
+      <h4>מתגים במדיניות הזו</h4>
+      <div class="polfeats">${Object.keys(FEATURE).map(k => `<label>${esc(FEATURE[k][0])}${triple(k)}</label>`).join("")}</div>
+      <details><summary>מתקדם (JSON)</summary>
+        <label class="check"><input type="checkbox" name="use_json"> לשמור את ה-JSON הזה במקום הטופס</label>
+        <textarea name="body_json" dir="ltr" rows="10">${esc(JSON.stringify(b, null, 2))}</textarea>
+      </details></div>` },
   ], async v => {
     let body;
-    try { body = JSON.parse(v.body); } catch { throw new Error("ה-JSON לא תקין"); }
+    if (v.use_json) {
+      try { body = JSON.parse(v.body_json); } catch { throw new Error("ה-JSON לא תקין"); }
+    } else {
+      body = {};
+      for (const k of Object.keys(b)) if (!known.has(k)) body[k] = b[k]; // fields the form does not show stay
+      body.enforce_block = !!v.enforce_block;
+      body.apps = $$("#pol-apps .polapp").map(r => {
+        const a = { kind: $("[data-pa=kind]", r).value, value: $("[data-pa=value]", r).value.trim() };
+        const n = $("[data-pa=app_name]", r).value.trim();
+        if (n) a.app_name = n;
+        if ($("[data-pa=system]", r).checked) a.system = true;
+        return a;
+      }).filter(a => a.value);
+      for (const a of body.apps) if (a.kind === "path" && !/^[a-zA-Z]:\\|^\\\\|^%/.test(a.value)) throw new Error(`נתיב לא מלא: ${a.value}`);
+      const lines = t => t.split("\n").map(x => x.trim()).filter(Boolean);
+      body.allow_urls = lines(v.allow_urls); body.block_urls = lines(v.block_urls);
+      const hrs = hoursRead("ph", v);
+      body.schedule = hrs === "always" || !hrs ? [] : JSON.parse(hrs);
+      if (v.fail_mode) body.fail_mode = v.fail_mode;
+      const f = {};
+      $$("[data-feat]").forEach(sel => { if (sel.value !== "") f[sel.dataset.feat] = sel.value === "1"; });
+      body.features = f;
+      for (const k of ["allow_urls", "block_urls", "schedule"]) if (!body[k].length) delete body[k];
+      if (!Object.keys(body.features).length) delete body.features;
+    }
     if (isNew) await api("POST", "policies", { name: v.name, body });
     else await api("PUT", `policies/${p.ID}`, { name: v.name, body });
     toast("נשמר ונשלח לעמדות"); loaders.policies();
   }, "שמירה");
+  const bindRows = () => $$("#pol-apps [data-padel]").forEach(x => x.onclick = () => x.closest(".polapp").remove());
+  bindRows();
+  $("#pol-add").onclick = () => { $("#pol-apps").insertAdjacentHTML("beforeend", polAppRow({})); bindRows(); };
+  $("#pol-cat").onchange = e => {
+    const c = catalog.find(x => String(x.id) === e.target.value);
+    e.target.value = "";
+    if (!c) return;
+    $("#pol-apps").insertAdjacentHTML("beforeend", polAppRow({ app_name: c.name, kind: "path", value: c.path, system: c.kind === "system" }));
+    bindRows();
+  };
+  $("#dlg").classList.add("wide");
+  $("#dlg").addEventListener("close", () => $("#dlg").classList.remove("wide"), { once: true });
 }
 $("#btn-add-policy").onclick = () => editPolicy(null);
 $("#btn-add-assign").onclick = async () => {
@@ -804,6 +878,7 @@ loaders.settings = async () => {
   $("#setting-list").innerHTML = Object.keys(SETTING).filter(k => k in s.settings).map(k => {
     let input;
     if (k === "concurrent_policy") input = `<select data-set="${k}">${[["ask", "לשאול את המשתמש אם לנתק את העמדה האחרת"], ["reject", "לדחות את הכניסה השנייה"], ["takeover", "לנתק את העמדה האחרת בלי לשאול"]].map(o => `<option value="${o[0]}" ${s.settings[k] === o[0] ? "selected" : ""}>${o[1]}</option>`).join("")}</select>`;
+    else if (k === "bar_mode") input = `<select data-set="${k}">${[["free", "נגרר לכל מקום במסך"], ["top", "נגרר רק לאורך החלק העליון"], ["fixed", "קבוע למעלה באמצע"]].map(o => `<option value="${o[0]}" ${s.settings[k] === o[0] ? "selected" : ""}>${o[1]}</option>`).join("")}</select>`;
     else if (k === "week_starts_on") input = `<select data-set="${k}">${days.map((d, i) => `<option value="${i}" ${+s.settings[k] === i ? "selected" : ""}>${d}</option>`).join("")}</select>`;
     else input = `<input data-set="${k}" value="${esc(s.settings[k])}" ${TEXT_SETTINGS.has(k) ? 'dir="ltr"' : 'type="number"'}>`;
     return `<label>${esc(SETTING[k][0])}${input}${SETTING[k][1] ? `<span class="muted small">${esc(SETTING[k][1])}</span>` : ""}</label>`;

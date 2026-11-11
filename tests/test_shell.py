@@ -169,3 +169,10 @@ def test_error_text_accepts_error_objects():
     assert texts.error_text("no_time") == texts.ERRORS["no_time"]
     assert texts.error_text(ServiceError("no_time")) == texts.ERRORS["no_time"]
     assert "weird" in texts.error_text("weird")
+
+
+def test_start_menu_keys():
+    from kiosk.shell import startblock
+    assert startblock.should_block(0x5B, False) and startblock.should_block(0x5C, False)
+    assert startblock.should_block(0x1B, True) and not startblock.should_block(0x1B, False)
+    assert not startblock.should_block(0x41, True)

@@ -107,3 +107,4 @@ func (f *fake) Reply(text string) error     { return nil }
 func (f *fake) Relock() error               { return nil }
 func (f *fake) RestartService() error       { return nil }
 func (f *fake) VerifyPassword(string) error { return nil }
+func (f *fake) SetBarPos(int, int) error         { return nil }

@@ -90,6 +90,13 @@ type persisted struct {
 	DeferredUpdate   *protocol.UpdateParams `json:"deferred_update,omitempty"`
 	NetRebootWaiting bool                   `json:"net_reboot_waiting,omitempty"` // rebooted for lost network, not connected since
 	MaintUntil       int64                  `json:"maintenance_until,omitempty"`
+	BarPos           *BarPos                `json:"bar_pos,omitempty"` // where users left the session bar
+}
+
+// BarPos is the session bar's place on the screen (pixels), kept for the next user.
+type BarPos struct {
+	X int `json:"x"`
+	Y int `json:"y"`
 }
 
 // Snapshot is what the Shell shows (via the Pipe, T-12).
@@ -102,6 +109,8 @@ type Snapshot struct {
 	CanLogin     bool     `json:"can_login"`
 	ExitEnabled  bool     `json:"exit_enabled"`
 	ShowID       bool     `json:"show_station_id"`
+	BarMode      string   `json:"bar_mode,omitempty"`
+	BarPos       *BarPos  `json:"bar_pos,omitempty"`
 	Session      *Session `json:"session,omitempty"`
 	Remaining    int64    `json:"remaining_sec"`
 	Message      string   `json:"message,omitempty"`
@@ -219,7 +228,9 @@ func (s *Station) snapshotLocked() Snapshot {
 		}
 		sn.Desktop, sn.FileExplorer = explorerFlags(s.policy.Apps.Apps)
 		sn.PanelPublic = s.policy.PanelURL
+		sn.BarMode = s.policy.BarMode
 	}
+	sn.BarPos = s.p.BarPos
 	sn.CanLogin = s.connected && !s.p.Locked && s.p.Session == nil
 	sv, lc := s.exitLocked()
 	sn.ExitEnabled = sv != nil || lc != nil

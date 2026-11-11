@@ -180,6 +180,18 @@ func (b PipeBackend) VerifyPassword(pw string) error { return b.S.VerifyExit(pw)
 // Relock ends the maintenance (the tray icon "החזרת הנעילה").
 func (b PipeBackend) Relock() error { return b.S.Relock() }
 
+// SetBarPos remembers where the session bar was left (the next user gets it there).
+func (b PipeBackend) SetBarPos(x, y int) error {
+	if x < -10000 || x > 20000 || y < -10000 || y > 20000 {
+		return errors.New("bad_request")
+	}
+	b.S.mu.Lock()
+	b.S.p.BarPos = &BarPos{X: x, Y: y}
+	b.S.saveLocked()
+	b.S.mu.Unlock()
+	return nil
+}
+
 // ErrBadReply: an empty or too long chat reply.
 var ErrBadReply = errors.New("bad_text")
 

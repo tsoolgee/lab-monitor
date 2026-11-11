@@ -124,3 +124,11 @@ dialog.picker { width: min(620px, 94vw); }
 dialog.picker .pathbar { margin: 8px 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 dialog.picker .pickerlist { max-height: 50vh; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); padding: 6px; }
 dialog.picker .pickitem { display: flex; gap: 6px; align-items: center; padding: 2px 0; }
+
+/* policy editor */
+dialog#dlg.wide { width: min(860px, calc(100vw - 32px)); }
+.poled h4 { margin: 14px 0 6px; }
+.polapp input[data-pa=app_name] { flex: 1 1 120px; min-width: 100px; }
+.polapp input[data-pa=value] { flex: 3 1 240px; min-width: 180px; }
+.polfeats { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 12px; }
+.poled details { margin-top: 12px; }

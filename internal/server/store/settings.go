@@ -83,6 +83,7 @@ const (
 	SetMaxDebtAgorot        = "max_debt_agorot"         // how far below 0 the credit may go (0 = never)
 	SetOpenHours            = "open_hours"              // "" = any time, else JSON windows (protocol.ParseHours)
 	SetPanelPublicURL       = "panel_public_url"        // the panel from outside (tunnel), shown in the stations' tray menu
+	SetBarMode              = "bar_mode"                // the session bar: top (dragged along the top) | free (anywhere) | fixed
 	SetExplorerConfig       = "explorer_config"         // settings of the kiosk file browser (JSON, its config.json)
 	SetPrintPageAgorot      = "print_page_agorot"       // price of a printed page (0 = printing is free)
 	SetPrintColorPageAgorot = "print_color_page_agorot" // price of a color page (0 = like black & white)
@@ -111,6 +112,7 @@ var DefaultSettings = map[string]string{
 	SetMaxDebtAgorot:        "0",
 	SetOpenHours:            "",
 	SetPanelPublicURL:       "",
+	SetBarMode:              "free",
 	SetExplorerConfig:       "",
 	SetPrintPageAgorot:      "0",
 	SetPrintColorPageAgorot: "0",
@@ -242,6 +244,9 @@ func (t *Tx) SetSetting(key, val string) error {
 		if u, err := url.Parse(val); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 			return fmt.Errorf("setting %q: must start with https://", key)
 		}
+	}
+	if key == SetBarMode && val != "top" && val != "free" && val != "fixed" {
+		return fmt.Errorf("setting %q: top, free or fixed", key)
 	}
 	if key == SetExplorerConfig && val != "" {
 		var o map[string]any

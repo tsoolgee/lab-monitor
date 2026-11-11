@@ -65,12 +65,13 @@ type Backend interface {
 	Relock() error                  // end the maintenance now (tray icon after the F8 exit)
 	RestartService() error          // restart the whole station software (maintenance only)
 	VerifyPassword(pw string) error // the management (exit) password, for the file browser's local settings
+	SetBarPos(x, y int) error       // where the session bar was left
 }
 
 var errForbidden = errors.New("forbidden")
 
 // shellOnly methods drive the kiosk session; only the installed Shell may call them.
-var shellOnly = map[string]bool{"login": true, "enter": true, "personal": true, "logout": true, "launch": true, "exit_kiosk": true, "reply": true, "relock": true, "restart_service": true}
+var shellOnly = map[string]bool{"login": true, "enter": true, "personal": true, "logout": true, "launch": true, "exit_kiosk": true, "reply": true, "relock": true, "restart_service": true, "bar_pos": true}
 
 // adminOnly methods belong to the local admin tool (T-14).
 var adminOnly = map[string]bool{"change_exit_password": true, "verify_password": true}
@@ -139,6 +140,8 @@ func dispatch(ctx context.Context, b Backend, c ClientInfo, pol Policy, req Requ
 		Force      bool   `json:"force"`
 		App        string `json:"app"`
 		Text       string `json:"text"`
+		X          int    `json:"x"`
+		Y          int    `json:"y"`
 	}
 	if len(req.Params) > 0 {
 		if err := json.Unmarshal(req.Params, &p); err != nil {
@@ -178,6 +181,8 @@ func dispatch(ctx context.Context, b Backend, c ClientInfo, pol Policy, req Requ
 		return nil, b.Reply(p.Text)
 	case "relock":
 		return nil, b.Relock()
+	case "bar_pos":
+		return nil, b.SetBarPos(p.X, p.Y)
 	case "restart_service":
 		return nil, b.RestartService()
 	case "verify_password":

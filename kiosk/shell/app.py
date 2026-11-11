@@ -26,6 +26,7 @@ from .client import PipeClient, ServiceError, Watcher
 from .desktop import Desktop
 from .tray import MaintenanceTray
 from .hotkey import F8Hotkey
+from .startblock import StartBlock
 
 # development only: never cover the screen (KIOSK_SHELL_WINDOWED=1)
 WINDOWED = os.environ.get("KIOSK_SHELL_WINDOWED") == "1"
@@ -49,8 +50,14 @@ class Shell:
         self.last_message: tuple | None = None
         self.exit_dialog: tk.Toplevel | None = None
         self.chat_top: tk.Toplevel | None = None
-        self.bar_x: int | None = None  # the bar's place along the top edge (dragged by the user)
-        self._drag_dx = 0
+        self.bar_x: int | None = None  # the bar's place (dragged by the user, kept by the service for the next user)
+        self.bar_y = 0
+        self._drag_dx = self._drag_dy = 0
+        self._dragged = False
+        # no Start menu over the lock / login screen (not in the windowed dev mode)
+        self.startblock = StartBlock()
+        if not WINDOWED:
+            self.startblock.start()
         # the Windows desktop in a session, without File Explorer (not in the windowed dev mode)
         self.desktop = Desktop(enabled=False) if WINDOWED else Desktop()
 
@@ -124,9 +131,23 @@ class Shell:
             self.root.attributes("-fullscreen", False)
             self.root.overrideredirect(True)
             w = BAR_W
-            if self.bar_x is None:
-                self.bar_x = (self.root.winfo_screenwidth() - w) // 2
-            self.root.geometry(f"{w}x46+{self.bar_x}+0")
+            sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+            mode = self.bar_mode()
+            pos = (self.state or {}).get("bar_pos")
+            if self.bar_x is None and pos:  # a new Shell (next user): where the last one left it
+                self.bar_x, self.bar_y = pos.get("x", 0), pos.get("y", 0)
+            if mode == "fixed" or self.bar_x is None:
+                self.bar_x, self.bar_y = (sw - w) // 2, 0
+            if mode != "free":
+                self.bar_y = 0
+            self.bar_x = max(0, min(sw - w, self.bar_x))
+            self.bar_y = max(0, min(sh - 46, self.bar_y))
+            self.root.geometry(f"{w}x46+{self.bar_x}+{self.bar_y}")
+
+    def bar_mode(self) -> str:
+        """free (anywhere) | top (along the top edge) | fixed — set in the panel."""
+        m = (self.state or {}).get("bar_mode") or "free"
+        return m if m in ("free", "top", "fixed") else "free"
 
     # ---------- state ----------
     def apply(self, state: dict | None) -> None:
@@ -146,6 +167,7 @@ class Shell:
             if self.screen in ("bar", "lobby") and screen not in ("bar", "lobby"):
                 self.chat_close()  # the session ended: the next user must not see this conversation
             self.desktop.reset()
+            self.startblock.set(screen not in ("bar", "hidden"))
             if screen != "hidden":
                 self.tray.hide()
             self.screen = screen
@@ -157,6 +179,8 @@ class Shell:
             self.show_locked()  # e.g. an admin lock that turned into a quarantine
 
     def _tick(self) -> None:
+        if self.startblock.active:
+            self.startblock.set(True)
         try:
             st = self.state or {}
             # the desktop (explorer as a system program in the catalog) shows behind
@@ -374,10 +398,13 @@ class Shell:
         t1.pack(side="right")
         t2 = tk.Label(bar, textvariable=self.time_var, fg=FG, bg=BG, font=(FONT, 14, "bold"), width=8)
         t2.pack(side="right")
-        # drag the bar sideways (along the top edge) by the handle or any non-button part
+        # drag the bar by the handle or any non-button part (how: the panel's "bar_mode")
+        mode = self.bar_mode()
+        grip.config(cursor={"free": "fleur", "top": "sb_h_double_arrow"}.get(mode, "arrow"), text="" if mode == "fixed" else "⋮⋮")
         for w in (bar, grip, t1, t2):
             w.bind("<ButtonPress-1>", self._drag_start)
             w.bind("<B1-Motion>", self._drag_move)
+            w.bind("<ButtonRelease-1>", self._drag_end)
         tk.Button(bar, text="יציאה", command=self.do_logout).pack(side="left", padx=4)
         self.apps_btn = tk.Menubutton(bar, text="תוכנות ▾", relief="raised")
         self.apps_btn.pack(side="left", padx=4)
@@ -396,14 +423,26 @@ class Shell:
 
     def _drag_start(self, e) -> None:
         self._drag_dx = e.x_root - self.root.winfo_x()
+        self._drag_dy = e.y_root - self.root.winfo_y()
+        self._dragged = False
 
     def _drag_move(self, e) -> None:
-        if self.screen != "bar":
+        mode = self.bar_mode()
+        if self.screen != "bar" or mode == "fixed":
             return
-        w = self.root.winfo_width()
+        w, h = self.root.winfo_width(), self.root.winfo_height()
         x = max(0, min(self.root.winfo_screenwidth() - w, e.x_root - self._drag_dx))
-        self.bar_x = x
-        self.root.geometry(f"+{x}+{0 if not WINDOWED else self.root.winfo_y()}")
+        y = max(0, min(self.root.winfo_screenheight() - h, e.y_root - self._drag_dy)) if mode == "free" else 0
+        if WINDOWED and mode != "free":
+            y = self.root.winfo_y()
+        self.bar_x, self.bar_y, self._dragged = x, y, True
+        self.root.geometry(f"+{x}+{y}")
+
+    def _drag_end(self, _e) -> None:
+        if self._dragged and self.bar_x is not None:  # the next user finds it here too
+            self._dragged = False
+            x, y = self.bar_x, self.bar_y
+            self.background(lambda: self.client.call("bar_pos", x=x, y=y), lambda _r, _err: None)
 
     def do_logout(self) -> None:
         self.background(lambda: self.client.call("logout"), self.on_result)

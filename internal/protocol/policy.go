@@ -32,6 +32,8 @@ type Policy struct {
 	NetLossRebootSec *int64 `json:"net_loss_reboot_sec,omitempty"`
 	// PanelURL: the admin panel's address from outside (e.g. a Cloudflare tunnel), for the station's tray menu
 	PanelURL string `json:"panel_url,omitempty"`
+	// BarMode: how the session bar may be moved (top | free | fixed; "" = free)
+	BarMode string `json:"bar_mode,omitempty"`
 	// Explorer: settings of the kiosk file browser (its config.json), from the panel
 	Explorer json.RawMessage `json:"explorer,omitempty"`
 }
