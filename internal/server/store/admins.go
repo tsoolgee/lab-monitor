@@ -30,27 +30,35 @@ type Admin struct {
 	LockedUntil   *int64
 	LastLogin     *int64
 	Disabled      bool
+	TOTPOff       bool // two-step login turned off by the admin for their own account
 	CreatedAt     int64
 }
 
 const adminCols = `id, username, password_hash, totp_secret, totp_confirmed, totp_last_step, role, allowed_ips,
- failed_logins, locked_until, last_login, disabled, created_at`
+ failed_logins, locked_until, last_login, disabled, totp_off, created_at`
 
 func scanAdmin(r interface{ Scan(...any) error }) (Admin, error) {
 	var a Admin
-	var conf, dis int64
+	var conf, dis, off int64
 	var lu, ll sql.NullInt64
 	err := r.Scan(&a.ID, &a.Username, &a.PasswordHash, &a.TOTPSecret, &conf, &a.TOTPLastStep, &a.Role, &a.AllowedIPs,
-		&a.FailedLogins, &lu, &ll, &dis, &a.CreatedAt)
+		&a.FailedLogins, &lu, &ll, &dis, &off, &a.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrNotFound
 	}
-	a.TOTPConfirmed, a.Disabled = conf != 0, dis != 0
+	a.TOTPConfirmed, a.Disabled, a.TOTPOff = conf != 0, dis != 0, off != 0
 	a.LockedUntil, a.LastLogin = ptr(lu), ptr(ll)
 	return a, err
 }
 
 var ErrBadRole = errors.New("bad role")
+
+// SetAdminTOTPOff turns two-step login off (the secret is forgotten) or back on
+// (the admin sets up the authenticator app again at the next login).
+func (t *Tx) SetAdminTOTPOff(id int64, off bool) error {
+	res, err := t.exec(`UPDATE admins SET totp_off=?, totp_secret='', totp_confirmed=0, totp_last_step=0 WHERE id=?`, boolInt(off), id)
+	return mustAffect(res, err)
+}
 
 // CreateAdmin adds an admin.
 func (t *Tx) CreateAdmin(username, passwordHash, role, allowedIPs string) (int64, error) {

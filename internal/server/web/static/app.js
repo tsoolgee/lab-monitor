@@ -159,6 +159,20 @@ $("#btn-mypw").onclick = () => dialog("החלפת סיסמה", [
   { name: "new", label: "סיסמה חדשה (10 תווים לפחות)", type: "password", required: true },
 ], async v => { await api("POST", "me/password", { old: v.old, new: v.new }); toast("הסיסמה הוחלפה, יש להתחבר מחדש"); showLogin(); });
 
+$("#btn-my2fa").onclick = () => {
+  const off = !!(me && me.totp_off);
+  dialog("אימות דו-שלבי לחשבון שלי", [
+    { html: off ? `<p>האימות הדו-שלבי <b>כבוי</b> בחשבון שלך: נכנסים רק בסיסמה.</p><p class="muted small">הפעלה מחדש: בכניסה הבאה תסרקו קוד חדש באפליקציית האימות.</p>`
+      : `<p>האימות הדו-שלבי <b>פעיל</b>: בכל כניסה צריך קוד מאפליקציית האימות.</p><p class="muted small">כיבוי מוריד את ההגנה אם הסיסמה תדלוף. השינוי נרשם ביומן.</p>` },
+    { name: "password", label: "הסיסמה שלך (לאישור)", type: "password", required: true },
+  ], async v => {
+    await api("POST", "me/2fa", { enabled: off, password: v.password });
+    me.totp_off = !off;
+    toast(off ? "האימות הופעל. בכניסה הבאה תגדירו את האפליקציה מחדש" : "האימות הדו-שלבי כובה לחשבון שלך");
+    if (can("admins") && loaders.admins) loaders.admins().catch(() => { });
+  }, off ? "הפעלה" : "כיבוי");
+};
+
 async function start() {
   me = await api("GET", "me");
   csrf = me.csrf; perms = new Set(me.perms);
@@ -846,7 +860,7 @@ $("#btn-verify").onclick = () => run(async () => {
 loaders.admins = async () => {
   const as = await api("GET", "admins");
   $("#admin-table").innerHTML = table([["שם", a => `<b>${esc(a.username)}</b>${a.disabled ? ' <span class="pill">מושבת</span>' : ""}`], ["תפקיד", a => ROLE[a.role] || esc(a.role)],
-    ["אימות דו-שלבי", a => a.two_fa ? "✔" : "—"], ["IP מורשים", a => `<span class="ltr">${esc(a.allowed_ips || "הכל")}</span>`], ["כניסה אחרונה", a => fmtTime(a.last_login)],
+    ["אימות דו-שלבי", a => a.two_fa_off ? '<span class="pill warning">כובה על ידו</span>' : a.two_fa ? "✔" : "—"], ["IP מורשים", a => `<span class="ltr">${esc(a.allowed_ips || "הכל")}</span>`], ["כניסה אחרונה", a => fmtTime(a.last_login)],
     ["", a => `<button class="link" data-aedit="${a.id}">עריכה</button><button class="link" data-a2fa="${a.id}">איפוס אימות</button>`]], as);
   $$("[data-aedit]").forEach(b => b.onclick = () => {
     const a = as.find(x => x.id === +b.dataset.aedit);

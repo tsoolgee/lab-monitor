@@ -227,7 +227,7 @@ func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		adminID = ad.ID
-		if !twoFA {
+		if !twoFA || ad.TOTPOff {
 			resp.Next, resp.Role = "done", ad.Role
 			return nil
 		}
@@ -451,7 +451,7 @@ func (a *Admin) me(w http.ResponseWriter, r *http.Request, s *Session) {
 		perms = append(perms, p)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": s.Admin.ID, "username": s.Admin.Username, "role": s.Admin.Role,
-		"perms": perms, "csrf": s.CSRF})
+		"perms": perms, "csrf": s.CSRF, "totp_off": s.Admin.TOTPOff})
 }
 
 func itoa(n int64) string { return strconvI(n) }

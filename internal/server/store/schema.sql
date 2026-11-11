@@ -227,6 +227,7 @@ CREATE TABLE IF NOT EXISTS admins (
   locked_until   INTEGER,
   last_login     INTEGER,
   disabled       INTEGER NOT NULL DEFAULT 0,
+  totp_off       INTEGER NOT NULL DEFAULT 0, -- the admin turned two-step login off for their own account
   created_at     INTEGER NOT NULL
 );
 

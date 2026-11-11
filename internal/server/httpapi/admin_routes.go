@@ -36,6 +36,7 @@ func (a *Admin) AdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+p+"logout", a.authed("", a.logout))
 	mux.HandleFunc("GET "+p+"me", a.authed("", a.me))
 	mux.HandleFunc("POST "+p+"me/password", a.authed("", a.changeOwnPassword))
+	mux.HandleFunc("POST "+p+"me/2fa", a.authed("", a.setOwn2FA))
 
 	mux.HandleFunc("GET "+p+"overview", a.authed(PermView, a.overview))
 	mux.HandleFunc("GET "+p+"events", a.authed(PermView, a.liveEvents))
@@ -176,6 +177,32 @@ func (s *Session) audit(t *store.Tx, action, target string, details any) error {
 }
 
 // ---- own account ----
+
+// setOwn2FA: an admin turns two-step login off (or back on) for their own
+// account. The password is asked again; every change is in the audit log.
+func (a *Admin) setOwn2FA(w http.ResponseWriter, r *http.Request, s *Session) {
+	var req struct {
+		Enabled  bool   `json:"enabled"`
+		Password string `json:"password"`
+	}
+	if !readJSON(w, r, 2<<10, &req) {
+		return
+	}
+	if !passwd.Verify(req.Password, s.Admin.PasswordHash) {
+		fail(w, http.StatusForbidden, "bad_credentials")
+		return
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		if err := t.SetAdminTOTPOff(s.Admin.ID, !req.Enabled); err != nil {
+			return nil, err
+		}
+		act := "admin.2fa_off"
+		if req.Enabled {
+			act = "admin.2fa_on"
+		}
+		return nil, s.audit(t, act, "admin:"+s.Admin.Username, nil)
+	})
+}
 
 func (a *Admin) changeOwnPassword(w http.ResponseWriter, r *http.Request, s *Session) {
 	var req struct {
@@ -1027,12 +1054,13 @@ func (a *Admin) listAdmins(w http.ResponseWriter, r *http.Request, s *Session) {
 			Role       string `json:"role"`
 			AllowedIPs string `json:"allowed_ips"`
 			TwoFA      bool   `json:"two_fa"`
+			TwoFAOff   bool   `json:"two_fa_off"`
 			Disabled   bool   `json:"disabled"`
 			LastLogin  *int64 `json:"last_login"`
 		}
 		out := []v{}
 		for _, x := range as {
-			out = append(out, v{x.ID, x.Username, x.Role, x.AllowedIPs, x.TOTPConfirmed, x.Disabled, x.LastLogin})
+			out = append(out, v{x.ID, x.Username, x.Role, x.AllowedIPs, x.TOTPConfirmed, x.TOTPOff, x.Disabled, x.LastLogin})
 		}
 		return out, err
 	})
