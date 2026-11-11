@@ -22,6 +22,7 @@ import (
 	"lab-monitor/internal/service/core"
 	"lab-monitor/internal/service/netguard"
 	"lab-monitor/internal/service/pipe"
+	"lab-monitor/internal/service/printmon"
 	"lab-monitor/internal/service/proc"
 	"lab-monitor/internal/service/screen"
 	"lab-monitor/internal/service/userlock"
@@ -180,6 +181,7 @@ func startHost(ctx context.Context, st *core.Station, cfg core.Config) error {
 	go enforceLoop(ctx, st, sid, installDir)
 	go watchdogLoop(ctx, st, sid, shellPath)
 	go autostartLoop(ctx, st, sid)
+	go printLoop(ctx, st, cfg.KioskUser)
 	return nil
 }
 
@@ -221,6 +223,38 @@ func enforceLoop(ctx context.Context, st *core.Station, sid, installDir string) 
 		for _, v := range proc.Scan(proc.ScanInput{Procs: ps, KioskSID: sid, Profile: profile, InstallDir: installDir, Paused: sn.Maintenance}) {
 			if proc.Kill(v.Proc.PID) == nil {
 				st.ReportEvent("app", "info", map[string]any{"app_name": filepath.Base(v.Proc.Path), "path": v.Proc.Path, "decision": "blocked", "reason": v.Reason})
+			}
+		}
+	}
+}
+
+// printLoop makes printing paid: the kiosk user's jobs are held until the
+// server charged them (printmon). Free during maintenance (F8 / admin).
+func printLoop(ctx context.Context, st *core.Station, kioskUser string) {
+	m := &printmon.Monitor{Sp: printmon.Winspool{}, KioskUser: kioskUser,
+		Charge: func(sheets int64, color bool, what string) (string, error) {
+			r, err := st.ChargePrint(ctx, sheets, color, what)
+			if err != nil {
+				st.Log.Printf("print: %d sheets refused: %v", sheets, err)
+			}
+			return core.PrintNotice(sheets, core.PrintCharge(r), err), err
+		},
+		Notice: st.Notice,
+		Free:   func() bool { return st.Snapshot().Maintenance }}
+	t := time.NewTicker(500 * time.Millisecond)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		if err := m.Step(time.Now()); err != nil {
+			st.Log.Printf("print queues: %v", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(30 * time.Second): // spooler stopped: look again later
 			}
 		}
 	}

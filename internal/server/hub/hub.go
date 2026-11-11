@@ -386,6 +386,26 @@ func (h *Hub) handle(c *conn, m protocol.Msg) error {
 		}
 		c.reply(m.ID, protocol.MsgReply, map[string]int64{"charged_sec": took})
 		return nil
+	case protocol.MsgPrint:
+		var b protocol.PrintBody
+		if decode(m, &b) != nil {
+			c.fail(m.ID, "bad_request")
+			return nil
+		}
+		res, err := h.acct.ChargePrint(c.ctx, b.SessionID, c.stationID, b.Sheets, b.Color, b.What)
+		if errors.Is(err, accounting.ErrNoCredit) {
+			c.fail(m.ID, "no_credit")
+			return nil
+		}
+		if code := accountingCode(err); code != "" {
+			c.fail(m.ID, code)
+			return nil
+		} else if err != nil {
+			c.fail(m.ID, "print_failed")
+			return nil
+		}
+		c.reply(m.ID, protocol.MsgReply, res)
+		return nil
 	case protocol.MsgRenew:
 		var b protocol.RenewBody
 		if decode(m, &b) != nil {

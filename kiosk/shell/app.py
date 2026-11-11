@@ -125,7 +125,10 @@ class Shell:
         self.state = state
         if state and state.get("message") and (state.get("message_id"), state["message"]) != self.last_message:
             self.last_message = (state.get("message_id"), state["message"])
-            self.chat_message(state["message"])
+            if state.get("message_local"):
+                self.popup(state["message"])  # from the station itself (printing): no reply box
+            else:
+                self.chat_message(state["message"])
         remote = bool(state and state.get("remote_active"))
         if remote and not getattr(self, "remote_shown", False):
             self.popup("האחראי מתחבר למסך הזה" + (" ושולט בו" if state.get("remote_level") == "control" else ""))

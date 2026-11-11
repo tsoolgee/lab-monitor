@@ -92,17 +92,18 @@ type persisted struct {
 
 // Snapshot is what the Shell shows (via the Pipe, T-12).
 type Snapshot struct {
-	StationID   string   `json:"station_id"`
-	Mode        string   `json:"mode"`
-	Locked      bool     `json:"locked"`
-	Maintenance bool     `json:"maintenance"`
-	CanLogin    bool     `json:"can_login"`
-	ExitEnabled bool     `json:"exit_enabled"`
-	ShowID      bool     `json:"show_station_id"`
-	Session     *Session `json:"session,omitempty"`
-	Remaining   int64    `json:"remaining_sec"`
-	Message     string   `json:"message,omitempty"`
-	MessageID   int64    `json:"message_id,omitempty"` // a new id for every message (the same text twice shows twice)
+	StationID    string   `json:"station_id"`
+	Mode         string   `json:"mode"`
+	Locked       bool     `json:"locked"`
+	Maintenance  bool     `json:"maintenance"`
+	CanLogin     bool     `json:"can_login"`
+	ExitEnabled  bool     `json:"exit_enabled"`
+	ShowID       bool     `json:"show_station_id"`
+	Session      *Session `json:"session,omitempty"`
+	Remaining    int64    `json:"remaining_sec"`
+	Message      string   `json:"message,omitempty"`
+	MessageID    int64    `json:"message_id,omitempty"`    // a new id for every message (the same text twice shows twice)
+	MessageLocal bool     `json:"message_local,omitempty"` // a notice from the station itself (printing...), not the administrator
 	// RemoteActive: an administrator is viewing (or controlling) this screen
 	RemoteActive bool   `json:"remote_active"`
 	RemoteLevel  string `json:"remote_level,omitempty"`
@@ -130,19 +131,20 @@ type Station struct {
 	// fail mode applies (short network blips must not end sessions).
 	DisconnectTolerance time.Duration
 
-	mu        sync.Mutex
-	p         persisted
-	policy    *protocol.Policy
-	keyring   protocol.Keyring
-	keys      []string
-	connected bool
-	lostAt    time.Time
-	link      *link
-	message   string
-	messageID int64
-	version   int64
-	notify    chan struct{}
-	remote    *remoteSession
+	mu           sync.Mutex
+	p            persisted
+	policy       *protocol.Policy
+	keyring      protocol.Keyring
+	keys         []string
+	connected    bool
+	lostAt       time.Time
+	link         *link
+	message      string
+	messageID    int64
+	messageLocal bool
+	version      int64
+	notify       chan struct{}
+	remote       *remoteSession
 	// Screen is set by the Windows host (screenshots + remote control).
 	Screen Screen
 	// InstallDir holds the executables an update replaces ("" = updates unsupported).
@@ -199,7 +201,7 @@ func (s *Station) StationID() string { return s.cfg.StationID }
 func (s *Station) snapshotLocked() Snapshot {
 	now := s.Now().Unix()
 	sn := Snapshot{StationID: s.cfg.StationID, Mode: ModeOffline, Locked: s.p.Locked,
-		Maintenance: s.p.MaintUntil > now, Message: s.message, MessageID: s.messageID, ShowID: true}
+		Maintenance: s.p.MaintUntil > now, Message: s.message, MessageID: s.messageID, MessageLocal: s.messageLocal, ShowID: true}
 	if s.connected {
 		sn.Mode = ModeOnline
 	}
@@ -666,6 +668,7 @@ func (s *Station) execute(c protocol.Command) (bool, string) {
 		s.mu.Lock()
 		s.message = p.Text
 		s.messageID++
+		s.messageLocal = false
 		s.mu.Unlock()
 		s.changed()
 		return res(s.Actions.Message(p.Text))

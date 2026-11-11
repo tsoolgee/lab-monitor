@@ -128,3 +128,32 @@ func TestOpenFor(t *testing.T) {
 		t.Fatalf("closed: %d", got)
 	}
 }
+
+// Printing: charged per sheet from the credit, into the allowed debt, refused beyond it.
+func TestChargePrint(t *testing.T) {
+	v := setup(t, map[string]bool{store.FeatTimeBilling: false}, map[string]string{
+		store.SetPrintPageAgorot: "50", store.SetPrintColorPageAgorot: "200", store.SetMaxDebtAgorot: "100"})
+	v.topup(0, 300)
+	r, err := v.login("LAB-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := v.e.ChargePrint(ctx, r.SessionID, "LAB-01", 4, false, "HP · מבחן.docx")
+	if err != nil || res.Agorot != 200 || res.LeftAg != 100 {
+		t.Fatalf("b&w: %+v %v", res, err)
+	}
+	if _, err := v.e.ChargePrint(ctx, r.SessionID, "LAB-01", 2, true, ""); !errors.Is(err, ErrNoCredit) {
+		t.Fatalf("2 color pages = 4 ₪ > 1 ₪ + 1 ₪ debt: %v", err)
+	}
+	if res, err := v.e.ChargePrint(ctx, r.SessionID, "LAB-01", 1, true, ""); err != nil || v.user().CreditAgorot != -100 {
+		t.Fatalf("into the debt: %+v %v credit %d", res, err, v.user().CreditAgorot)
+	}
+	if _, err := v.e.ChargePrint(ctx, r.SessionID, "LAB-02", 1, false, ""); !errors.Is(err, ErrWrongStation) {
+		t.Fatalf("another station's session: %v", err)
+	}
+	v.reconcile()
+	v.do(func(x *store.Tx) error { return x.SetSetting(store.SetPrintPageAgorot, "0") })
+	if res, err := v.e.ChargePrint(ctx, r.SessionID, "LAB-01", 10, false, ""); err != nil || res.Agorot != 0 {
+		t.Fatalf("free printing: %+v %v", res, err)
+	}
+}

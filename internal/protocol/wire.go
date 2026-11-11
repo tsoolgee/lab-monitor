@@ -24,6 +24,7 @@ const (
 	MsgExitPassword = "exit_password" // exit password changed locally on the station
 	MsgScreenshot   = "screenshot"    // a JPEG (on command or periodic)
 	MsgRemoteFrame  = "remote_frame"  // one frame of a remote-control session
+	MsgPrint        = "print"         // a held print job: charge it (reply) or the station deletes it
 )
 
 // Server -> station.
@@ -141,6 +142,14 @@ type AckBody struct {
 }
 
 // OfflineUsageBody reports seconds used while disconnected (GRACE).
+// PrintBody asks the server to charge a print job of the session's user.
+type PrintBody struct {
+	SessionID string `json:"session_id"`
+	Sheets    int64  `json:"sheets"` // pages x copies
+	Color     bool   `json:"color"`
+	What      string `json:"what,omitempty"` // printer · document, for the user's history
+}
+
 type OfflineUsageBody struct {
 	SessionID string `json:"session_id"`
 	Seconds   int64  `json:"seconds"`
