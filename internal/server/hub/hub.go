@@ -554,10 +554,15 @@ func (h *Hub) heartbeat(c *conn, b protocol.HeartbeatBody) error {
 		}
 		failed := b.Integrity.Failed()
 		key := fmt.Sprint(failed)
-		c.mu.Lock()
-		changed := key != c.lastFailed
-		c.lastFailed = key
-		c.mu.Unlock()
+		// remembered per station (not per connection): a restart or an update with
+		// the same failing check neither alerts nor locks again
+		prev, _ := t.Meta("integrity." + c.stationID)
+		changed := key != prev
+		if changed {
+			if err := t.SetMeta("integrity."+c.stationID, key); err != nil {
+				return err
+			}
+		}
 		if len(failed) > 0 && changed {
 			d, _ := json.Marshal(map[string]any{"failed": failed})
 			if err := t.AddSecurityEvent(c.stationID, "integrity", "critical", string(d)); err != nil {

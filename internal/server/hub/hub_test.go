@@ -260,7 +260,8 @@ func TestEndToEnd(t *testing.T) {
 		return nil
 	})
 
-	// tamper: failed integrity -> alert + automatic lock command
+	// tamper: failed integrity -> alert + automatic lock command (when the switch is on; off by default)
+	r.st.WithTx(ctx, func(x *store.Tx) error { return x.SetFeature(store.FeatAutoLockOnTamper, true) })
 	s.send(protocol.MsgHeartbeat, protocol.HeartbeatBody{Seq: 3, Integrity: protocol.Integrity{ServiceHashOK: true, ShellHashOK: true, FirewallOK: false, ProxyOK: true, GPOOK: true}})
 	json.Unmarshal(s.next(protocol.MsgCommand).Body, &signed)
 	cmd, _ = protocol.VerifyCommand(s.ring, signed, "LAB-01", protocol.NewReplayGuard(), time.Now())

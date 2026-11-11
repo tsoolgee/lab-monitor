@@ -47,7 +47,7 @@ var DefaultFeatures = map[string]bool{
 	FeatStationIDOnLock:  true,
 	FeatAdmin2FA:         true,
 	FeatUserLoginLockout: true,
-	FeatAutoLockOnTamper: true,
+	FeatAutoLockOnTamper: false, // the station locks only when the admin locks it; failed checks still alert
 	FeatAutoUpdate:       true,
 	FeatRemoteScripts:    false,
 	FeatAlerts:           true,
