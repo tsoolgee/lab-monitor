@@ -30,6 +30,7 @@ type Guard struct {
 	mu         sync.Mutex
 	firewallOK bool
 	proxyOK    bool
+	checked    bool // the first check finished (before that the status is unknown, not "failed")
 }
 
 // LookupUserSID resolves a local account name to its SID.
@@ -153,12 +154,19 @@ func (g *Guard) Ensure(ctx context.Context) (firewallOK, proxyOK bool) {
 		}
 	}
 	g.mu.Lock()
-	g.firewallOK, g.proxyOK = firewallOK, proxyOK
+	g.firewallOK, g.proxyOK, g.checked = firewallOK, proxyOK, true
 	g.mu.Unlock()
 	return
 }
 
 // Status is the result of the last check (for the heartbeat's integrity block).
+// Checked: the first check (seconds after the service starts) has finished.
+func (g *Guard) Checked() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.checked
+}
+
 func (g *Guard) Status() (firewallOK, proxyOK bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

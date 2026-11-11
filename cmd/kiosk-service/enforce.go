@@ -57,7 +57,7 @@ func startEnforcement(ctx context.Context, st *core.Station, cfg core.Config, en
 	}
 	st.Integrity = func() protocol.Integrity {
 		i := protocol.Integrity{Unchecked: []string{"service_hash", "shell_hash", "gpo"}}
-		if guard == nil {
+		if guard == nil || !guard.Checked() { // not checked yet (service just started): unknown, not failed
 			i.Unchecked = append(i.Unchecked, "firewall", "proxy")
 			return i
 		}

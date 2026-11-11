@@ -1,6 +1,7 @@
 package core
 
 import (
+	"strconv"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -181,12 +182,48 @@ func CheckUpdateTrial(f Files, installDir string) (rolledBack bool, err error) {
 	return true, nil
 }
 
+// newerVersion: a is a later release than b ("0.0.10" > "0.0.9"; a "-debug"
+// suffix is ignored). Unknown forms (dev builds) count as newer, as before.
+func newerVersion(a, b string) bool {
+	pa, oka := parseVersion(a)
+	pb, okb := parseVersion(b)
+	if !oka || !okb {
+		return true
+	}
+	for i := range pa {
+		if pa[i] != pb[i] {
+			return pa[i] > pb[i]
+		}
+	}
+	return false
+}
+
+func parseVersion(v string) ([3]int, bool) {
+	var out [3]int
+	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+	if i := strings.IndexAny(v, "-+"); i > 0 {
+		v = v[:i]
+	}
+	parts := strings.Split(v, ".")
+	if len(parts) != 3 {
+		return out, false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
 // applyDeferredUpdate runs on connect: an update postponed to this restart is applied now.
 func (s *Station) applyDeferredUpdate() {
 	s.mu.Lock()
 	p := s.p.DeferredUpdate
-	if p != nil && p.Version == s.Version {
-		s.p.DeferredUpdate = nil // already running it
+	if p != nil && (p.Version == s.Version || !newerVersion(p.Version, s.Version)) {
+		s.p.DeferredUpdate = nil // already running it, or a newer version came meanwhile
 		s.saveLocked()
 		p = nil
 	}

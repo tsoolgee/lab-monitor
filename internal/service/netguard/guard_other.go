@@ -20,4 +20,5 @@ type Guard struct {
 func LookupUserSID(string) (string, error)                { return "", errors.New("windows only") }
 func (g *Guard) Ensure(context.Context) (bool, bool)      { return false, false }
 func (g *Guard) Status() (bool, bool)                     { return false, false }
+func (g *Guard) Checked() bool                            { return false }
 func (g *Guard) Run(ctx context.Context, _ time.Duration) { <-ctx.Done() }

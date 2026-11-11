@@ -80,3 +80,15 @@ func TestAdminExitNeedsKioskAdmin(t *testing.T) {
 		t.Fatalf("regular user: %v", err)
 	}
 }
+
+
+func TestNewerVersion(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{{"0.0.18", "0.0.17", true}, {"0.0.17", "0.0.18", false}, {"0.0.18", "0.0.18", false}, {"0.0.10", "0.0.9", true}, {"0.0.18", "0.0.16-debug", true}, {"0.0.5", "dev", true}} {
+		if got := newerVersion(c.a, c.b); got != c.want {
+			t.Errorf("%s vs %s: %v", c.a, c.b, got)
+		}
+	}
+}
