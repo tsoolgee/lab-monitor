@@ -400,6 +400,16 @@ func autostartLoop(ctx context.Context, st *core.Station, sid string) {
 	}
 }
 
+// isStaleShell: a kiosk screen running from an older file of the same install
+// (renamed to .old by an update), not the current kiosk-shell.exe.
+func isStaleShell(path, shellPath string) bool {
+	if path == "" || strings.EqualFold(path, shellPath) {
+		return false
+	}
+	return strings.EqualFold(filepath.Dir(path), filepath.Dir(shellPath)) &&
+		strings.HasPrefix(strings.ToLower(filepath.Base(path)), "kiosk-shell")
+}
+
 func watchdogLoop(ctx context.Context, st *core.Station, sid, shellPath string) {
 	var w proc.WatchdogState
 	st.Files().LoadJSON("watchdog.json", &w)
@@ -422,9 +432,16 @@ func watchdogLoop(ctx context.Context, st *core.Station, sid, shellPath string) 
 		}
 		alive := false
 		for _, p := range ps {
-			if p.UserSID == sid && strings.EqualFold(p.Path, shellPath) {
+			if p.UserSID != sid {
+				continue
+			}
+			if strings.EqualFold(p.Path, shellPath) {
 				alive = true
-				break
+			} else if isStaleShell(p.Path, shellPath) {
+				// a kiosk screen from before an update (its file is now kiosk-shell.exe.old):
+				// the pipe does not accept it, so it would refuse every login. The new one starts below.
+				proc.Kill(p.PID)
+				st.Log.Printf("watchdog: closed an outdated kiosk screen (%s)", p.Path)
 			}
 		}
 		if alive {
