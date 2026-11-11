@@ -126,8 +126,7 @@ class Shell:
         self.remote_shown = remote
         screen = texts.screen_for(state)
         if screen != self.screen:
-            if screen == "bar":
-                self.desktop.reset()
+            self.desktop.reset()
             self.screen = screen
             self.warned.clear()
             getattr(self, "show_" + screen)()
@@ -136,7 +135,9 @@ class Shell:
 
     def _tick(self) -> None:
         try:
-            if self.screen == "bar":
+            # the desktop shows behind every kiosk screen (login, lobby, session);
+            # before login the service lets no program run, only the desktop
+            if self.screen != "hidden":
                 self.desktop.ensure()
             if self.screen != "hidden":  # after F8 / maintenance the full desktop is allowed
                 self.desktop.close_folders()

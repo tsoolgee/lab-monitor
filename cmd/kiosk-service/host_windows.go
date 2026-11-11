@@ -197,6 +197,13 @@ func enforceLoop(ctx context.Context, st *core.Station, sid, installDir string) 
 			profile = p.Apps
 			on = p.Features["app_control"]
 		}
+		if sn.Session == nil {
+			// nobody logged in: the desktop shows behind the login screen, but no
+			// program may run (not even the ones open to everyone) until someone logs in
+			profile = matcher.AppProfile{EnforceBlock: true, Apps: []matcher.AppRule{
+				{Kind: matcher.KindPath, Value: filepath.Join(os.Getenv("SystemRoot"), "explorer.exe")}}}
+			on = true
+		}
 		if !on {
 			continue
 		}
