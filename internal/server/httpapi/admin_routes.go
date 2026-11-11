@@ -52,6 +52,18 @@ func (a *Admin) AdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+p+"commands", a.authed(PermCommands, a.sendCommands))
 	mux.HandleFunc("GET "+p+"commands", a.authed(PermView, a.listCommands))
 	mux.HandleFunc("GET "+p+"stations/{id}/chat", a.authed(PermView, a.stationChat))
+	mux.HandleFunc("GET "+p+"chat/threads", a.authed(PermView, func(w http.ResponseWriter, r *http.Request, s *Session) {
+		a.tx(w, r, func(t *store.Tx) (any, error) { return t.ChatThreads(300) })
+	}))
+	mux.HandleFunc("GET "+p+"users/{id}/chat", a.authed(PermView, func(w http.ResponseWriter, r *http.Request, s *Session) {
+		id, err := pathID(r)
+		if err != nil {
+			writeErrMapped(w, err)
+			return
+		}
+		a.tx(w, r, func(t *store.Tx) (any, error) { return t.ListUserChat(id, 300) })
+	}))
+	mux.HandleFunc("POST "+p+"users/{id}/chat", a.authed(PermCommands, a.chatToUser))
 	mux.HandleFunc("GET "+p+"stations/{id}/timeline", a.authed(PermView, a.stationTimeline))
 
 	mux.HandleFunc("GET "+p+"users", a.authed(PermView, a.listUsers))
@@ -534,7 +546,11 @@ func (a *Admin) sendCommands(w http.ResponseWriter, r *http.Request, s *Session)
 		a.St.WithTx(r.Context(), func(t *store.Tx) error {
 			for _, x := range out {
 				if x.Error == "" {
-					t.AddChat(x.StationID, true, s.Admin.Username, mp.Text)
+					var uid int64 // the user at that station now: the line is in their history too
+					if open, err := t.OpenSessionsForStation(x.StationID); err == nil && len(open) > 0 {
+						uid = open[0].UserID
+					}
+					t.AddChatU(x.StationID, uid, true, s.Admin.Username, mp.Text)
 				}
 			}
 			return nil
@@ -1323,4 +1339,48 @@ func hoursOrNil(h *string) *string {
 		return nil
 	}
 	return v
+}
+
+// chatToUser answers a user: shown at the station they are logged in to now,
+// and kept in their history (they see it in the personal area next time).
+func (a *Admin) chatToUser(w http.ResponseWriter, r *http.Request, s *Session) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	var req struct {
+		Text string `json:"text"`
+	}
+	if !readJSON(w, r, 8<<10, &req) || strings.TrimSpace(req.Text) == "" {
+		fail(w, http.StatusBadRequest, "bad_text")
+		return
+	}
+	station := ""
+	if err := a.St.WithTx(r.Context(), func(t *store.Tx) error {
+		if _, err := t.UserByID(id); err != nil {
+			return err
+		}
+		open, err := t.OpenSessionsForUser(id)
+		if err != nil {
+			return err
+		}
+		if len(open) > 0 {
+			station = open[len(open)-1].StationID
+		}
+		if _, err := t.AddChatU(station, id, true, s.Admin.Username, req.Text); err != nil {
+			return err
+		}
+		return s.audit(t, "chat.to_user", "user:"+strconvI(id), map[string]string{"station": station})
+	}); err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	delivered := false
+	if station != "" { // on the screen now
+		if _, err := a.Hub.Enqueue(r.Context(), station, protocol.CmdSendMessage, map[string]string{"text": req.Text}, 10*time.Minute, "admin:"+s.aid()); err == nil {
+			delivered = true
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"station": station, "delivered": delivered})
 }

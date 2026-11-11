@@ -342,7 +342,8 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   ts         INTEGER NOT NULL,
   from_admin INTEGER NOT NULL,
   author     TEXT NOT NULL DEFAULT '',
-  text       TEXT NOT NULL
+  text       TEXT NOT NULL,
+  user_id    INTEGER                        -- the user the conversation is with (NULL = only a station)
 );
 CREATE INDEX IF NOT EXISTS chat_station ON chat_messages(station_id, id);
 

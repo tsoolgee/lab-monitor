@@ -820,7 +820,7 @@ func (h *Hub) event(c *conn, b protocol.EventBody) error {
 					author = u.DisplayName
 				}
 			}
-			if _, err := t.AddChat(c.stationID, false, author, text); err != nil {
+			if _, err := t.AddChatU(c.stationID, b.UserID, false, author, text); err != nil {
 				return err
 			}
 			h.publish(Event{Kind: "chat", StationID: c.stationID, Detail: text})

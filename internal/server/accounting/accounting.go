@@ -785,6 +785,7 @@ type PersonalArea struct {
 	LobbyLeftSec int64               `json:"lobby_left_sec,omitempty"` // 0 = no limit
 	Sessions     []store.Session     `json:"sessions"`
 	Ledger       []store.LedgerEntry `json:"ledger"`
+	Chat         []store.ChatMessage `json:"chat,omitempty"` // the conversation with the administrator
 }
 
 // Personal returns the personal-area data for a session's user.
@@ -822,8 +823,9 @@ func (e *Engine) Personal(ctx context.Context, sessionID, stationID string) (Per
 		if lim := lobbyLimitTx(t, c, u); lim > 0 && s.State == store.SessLobby {
 			lobbyLeft = max(1, lim-(t.Now()-s.StartedAt))
 		}
+		chat, _ := t.ListUserChat(u.ID, 30)
 		p = PersonalArea{LobbyLeftSec: lobbyLeft, DisplayName: u.DisplayName, TimeSec: u.RemainingTimeSec, CreditAg: u.CreditAgorot,
-			AllowedSec: left, Quotas: qs, Sessions: ss, Ledger: l}
+			AllowedSec: left, Quotas: qs, Sessions: ss, Ledger: l, Chat: chat}
 		return nil
 	})
 	return p, err

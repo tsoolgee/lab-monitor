@@ -10,6 +10,7 @@
 <script src="activity.js" defer></script>
 <script src="simple.js" defer></script>
 <script src="alerts.js" defer></script>
+<script src="requests.js" defer></script>
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -49,6 +50,7 @@
     <button data-tab="home" class="tab"><span class="ico">🏠</span>בית</button>
     <button data-tab="overview" class="tab"><span class="ico">🖥️</span>עמדות עכשיו</button>
     <button data-tab="users" class="tab" data-perm="view"><span class="ico">👥</span>משתמשים וקבוצות</button>
+    <button data-tab="requests" class="tab"><span class="ico">💬</span>פניות ממשתמשים <span id="req-count" class="badge hidden"></span></button>
     <button data-tab="alerts" class="tab"><span class="ico">🔔</span>התראות <span id="alert-count" class="badge hidden"></span></button>
     <div class="navgroup">מה מותר</div>
     <button data-tab="programs" class="tab"><span class="ico">🧩</span>תוכנות</button>
@@ -123,6 +125,12 @@
         <p class="muted small">לקבוצה אפשר לתת מכסות, מינוס, שעות פתיחה, תוכנות ואתרים משלה. משתמש בקבוצה מקבל אותם, אלא אם הוגדר לו אחרת אישית.</p>
         <div id="group-table"></div>
       </div>
+    </section>
+
+    <section id="tab-requests" class="tabpane hidden">
+      <div class="pagehead"><h2>פניות ממשתמשים</h2>
+        <p>מה שמשתמשים כתבו לך מהאזור האישי בעמדה, ותשובות שלך. שיחה אחת לכל משתמש, עם כל ההיסטוריה, מכל עמדה שממנה כתב. לחיצה על שם פותחת את המשתמש, ועל עמדה את מה שקרה בה.</p></div>
+      <div class="card"><div id="req-table"></div></div>
     </section>
 
     <section id="tab-alerts" class="tabpane hidden">

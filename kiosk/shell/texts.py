@@ -103,6 +103,14 @@ def screen_for(state: dict | None) -> str:
 WARN_AT = (60, 120, 300)  # seconds before the end: 1, 2 and 5 minutes
 
 
+def chat_history_line(m: dict) -> str:
+    """A line of the conversation with the administrator, with its date."""
+    import time
+    when = time.strftime("%d/%m %H:%M", time.localtime(m.get("ts") or 0))
+    who = "האחראי" if m.get("from_admin") else "אני"
+    return f"{who} ({when}): {m.get('text', '')}"
+
+
 def self_print_text(sheets: int, r: dict) -> str:
     """After a self-charge for printing."""
     paid = (r.get("agorot") or 0) / 100

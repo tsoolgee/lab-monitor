@@ -211,3 +211,9 @@ def test_self_print_text():
     assert "8.50" in texts.self_print_text(3, {"agorot": 150, "left": 850})
     assert "בחינם" in texts.self_print_text(2, {"agorot": 0})
     assert texts.error_text("bad_sheets")
+
+
+def test_chat_history_line():
+    line = texts.chat_history_line({"ts": 1794297600, "from_admin": True, "text": "בודק"})
+    assert line.startswith("האחראי (") and line.endswith("): בודק")
+    assert texts.chat_history_line({"ts": 1, "from_admin": False, "text": "x"}).startswith("אני (")

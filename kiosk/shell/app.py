@@ -398,6 +398,7 @@ class Shell:
             if err:
                 info.config(text=texts.error_text(err))
                 return
+            self.personal = p  # the conversation history for "contact the administrator"
             lines = [f"זמן בחשבון: {texts.fmt_duration(p.get('time_sec'))}",
                      f"קרדיט: {texts.fmt_money(p.get('credit_agorot'))}",
                      f"אפשר להשתמש עכשיו: {texts.fmt_duration(p.get('allowed_sec'))}"]
@@ -499,8 +500,15 @@ class Shell:
 
     # ---------- chat with the administrator ----------
     def contact_admin(self) -> None:
-        """The user writes to the administrator (it appears in the panel like a chat reply)."""
+        """The user writes to the administrator (in the panel: "requests", per user),
+        with the conversation so far (also answers that came while they were away)."""
+        self.chat_close()
         self.chat_message("", title="פנייה לאחראי — מה שתכתבו יופיע בלוח הניהול")
+        history = (getattr(self, "personal", None) or {}).get("chat") or []
+        for m in history[-15:]:
+            self.chat_line(texts.chat_history_line(m), mine=not m.get("from_admin"), prefix=False)
+        if not history:
+            self.chat_line("עוד לא היו פניות. כתבו כאן ולחצו שליחה.", mine=True, prefix=False)
 
     def self_print(self) -> None:
         """The user charges themself for pages printed elsewhere (a printer that is not on this station)."""
@@ -584,8 +592,8 @@ class Shell:
             self.chat_top.focus_force()
             self.chat_entry.focus_set()
 
-    def chat_line(self, text: str, mine: bool) -> None:
-        tk.Label(self.chat_log, text=("אני: " if mine else "") + text, fg=SUB if mine else FG, bg=BG,
+    def chat_line(self, text: str, mine: bool, prefix: bool = True) -> None:
+        tk.Label(self.chat_log, text=("אני: " if mine and prefix else "") + text, fg=SUB if mine else FG, bg=BG,
                  font=(FONT, 12 if mine else 14), wraplength=520, justify="right").pack(anchor="e", pady=2)
 
     def chat_send(self) -> None:

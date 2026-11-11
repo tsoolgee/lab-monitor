@@ -40,7 +40,7 @@ loaders.home = async () => {
     <button class="stat" data-go="overview"><b>${inside}</b><span>אנשים בפנים עכשיו</span></button>
     <button class="stat ${open ? "attn" : ""}" data-go="alerts"><b>${open}</b><span>התראות שלא טופלו</span></button>`;
   $("#home-inside").innerHTML = inside ? state.sessions.map(s =>
-    `<div class="who-row"><span>👤 <b>${esc(name(s.UserID))}</b></span><span class="muted">עמדה ${esc(s.StationID)} · ${s.State === "lobby" ? "באזור האישי" : fmtDur(s.SecondsUsed)}</span></div>`).join("")
+    `<div class="who-row"><span>${userTag(s.UserID, name(s.UserID))}</span><span class="muted">${stationTag(s.StationID)} · ${s.State === "lobby" ? "באזור האישי" : fmtDur(s.SecondsUsed)}</span></div>`).join("")
     : `<p class="muted">אף אחד לא משתמש בעמדות כרגע.</p>`;
   $$("#tab-home [data-go]").forEach(b => b.onclick = () => showTab(b.dataset.go));
 };

@@ -241,3 +241,10 @@ body.simple .side .tab { font-size: 15.5px; padding: 10px 12px; }
 .alfilters select, .alfilters input[type=search] { min-width: 130px; }
 .alfilters input[type=search] { flex: 1 1 180px; }
 label.check > select { width: auto; display: inline-block; margin: 0 4px; }
+
+/* clickable user / station tags */
+.tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 9px; border-radius: 12px; font-size: 13.5px; line-height: 1.6;
+  border: 1px solid var(--line); background: var(--bg); color: var(--text); cursor: pointer; white-space: nowrap; }
+.tag:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.tag-user { font-weight: 600; }
+.st .user .tag { font-size: 13px; }

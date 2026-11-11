@@ -59,7 +59,7 @@ function alRender() {
   rows.sort(by);
   $("#alert-table").innerHTML = table([
     ["זמן", a => fmtTime(a.TS) + (a.count > 1 ? `<div class="muted small">מ-${fmtTime(a.first)}</div>` : "")],
-    ["עמדה", a => esc(a.StationID)],
+    ["עמדה", a => stationTag(a.StationID)],
     ["חומרה", a => `<span class="pill ${esc(a.Severity)}">${(AL_SEV[a.Severity] || [esc(a.Severity)])[0]}</span>`],
     ["מה קרה", a => esc(alKindName(a.Kind)) + (a.count > 1 ? ` <span class="pill">×${a.count}</span>` : "")],
     ["פרטים", a => `<span class="ltr small">${esc(a.Details)}</span>`],

@@ -108,7 +108,7 @@ func (t *Tx) queryRow(q string, args ...any) *sql.Row        { return t.tx.Query
 func (t *Tx) query(q string, args ...any) (*sql.Rows, error) { return t.tx.Query(q, args...) }
 
 // schema version, bumped by future migrations.
-const schemaVersion = 6
+const schemaVersion = 7
 
 func migrate(db *sql.DB) error {
 	var v int
@@ -145,6 +145,15 @@ func migrate(db *sql.DB) error {
 		if _, err := db.Exec(`ALTER TABLE users ADD COLUMN kiosk_admin INTEGER NOT NULL DEFAULT 0`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			return err
 		}
+	}
+	if v >= 1 && v < 7 {
+		// v7: a chat line belongs to a user too (requests from the personal area, history per user)
+		if _, err := db.Exec(`ALTER TABLE chat_messages ADD COLUMN user_id INTEGER`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return err
+		}
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS chat_user ON chat_messages(user_id, id)`); err != nil {
+		return err
 	}
 	_, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion))
 	return err

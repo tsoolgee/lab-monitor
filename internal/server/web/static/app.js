@@ -320,7 +320,7 @@ loaders.overview = async () => {
       <div class="id"><button class="link st-name" data-act title="פעילות העמדה">${esc(st.StationID)}</button></div>
       <div class="meta">${esc(st.DisplayName && st.DisplayName !== st.StationID ? st.DisplayName : "")} ${st.GroupName ? "· " + esc(st.GroupName) : ""}</div>
       <div><span class="pill ${esc(st.Status)}">${STATUS[st.Status] || esc(st.Status)}</span> <span class="meta" data-hb="${st.LastHeartbeat || 0}">${ago(st.LastHeartbeat)}</span></div>
-      <div class="user">${s ? `👤 ${esc(userName(s.UserID))} <span class="meta">${s.State === "lobby" ? "באזור האישי" : fmtDur(s.SecondsUsed)}</span>` : `<span class="meta">פנויה</span>`}</div>
+      <div class="user">${s ? `${userTag(s.UserID, userName(s.UserID))} <span class="meta">${s.State === "lobby" ? "באזור האישי" : fmtDur(s.SecondsUsed)}</span>` : `<span class="meta">פנויה</span>`}</div>
       <div class="st-actions"><button class="link" data-hist>פעילות</button><button class="link" data-shots>צילומים</button><button class="link" data-chat>צ'אט</button>${can("remote_view") && st.connected ? `<button class="link" data-remote>מסך חי</button>` : ""}</div>
     </div>`);
     el.onclick = () => { toggleSel(st.StationID); loaders.overview(); };
@@ -333,13 +333,13 @@ loaders.overview = async () => {
   }
   updateSelCount();
   $("#session-table").innerHTML = table([
-    ["עמדה", s => esc(s.StationID)], ["משתמש", s => esc(userName(s.UserID))],
+    ["עמדה", s => stationTag(s.StationID)], ["משתמש", s => userTag(s.UserID, userName(s.UserID))],
     ["מצב", s => s.State === "lobby" ? "אזור אישי" : "בשימוש"], ["התחיל", s => fmtTime(s.StartedAt)],
     ["זמן שנוצל", s => fmtDur(s.SecondsUsed)], ["", s => can("commands") ? `<button class="link" data-end="${esc(s.SessionID)}">ניתוק</button>` : ""],
   ], state.sessions, "אין סשנים פתוחים");
   $$("[data-end]").forEach(b => b.onclick = () => run(() => api("POST", `sessions/${b.dataset.end}/end`), "הסשן נסגר").then(loaders.overview));
   $("#command-table").innerHTML = table([
-    ["זמן", c => fmtTime(c.IssuedAt)], ["עמדה", c => esc(c.StationID)], ["פקודה", c => CMD[c.Type] || esc(c.Type)],
+    ["זמן", c => fmtTime(c.IssuedAt)], ["עמדה", c => stationTag(c.StationID)], ["פקודה", c => CMD[c.Type] || esc(c.Type)],
     ["מצב", c => `<span class="pill ${esc(c.Status)}">${CMD_STATUS[c.Status] || esc(c.Status)}</span>`], ["תוצאה", c => c.Result ? `<button class="link" data-cres="${esc(c.CommandID)}">${esc(c.Result.slice(0, 60))}${c.Result.length > 60 ? "…" : ""}</button>` : ""], ["על ידי", c => esc(c.IssuedBy)],
   ], (cmds || []).slice(0, 15), "אין פקודות");
   $$("[data-cres]").forEach(b => b.onclick = () => {
