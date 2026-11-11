@@ -188,12 +188,18 @@ async function start() {
 const loaders = {};
 function showTab(name) {
   if (!loaders[name]) name = "overview";
+  // pages that hold switches / settings of their topic load them as well
+  if ($(`#tab-${name} [data-featgroup], #tab-${name} [data-setgroup]`) && name !== "settings" && !loaders[name].withSettings) {
+    const own = loaders[name];
+    loaders[name] = Object.assign(async () => { await Promise.all([own(), loaders.settings()]); }, { withSettings: true });
+  }
   $$(".tab").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
   $$(".tabpane").forEach(p => p.classList.toggle("hidden", p.id !== "tab-" + name));
   history.replaceState(null, "", "#" + name);
   loaders[name]().catch(e => toast(e.message, true));
 }
-$$(".tab").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+$$(".tab").forEach(b => b.onclick = () => { document.body.classList.remove("navopen"); showTab(b.dataset.tab); });
+$("#btn-nav").onclick = () => document.body.classList.toggle("navopen");
 
 // ---------- live events ----------
 let events = null, refreshTimer = null;
@@ -244,14 +250,27 @@ const FEATURE = {
   station_id_on_lock: ["מזהה העמדה במסך הנעילה", ""],
   admin_2fa: ["אימות דו-שלבי למנהלים", "מומלץ מאוד להשאיר פעיל"],
   user_login_lockout: ["נעילת משתמש אחרי סיסמאות שגויות", ""],
-  panel_public_url: ["כתובת הלוח מבחוץ", "למשל https://admin-tifarto.tsoolgee.uk — מופיעה בתפריט המגש בעמדה כשהיא פתוחה לתחזוקה"],
   auto_lock_on_tamper: ["נעילה אוטומטית בחשד לחבלה", "כבוי = העמדה ננעלת רק כשנועלים אותה. דלוק = כשבדיקת שלמות מתחילה להיכשל העמדה ננעלת (פעם אחת, לא בכל חיבור מחדש)"],
   alerts: ["התראות במייל / Webhook", "הכתובות מוגדרות למטה"],
   remote_scripts: ["הרצת פקודות PowerShell", "מנהל-על יכול להריץ סקריפטים כ-SYSTEM בעמדות. כל סקריפט נשמר ביומן"],
   auto_update: ["עדכון אוטומטי", "השרת בודק ב-GitHub כל 6 שעות ומוריד גרסה חדשה. כל עמדה מתעדכנת כשהיא עולה מחדש. השרת מתקין את הגרסה החדשה על עצמו כשאין אף משתמש מחובר (או בלילה, 03:00-05:00). צריך טוקן בלשונית עדכונים"],
 };
 const TEXT_SETTINGS = new Set(["timezone", "backup_dir", "backup_offsite_dir", "alert_email_to", "smtp_host", "smtp_user", "smtp_from", "alert_webhook", "panel_public_url", "login_title"]);
+// Where each switch and setting appears (the page of its topic); the rest: "advanced".
+const FEAT_PAGE = {
+  time_billing: "limits", credit_billing: "limits", quotas: "limits", lobby: "limits", lobby_counts_time: "limits", user_login_lockout: "limits",
+  app_control: "programs", proxy: "sites",
+  screenshots: "kiosk", remote_control: "kiosk", offline_grace: "kiosk", station_id_on_lock: "kiosk", auto_lock_on_tamper: "kiosk", remote_scripts: "kiosk",
+  admin_2fa: "admins", alerts: "server", auto_update: "updates",
+};
+const SET_PAGE = {
+  price_per_minute_agorot: "limits", concurrent_policy: "limits", lobby_max_sec: "limits", user_max_fails: "limits", user_lock_sec: "limits", week_starts_on: "limits",
+  login_title: "kiosk", bar_mode: "kiosk", screenshot_every_sec: "kiosk", net_loss_reboot_sec: "kiosk", panel_public_url: "kiosk",
+  timezone: "backup", backup_hour: "backup", backup_keep_days: "backup", backup_dir: "backup", backup_offsite_dir: "backup", disk_low_mb: "backup",
+  alert_email_to: "alerts", smtp_host: "alerts", smtp_port: "alerts", smtp_user: "alerts", smtp_from: "alerts", alert_webhook: "alerts",
+};
 const SETTING = {
+  panel_public_url: ["כתובת הלוח מבחוץ", "למשל https://admin-tifarto.tsoolgee.uk — מופיעה בתפריט המגש בעמדה כשהיא פתוחה לתחזוקה"],
   price_per_minute_agorot: ["מחיר לדקה (אגורות)", "לחיוב קרדיט"],
   heartbeat_sec: ["דופק כל (שניות)", ""],
   degraded_after_sec: ["לא יציב אחרי (שניות בלי דופק)", ""],
@@ -868,23 +887,34 @@ $("#btn-preview").onclick = () => run(async () => {
 });
 
 // ---------- settings ----------
+// programs, limits, kiosk and the file browser are parts of the settings
+const settingsPage = () => loaders.settings();
 loaders.settings = async () => {
   const [s, sts, exits] = await Promise.all([api("GET", "settings"), api("GET", "stations"), can("view") ? api("GET", "exit-password") : []]);
   const editable = can("settings");
-  $("#feature-list").innerHTML = Object.keys(FEATURE).filter(k => k in s.features).map(k => `<div class="feat"><div>${esc(FEATURE[k][0])}${FEATURE[k][1] ? `<div class="muted small">${esc(FEATURE[k][1])}</div>` : ""}</div>
-    <label class="switch"><input type="checkbox" data-feat="${k}" ${s.features[k] ? "checked" : ""} ${editable ? "" : "disabled"}><span></span></label></div>`).join("");
-  $$("[data-feat]").forEach(i => i.onchange = () => run(() => api("PUT", "settings", { features: { [i.dataset.feat]: i.checked } }), "נשמר").catch(() => { i.checked = !i.checked; }));
+  const featHtml = k => `<div class="feat"><div>${esc(FEATURE[k][0])}${FEATURE[k][1] ? `<div class="muted small">${esc(FEATURE[k][1])}</div>` : ""}</div>
+    <label class="switch"><input type="checkbox" data-feat="${k}" ${s.features[k] ? "checked" : ""} ${editable ? "" : "disabled"}><span></span></label></div>`;
+  $$("[data-featgroup]").forEach(el => {
+    const g = el.dataset.featgroup;
+    el.innerHTML = Object.keys(FEATURE).filter(k => k in s.features && (FEAT_PAGE[k] || "advanced") === g).map(featHtml).join("");
+  });
+  $("#card-adv-feats").classList.toggle("hidden", !$("#card-adv-feats [data-feat]"));
+  $$("[data-featgroup] [data-feat]").forEach(i => i.onchange = () => run(() => api("PUT", "settings", { features: { [i.dataset.feat]: i.checked } }), "נשמר").catch(() => { i.checked = !i.checked; }));
   const days = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
   if (typeof renderDefaults === "function") renderDefaults(s);
   if (typeof renderExplorer === "function") renderExplorer(s);
-  $("#setting-list").innerHTML = Object.keys(SETTING).filter(k => k in s.settings).map(k => {
+  const setHtml = k => {
     let input;
     if (k === "concurrent_policy") input = `<select data-set="${k}">${[["ask", "לשאול את המשתמש אם לנתק את העמדה האחרת"], ["reject", "לדחות את הכניסה השנייה"], ["takeover", "לנתק את העמדה האחרת בלי לשאול"]].map(o => `<option value="${o[0]}" ${s.settings[k] === o[0] ? "selected" : ""}>${o[1]}</option>`).join("")}</select>`;
     else if (k === "bar_mode") input = `<select data-set="${k}">${[["free", "נגרר לכל מקום במסך"], ["top", "נגרר רק לאורך החלק העליון"], ["fixed", "קבוע למעלה באמצע"]].map(o => `<option value="${o[0]}" ${s.settings[k] === o[0] ? "selected" : ""}>${o[1]}</option>`).join("")}</select>`;
     else if (k === "week_starts_on") input = `<select data-set="${k}">${days.map((d, i) => `<option value="${i}" ${+s.settings[k] === i ? "selected" : ""}>${d}</option>`).join("")}</select>`;
     else input = `<input data-set="${k}" value="${esc(s.settings[k])}" ${TEXT_SETTINGS.has(k) ? 'dir="ltr"' : 'type="number"'}>`;
     return `<label>${esc(SETTING[k][0])}${input}${SETTING[k][1] ? `<span class="muted small">${esc(SETTING[k][1])}</span>` : ""}</label>`;
-  }).join("");
+  };
+  $$("[data-setgroup]").forEach(el => {
+    const g = el.dataset.setgroup;
+    el.innerHTML = Object.keys(SETTING).filter(k => k in s.settings && (SET_PAGE[k] || "advanced") === g).map(setHtml).join("");
+  });
   $$("[data-set]").forEach(i => i.disabled = !editable);
   const [apps, presets] = await Promise.all([api("GET", "apps"), api("GET", "apps/presets")]);
   $("#preset-list").innerHTML = presets.map(p => `<div class="preset">
@@ -934,11 +964,11 @@ function editApp(a) {
   });
 }
 $("#btn-add-app").onclick = () => editApp(null);
-$("#btn-save-settings").onclick = () => {
-  const settings = {};
-  $$("[data-set]").forEach(i => settings[i.dataset.set] = i.value.trim());
+$$(".btn-save-settings").forEach(b => b.onclick = () => {
+  const settings = {}; // only this page's fields
+  $$("[data-set]", b.closest(".tabpane")).forEach(i => settings[i.dataset.set] = i.value.trim());
   run(() => api("PUT", "settings", { settings }), "ההגדרות נשמרו");
-};
+});
 $("#exit-form").onsubmit = ev => {
   ev.preventDefault();
   const f = ev.target;
@@ -1223,3 +1253,5 @@ Object.assign(ERRORS, { bad_domain: "כתובת אתר לא תקינה", backup_
 
 // ---------- boot ----------
 start().catch(() => showLogin());
+
+loaders.programs = loaders.limits = loaders.kiosk = loaders.explorer = Object.assign(() => settingsPage(), { withSettings: true });

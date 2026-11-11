@@ -32,88 +32,161 @@
 
 <div id="app" class="hidden">
   <header class="top">
+    <button id="btn-nav" class="navtoggle" aria-label="תפריט">☰</button>
     <strong class="brand">ניהול חדר מחשבים</strong>
-    <nav id="tabs">
-      <button data-tab="overview" class="tab active">עמדות</button>
-      <button data-tab="users" class="tab" data-perm="view">משתמשים</button>
-      <button data-tab="stations" class="tab" data-perm="stations">רישום עמדות</button>
-      <button data-tab="policies" class="tab">מדיניות</button>
-      <button data-tab="settings" class="tab">הגדרות</button>
-      <button data-tab="alerts" class="tab">התראות <span id="alert-count" class="badge hidden"></span></button>
-      <button data-tab="audit" class="tab" data-perm="audit">יומן</button>
-      <button data-tab="admins" class="tab" data-perm="admins">מנהלים</button>
-      <button data-tab="sites" class="tab">אתרים</button>
-      <button data-tab="reports" class="tab">דוחות</button>
-      <button data-tab="server" class="tab">שרת וגיבוי</button>
-      <button data-tab="updates" class="tab">עדכונים</button>
-    </nav>
+    <span class="spacer"></span>
     <span class="who"><span id="who"></span> <span id="live" class="dot" title="עדכון חי"></span>
       <button id="btn-mypw" class="link">החלפת סיסמה</button>
       <button id="btn-my2fa" class="link">אימות דו-שלבי</button>
       <button id="btn-logout" class="link">יציאה</button></span>
   </header>
+  <div class="layout">
+  <nav id="tabs" class="side">
+    <div class="navgroup">שוטף</div>
+    <button data-tab="overview" class="tab active"><span class="ico">🖥️</span>עמדות עכשיו</button>
+    <button data-tab="users" class="tab" data-perm="view"><span class="ico">👥</span>משתמשים וקבוצות</button>
+    <button data-tab="alerts" class="tab"><span class="ico">🔔</span>התראות <span id="alert-count" class="badge hidden"></span></button>
+    <div class="navgroup">מה מותר</div>
+    <button data-tab="programs" class="tab"><span class="ico">🧩</span>תוכנות</button>
+    <button data-tab="sites" class="tab"><span class="ico">🌐</span>אתרים</button>
+    <button data-tab="limits" class="tab"><span class="ico">⏱️</span>זמן, תשלום ושעות</button>
+    <button data-tab="policies" class="tab"><span class="ico">📜</span>מדיניות מתקדמת</button>
+    <div class="navgroup">העמדות</div>
+    <button data-tab="kiosk" class="tab"><span class="ico">🔒</span>מסך הקיוסק ואבטחה</button>
+    <button data-tab="explorer" class="tab"><span class="ico">📁</span>סייר הקבצים</button>
+    <button data-tab="stations" class="tab" data-perm="stations"><span class="ico">➕</span>רישום עמדות</button>
+    <div class="navgroup">מערכת</div>
+    <button data-tab="reports" class="tab"><span class="ico">📊</span>דוחות</button>
+    <button data-tab="audit" class="tab" data-perm="audit"><span class="ico">🧾</span>יומן פעולות</button>
+    <button data-tab="admins" class="tab" data-perm="admins"><span class="ico">🛡️</span>מנהלים</button>
+    <button data-tab="server" class="tab"><span class="ico">💾</span>שרת, גיבוי והתראות</button>
+    <button data-tab="updates" class="tab"><span class="ico">⬆️</span>עדכונים</button>
+    <button data-tab="settings" class="tab"><span class="ico">⚙️</span>הגדרות מתקדמות</button>
+  </nav>
   <main>
     <section id="tab-overview" class="tabpane">
-      <div class="toolbar">
+      <div class="pagehead"><h2>עמדות עכשיו</h2>
+        <p>כל עמדה בכרטיס: מי יושב בה ומה המצב שלה. מסמנים עמדות ובוחרים פעולה למעלה. לחיצה על שם עמדה מציגה את כל מה שקרה בה.</p></div>
+      <div class="toolbar card actionsbar">
         <label class="check"><input type="checkbox" id="sel-all"> בחר הכל</label>
         <span id="sel-count" class="muted"></span>
         <span class="spacer"></span>
-        <button data-cmd="LockStation">נעילה</button>
-        <button data-cmd="UnlockStation">שחרור נעילה</button>
-        <button data-cmd="ForceLogoff">ניתוק משתמש</button>
-        <button data-cmd="SendMessage">הודעה</button>
-        <button data-cmd="Screenshot">צילום מסך</button>
-        <button data-cmd="SyncPolicy">סנכרון מדיניות</button>
-        <button data-cmd="EnterMaintenance" data-perm="power">מצב תחזוקה</button>
-        <button data-cmd="ExitMaintenance" data-perm="power">סיום תחזוקה</button>
-        <button id="btn-sel-update" data-perm="power">עדכון גרסה</button>
+        <span class="btngroup"><button data-cmd="LockStation">נעילה</button><button data-cmd="UnlockStation">שחרור נעילה</button><button data-cmd="ForceLogoff">ניתוק משתמש</button></span>
+        <span class="btngroup"><button data-cmd="SendMessage">הודעה</button><button data-cmd="Screenshot">צילום מסך</button><button data-cmd="SyncPolicy">סנכרון מדיניות</button></span>
+        <span class="btngroup" data-perm="power"><button data-cmd="EnterMaintenance" data-perm="power">מצב תחזוקה</button><button data-cmd="ExitMaintenance" data-perm="power">סיום תחזוקה</button><button id="btn-sel-update" data-perm="power">עדכון גרסה</button></span>
         <button id="btn-sel-script" data-perm="run_script">PowerShell</button>
-        <button data-cmd="RebootHost" data-perm="power" class="danger">הפעלה מחדש</button>
-        <button data-cmd="ShutdownHost" data-perm="power" class="danger">כיבוי</button>
+        <span class="btngroup" data-perm="power"><button data-cmd="RebootHost" data-perm="power" class="danger">הפעלה מחדש</button><button data-cmd="ShutdownHost" data-perm="power" class="danger">כיבוי</button></span>
       </div>
       <div id="station-grid" class="grid"></div>
-      <h3>סשנים פתוחים</h3>
-      <div id="session-table"></div>
-      <h3>פקודות אחרונות</h3>
-      <div id="command-table"></div>
+      <div class="cols">
+        <div class="card"><h3>מי משתמש עכשיו</h3><div id="session-table"></div></div>
+        <div class="card"><h3>פקודות אחרונות</h3><div id="command-table"></div></div>
+      </div>
     </section>
 
     <section id="tab-users" class="tabpane hidden">
-      <div class="toolbar">
-        <input id="user-search" type="search" placeholder="חיפוש לפי שם או ת.ז.">
-        <span class="spacer"></span>
-        <button id="btn-add-user" class="primary" data-perm="users">משתמש חדש</button>
-        <button id="btn-grant" data-perm="users" disabled>הוספת תוכנות לנבחרים</button>
-        <button id="btn-add-group" data-perm="policy">קבוצה חדשה</button>
+      <div class="pagehead"><h2>משתמשים וקבוצות</h2>
+        <p>מי יכול להיכנס לעמדות. <b>סדר הקביעה:</b> מה שהוגדר אישית למשתמש גובר על הקבוצה שלו, והקבוצה גוברת על ברירת המחדל לכולם (בעמוד "זמן, תשלום ושעות").</p></div>
+      <div class="card">
+        <div class="toolbar">
+          <input id="user-search" type="search" placeholder="חיפוש לפי שם או ת.ז.">
+          <span class="spacer"></span>
+          <button id="btn-add-user" class="primary" data-perm="users">משתמש חדש</button>
+          <button id="btn-grant" data-perm="users" disabled>הוספת תוכנות לנבחרים</button>
+        </div>
+        <div id="user-table"></div>
       </div>
-      <div id="user-table"></div>
-      <h3>קבוצות</h3>
-      <p class="muted small">לקבוצה אפשר לתת מכסות, מינוס, שעות פתיחה, תוכנות ואתרים משלה. משתמש בקבוצה מקבל אותם, אלא אם הוגדר לו אחרת אישית.</p>
-      <div id="group-table"></div>
+      <div class="card">
+        <div class="toolbar"><h3>קבוצות</h3><span class="spacer"></span><button id="btn-add-group" data-perm="policy">קבוצה חדשה</button></div>
+        <p class="muted small">לקבוצה אפשר לתת מכסות, מינוס, שעות פתיחה, תוכנות ואתרים משלה. משתמש בקבוצה מקבל אותם, אלא אם הוגדר לו אחרת אישית.</p>
+        <div id="group-table"></div>
+      </div>
     </section>
 
-    <section id="tab-stations" class="tabpane hidden">
-      <div class="toolbar">
-        <span class="muted">הדרך הקלה: מורידים <b>קובץ הגדרות להתקנה</b>, שמים אותו ליד KioskStation-Setup.exe (בדיסק-און-קי או בתיקייה משותפת), ובכל מחשב מקלידים רק את מספר העמדה ואת הסיסמה המקומית.</span>
-        <span class="spacer"></span>
-        <button id="btn-install-config" class="primary">קובץ הגדרות להתקנה</button>
-        <button id="btn-add-station">עמדה בודדת (קוד חד-פעמי)</button>
+    <section id="tab-alerts" class="tabpane hidden">
+      <div class="pagehead"><h2>התראות</h2>
+        <p>אירועים שדורשים תשומת לב: ניסיונות פריצה, עמדה שהתנתקה, בדיקת שלמות שנכשלה. אפשר לקבל אותן גם במייל (בעמוד "שרת, גיבוי והתראות").</p></div>
+      <div class="card">
+        <div class="toolbar"><label class="check"><input type="checkbox" id="alerts-all"> הצג גם שטופלו</label></div>
+        <div id="alert-table"></div>
       </div>
-      <div id="station-table"></div>
-      <h3>מפתחות התקנה</h3>
-      <div id="installkey-table"></div>
+    </section>
+
+    <section id="tab-programs" class="tabpane hidden">
+      <div class="pagehead"><h2>תוכנות</h2>
+        <p>כל תוכנה חסומה בעמדות, חוץ ממה שברשימה כאן. <b>"פתוחה לכולם"</b> מותרת לכל המשתמשים. את השאר פותחים <b>לקבוצה</b> (בעריכת קבוצה) או <b>למשתמש</b> (בעריכת משתמש, גם לזמן מוגבל).</p></div>
+      <div class="card">
+        <h3>תוכנות נפוצות — הוספה בלחיצה</h3>
+        <p class="muted small">כל תוכנה נוספת עם כל הנתיבים המקובלים שלה (32/64 ביט, גרסאות Office). כל עמדה מציגה רק את מה שמותקן אצלה.</p>
+        <div id="preset-list" class="presets"></div>
+      </div>
+      <div class="card">
+        <div class="toolbar"><h3>הקטלוג</h3><span class="spacer"></span><button id="btn-add-app" class="primary" data-perm="policy">תוכנה חדשה</button></div>
+        <p class="muted small">תוכנה מזוהה לפי <b>נתיב מלא</b> בתיקייה מוגנת (Program Files / Windows) ולא לפי שם, כך ששינוי שם של קובץ לא עוזר. אפשר גם לנעול לפי SHA-256.
+          <b>"בתפריט"</b> = מופיעה למשתמש בתפריט "תוכנות". <b>"מערכת"</b> = לא מופיעה ועולה לבד בעמדה, כבר לפני הכניסה (למשל שולחן העבודה).</p>
+        <div id="app-table"></div>
+      </div>
+      <div class="card"><h3>מתגים</h3><div data-featgroup="programs"></div></div>
+    </section>
+
+    <section id="tab-sites" class="tabpane hidden">
+      <div class="pagehead"><h2>אתרים</h2>
+        <p>הגלישה בעמדות עוברת דרך רשימה לבנה: כל אתר חסום, חוץ ממה שכאן. <b>"לכולם"</b> פתוח לכל המשתמשים, והשאר נפתחים לקבוצה או למשתמש בעריכה שלהם.</p></div>
+      <div class="card"><div data-featgroup="sites"></div></div>
+      <div class="cols">
+        <div class="card">
+          <div class="toolbar"><h3>אתרים מותרים</h3><span class="spacer"></span><button id="btn-add-site" class="primary" data-perm="policy">אתר חדש</button></div>
+          <p class="muted small">אתר כולל גם את תתי-האתרים שלו (wikipedia.org פותח גם את he.wikipedia.org).</p>
+          <div id="site-table"></div>
+        </div>
+        <div class="card">
+          <div class="toolbar"><h3>אתרים שנחסמו</h3><span class="spacer"></span>
+            <select id="blocked-days"><option value="1">היום</option><option value="7" selected>7 ימים</option><option value="30">30 יום</option></select></div>
+          <p class="muted small">ניסיונות גלישה שנעצרו. "אשר" מוסיף את האתר לרשימה.</p>
+          <div id="blocked-table"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-limits" class="tabpane hidden">
+      <div class="pagehead"><h2>זמן, תשלום ושעות</h2>
+        <p>ברירות המחדל <b>לכולם</b>. קבוצה יכולה לדרוס אותן (בעריכת קבוצה), ומשתמש יכול לדרוס את הקבוצה (בעריכת משתמש).</p></div>
+      <div class="cols">
+        <div class="card">
+          <h3>מה נספר ומה נגבה</h3>
+          <div data-featgroup="limits"></div>
+        </div>
+        <div class="card">
+          <h3>ברירות מחדל לכולם</h3>
+          <div id="defaults-form"></div>
+          <h4>שעות פתיחה כלליות</h4>
+          <div id="hours-form"></div>
+          <button id="btn-save-defaults" class="primary" data-perm="settings">שמירה</button>
+        </div>
+        <div class="card">
+          <h3>כניסה ומחיר</h3>
+          <div data-setgroup="limits"></div>
+          <button class="primary btn-save-settings" data-perm="settings">שמירה</button>
+        </div>
+      </div>
     </section>
 
     <section id="tab-policies" class="tabpane hidden">
+      <div class="pagehead"><h2>מדיניות מתקדמת</h2>
+        <p>לרוב לא צריך: תוכנות, אתרים ושעות קובעים בעמודים שלהם. מדיניות מאפשרת לקבוע כללים מיוחדים <b>לעמדה, לקבוצת עמדות או למשתמש</b>, ולשייך אותם כאן. "תצוגה מקדימה" מראה מה בפועל חל על עמדה ומשתמש.</p></div>
       <div class="cols">
         <div>
-          <div class="toolbar"><h3>מדיניות</h3><span class="spacer"></span><button id="btn-add-policy" class="primary" data-perm="policy">מדיניות חדשה</button></div>
-          <div id="policy-table"></div>
-          <div class="toolbar"><h3>שיוכים</h3><span class="spacer"></span><button id="btn-add-assign" data-perm="policy">שיוך חדש</button></div>
-          <div id="assign-table"></div>
+          <div class="card">
+            <div class="toolbar"><h3>מדיניות</h3><span class="spacer"></span><button id="btn-add-policy" class="primary" data-perm="policy">מדיניות חדשה</button></div>
+            <div id="policy-table"></div>
+          </div>
+          <div class="card">
+            <div class="toolbar"><h3>שיוכים — על מי חלה כל מדיניות</h3><span class="spacer"></span><button id="btn-add-assign" data-perm="policy">שיוך חדש</button></div>
+            <div id="assign-table"></div>
+          </div>
         </div>
-        <div>
-          <h3>תצוגה מקדימה של המדיניות האפקטיבית</h3>
+        <div class="card">
+          <h3>תצוגה מקדימה: מה חל בפועל</h3>
           <div class="toolbar">
             <select id="pv-station"></select>
             <select id="pv-user"><option value="">(בלי משתמש)</option></select>
@@ -124,44 +197,22 @@
       </div>
     </section>
 
-    <section id="tab-settings" class="tabpane hidden">
+    <section id="tab-kiosk" class="tabpane hidden">
+      <div class="pagehead"><h2>מסך הקיוסק ואבטחה</h2>
+        <p>איך העמדה נראית ומתנהגת: מסך הכניסה, הסרגל בזמן שימוש, מה קורה בלי שרת, ומי יכול לצאת מהקיוסק. חל על <b>כל העמדות</b>.</p></div>
       <div class="cols">
         <div class="card">
-          <h3>מתגים</h3>
-          <div id="feature-list"></div>
+          <h3>מסך ותצוגה</h3>
+          <div data-setgroup="kiosk"></div>
+          <button class="primary btn-save-settings" data-perm="settings">שמירה</button>
         </div>
         <div class="card">
-          <h3>סייר הקבצים</h3>
-          <p class="muted small">הסייר של הקיוסק (בתפריט "תוכנות" בעמדה). <b>"המסמכים שלי"</b> מופיע בו תמיד, לקריאה וכתיבה, ומתרוקן בסוף כל שימוש. מה שקובעים כאן מגיע לכל העמדות תוך שניות, גם לסייר פתוח. אין בסייר כפתור הגדרות: אחרי יציאה מהקיוסק אפשר לשנות מקומית מתפריט המגש, בסיסמת הניהול.</p>
-          <div id="explorer-form"></div>
-          <button id="btn-save-explorer" class="primary" data-perm="settings">שמירה ושליחה לעמדות</button>
-        </div>
-        <div class="card">
-          <h3>ברירות מחדל לכולם</h3>
-          <div id="defaults-form"></div>
-          <h4>שעות פתיחה כלליות</h4>
-          <div id="hours-form"></div>
-          <button id="btn-save-defaults" class="primary" data-perm="settings">שמירה</button>
-        </div>
-        <div class="card">
-          <h3>הגדרות</h3>
-          <div id="setting-list"></div>
-          <button id="btn-save-settings" class="primary" data-perm="settings">שמירה</button>
-        </div>
-        <div class="card">
-          <h3>קטלוג תוכנות</h3>
-          <p class="muted small">כל תוכנה חסומה, חוץ מאלה שברשימה. "פתוחה לכולם" מותרת לכל המשתמשים. את השאר פותחים לכל משתמש בנפרד, בעריכת המשתמש. תוכנה מזוהה לפי <b>נתיב מלא</b> בתיקייה מוגנת (Program Files / Windows) ולא לפי שם, כך ששינוי שם של קובץ לא עוזר. אפשר גם לנעול לפי SHA-256.</p>
-          <p class="muted small"><b>סוג:</b> "בתפריט" = מופיעה למשתמש בתפריט "תוכנות". "מערכת" = לא מופיעה למשתמש ועולה לבד בעמדה, כבר לפני הכניסה (למשל שולחן העבודה). לפני שמשתמש נכנס רק תוכנות מערכת יכולות לרוץ.</p>
-          <h4>תוכנות נפוצות — הוספה בלחיצה</h4>
-          <p class="muted small">כל תוכנה נוספת עם כל הנתיבים המקובלים שלה (32/64 ביט, גרסאות Office). כל עמדה מציגה רק את מה שמותקן אצלה.</p>
-          <div id="preset-list" class="presets"></div>
-          <h4>הקטלוג</h4>
-          <div id="app-table"></div>
-          <button id="btn-add-app" data-perm="policy">תוכנה חדשה</button>
+          <h3>אבטחה ושליטה</h3>
+          <div data-featgroup="kiosk"></div>
         </div>
         <div class="card" data-perm="exit_password">
           <h3>סיסמת יציאה מהקיוסק</h3>
-          <p class="muted small">בכל עמדה עובדות שתי סיסמאות במקביל. <b>סיסמת השרת</b> משותפת לכל העמדות, ואפשר לקבוע סיסמה אחרת לעמדה מסוימת. <b>הסיסמה המקומית</b> נקבעת בהתקנה או בכלי הניהול שבעמדה, ואפשר לשנות אותה גם מכאן. בסיסמה המקומית, השינוי האחרון קובע. שתיהן נשלחות לעמדה רק כ-hash. יוצאים מהקיוסק רק ב-F8.</p>
+          <p class="muted small">בכל עמדה עובדות שתי סיסמאות. <b>סיסמת השרת</b> משותפת לכל העמדות (ואפשר סיסמה אחרת לעמדה מסוימת). <b>הסיסמה המקומית</b> נקבעת בהתקנה או בכלי הניהול שבעמדה. יוצאים מהקיוסק ב-F8. משתמש שסומן "מנהל קיוסק" יוצא בלי סיסמה.</p>
           <form id="exit-form">
             <label>חלה על<select name="scope" id="exit-scope"></select></label>
             <label>סיסמה חדשה<input name="password" type="password" minlength="6" required autocomplete="new-password"></label>
@@ -172,51 +223,68 @@
       </div>
     </section>
 
-    <section id="tab-alerts" class="tabpane hidden">
-      <div class="toolbar"><label class="check"><input type="checkbox" id="alerts-all"> הצג גם שטופלו</label></div>
-      <div id="alert-table"></div>
-    </section>
-
-    <section id="tab-audit" class="tabpane hidden">
-      <div class="toolbar"><button id="btn-verify">בדיקת שלמות היומן והיתרות</button><span id="verify-result"></span><span class="spacer"></span><button id="btn-audit-more">טען עוד</button></div>
-      <div id="audit-table"></div>
-    </section>
-
-    <section id="tab-sites" class="tabpane hidden">
-      <div class="cols">
-        <div class="card">
-          <div class="toolbar"><h3>אתרים מותרים</h3><span class="spacer"></span><button id="btn-add-site" class="primary" data-perm="policy">אתר חדש</button></div>
-          <p class="muted small">כל אתר חסום, חוץ מאלה שברשימה. אתר שמסומן "לכולם" פתוח לכל המשתמשים. את השאר פותחים לכל משתמש בנפרד, בעריכת המשתמש. אתר כולל גם את תתי-האתרים שלו (wikipedia.org פותח גם את he.wikipedia.org).</p>
-          <div id="site-table"></div>
-        </div>
-        <div class="card">
-          <div class="toolbar"><h3>אתרים שנחסמו</h3><span class="spacer"></span>
-            <select id="blocked-days"><option value="1">היום</option><option value="7" selected>7 ימים</option><option value="30">30 יום</option></select></div>
-          <p class="muted small">ניסיונות גלישה שהפרוקסי עצר. "אשר" מוסיף את האתר לרשימה.</p>
-          <div id="blocked-table"></div>
-        </div>
+    <section id="tab-explorer" class="tabpane hidden">
+      <div class="pagehead"><h2>סייר הקבצים</h2>
+        <p>הסייר של הקיוסק (בתפריט "תוכנות" בעמדה). <b>"המסמכים שלי"</b> מופיע בו תמיד, לקריאה וכתיבה, ומתרוקן בסוף כל שימוש. מה שקובעים כאן מגיע <b>לכל העמדות</b> תוך שניות, גם לסייר פתוח.</p></div>
+      <div class="card wide">
+        <div id="explorer-form"></div>
+        <button id="btn-save-explorer" class="primary" data-perm="settings">שמירה ושליחה לעמדות</button>
       </div>
+    </section>
+
+    <section id="tab-stations" class="tabpane hidden">
+      <div class="pagehead"><h2>רישום עמדות</h2>
+        <p>הדרך הקלה: מורידים <b>קובץ הגדרות להתקנה</b>, שמים אותו ליד KioskStation-Setup.exe (בדיסק-און-קי או בתיקייה משותפת), ובכל מחשב מקלידים רק את מספר העמדה ואת הסיסמה המקומית.</p></div>
+      <div class="card">
+        <div class="toolbar">
+          <button id="btn-install-config" class="primary">קובץ הגדרות להתקנה</button>
+          <button id="btn-add-station">עמדה בודדת (קוד חד-פעמי)</button>
+        </div>
+        <div id="station-table"></div>
+      </div>
+      <div class="card"><h3>מפתחות התקנה</h3><div id="installkey-table"></div></div>
     </section>
 
     <section id="tab-reports" class="tabpane hidden">
-      <div class="toolbar">
-        <select id="rep-kind">
-          <option value="users">שימוש לפי משתמש</option>
-          <option value="stations">שימוש לפי עמדה</option>
-          <option value="hours">תפוסה לפי שעה ביום</option>
-          <option value="apps">תוכנות שנחסמו</option>
-          <option value="sites">אתרים שנחסמו</option>
-        </select>
-        <label class="check">מ- <input type="date" id="rep-from"></label>
-        <label class="check">עד <input type="date" id="rep-to"></label>
-        <button id="btn-rep" class="primary">הצג</button>
-        <span class="spacer"></span>
-        <button id="btn-rep-csv">ייצוא ל-Excel</button>
+      <div class="pagehead"><h2>דוחות</h2><p>שימוש לפי משתמש, עמדה ושעה, ומה נחסם. אפשר לייצא לאקסל.</p></div>
+      <div class="card">
+        <div class="toolbar">
+          <select id="rep-kind">
+            <option value="users">שימוש לפי משתמש</option>
+            <option value="stations">שימוש לפי עמדה</option>
+            <option value="hours">תפוסה לפי שעה ביום</option>
+            <option value="apps">תוכנות שנחסמו</option>
+            <option value="sites">אתרים שנחסמו</option>
+          </select>
+          <label class="check">מ- <input type="date" id="rep-from"></label>
+          <label class="check">עד <input type="date" id="rep-to"></label>
+          <button id="btn-rep" class="primary">הצג</button>
+          <span class="spacer"></span>
+          <button id="btn-rep-csv">ייצוא ל-Excel</button>
+        </div>
+        <div id="rep-out"></div>
       </div>
-      <div id="rep-out"></div>
+    </section>
+
+    <section id="tab-audit" class="tabpane hidden">
+      <div class="pagehead"><h2>יומן פעולות</h2><p>כל פעולה של מנהל, משתמש או עמדה נרשמת כאן, ואי אפשר לשנות אותה בדיעבד.</p></div>
+      <div class="card">
+        <div class="toolbar"><button id="btn-verify">בדיקת שלמות היומן והיתרות</button><span id="verify-result"></span><span class="spacer"></span><button id="btn-audit-more">טען עוד</button></div>
+        <div id="audit-table"></div>
+      </div>
+    </section>
+
+    <section id="tab-admins" class="tabpane hidden">
+      <div class="pagehead"><h2>מנהלים</h2><p>מי נכנס ללוח הזה ומה מותר לו. <b>מנהל-על</b> יכול הכל, ולשאר יש הרשאות לפי התפקיד.</p></div>
+      <div class="card"><div data-featgroup="admins"></div></div>
+      <div class="card">
+        <div class="toolbar"><span class="spacer"></span><button id="btn-add-admin" class="primary">מנהל חדש</button></div>
+        <div id="admin-table"></div>
+      </div>
     </section>
 
     <section id="tab-server" class="tabpane hidden">
+      <div class="pagehead"><h2>שרת, גיבוי והתראות</h2><p>המחשב שהלוח הזה רץ עליו: מצבו, הגיבוי הלילי, ולאן נשלחות התראות.</p></div>
       <div class="cols">
         <div class="card">
           <h3>מצב השרת</h3>
@@ -224,21 +292,26 @@
         </div>
         <div class="card">
           <h3>גיבוי</h3>
-          <p class="muted small">השרת מגבה כל לילה בשעה שנקבעת בהגדרות. אם הוגדרה "תיקיית Drive", עותק <b>מוצפן</b> נשמר גם בה (למשל תיקייה של Google Drive למחשב, שמעלה אותו לענן). לשחזור: עוצרים את השירות ומריצים <span class="ltr">kiosk-server -restore &lt;קובץ&gt;</span>.</p>
+          <p class="muted small">השרת מגבה כל לילה. אם הוגדרה "תיקיית Drive", עותק <b>מוצפן</b> נשמר גם בה. לשחזור: עוצרים את השירות ומריצים <span class="ltr">kiosk-server -restore &lt;קובץ&gt;</span>.</p>
           <div class="toolbar"><button id="btn-backup-now" class="primary" data-perm="settings">גבה עכשיו</button></div>
           <form id="backup-pw-form" class="toolbar" data-perm="settings">
             <input name="password" type="password" placeholder="סיסמת הצפנה לעותק ב-Drive (8+ תווים)" autocomplete="new-password">
             <button>שמירה</button><span id="backup-pw-state" class="muted small"></span>
           </form>
           <p class="muted small">שמרו את סיסמת ההצפנה במקום בטוח. בלעדיה אי אפשר לשחזר מהעותק שב-Drive.</p>
+          <div data-setgroup="backup"></div>
+          <button class="primary btn-save-settings" data-perm="settings">שמירת הגדרות גיבוי</button>
           <div id="backup-table"></div>
         </div>
         <div class="card">
           <h3>התראות למנהל</h3>
-          <p class="muted small">כל התראה שמופיעה בלוח נשלחת גם במייל ו/או ל-Webhook, אחת לחצי שעה לכל סוג ועמדה. את הכתובות מגדירים בלשונית "הגדרות" (מייל, שרת SMTP, Webhook). כאן קובעים את סיסמת ה-SMTP ושולחים בדיקה.</p>
+          <p class="muted small">כל התראה שמופיעה בלוח נשלחת גם במייל ו/או ל-Webhook, אחת לחצי שעה לכל סוג ועמדה.</p>
+          <div data-featgroup="server"></div>
+          <div data-setgroup="alerts"></div>
+          <button class="primary btn-save-settings" data-perm="settings">שמירה</button>
           <form id="smtp-pw-form" class="toolbar" data-perm="settings">
             <input name="password" type="password" placeholder="סיסמת SMTP (לג'ימייל: סיסמת אפליקציה)" autocomplete="new-password">
-            <button>שמירה</button>
+            <button>שמירת סיסמה</button>
           </form>
           <button id="btn-alert-test" data-perm="settings">שליחת התראת בדיקה</button>
         </div>
@@ -246,11 +319,12 @@
     </section>
 
     <section id="tab-updates" class="tabpane hidden">
+      <div class="pagehead"><h2>עדכונים</h2><p>רק השרת הזה מתחבר ל-GitHub. העמדות מקבלות עדכונים ממנו בלבד, בפקודה חתומה ועם בדיקה של כל קובץ. עדכון שלא מצליח לעלות חוזר לבד לגרסה הקודמת.</p></div>
       <div class="cols">
         <div class="card">
-          <h3>גרסאות</h3>
+          <h3>השרת</h3>
           <p id="upd-server"></p>
-          <p class="muted small">רק השרת הזה מתחבר ל-GitHub. העמדות מקבלות עדכונים ממנו בלבד, בפקודה חתומה ועם בדיקת SHA-256 לכל קובץ. עדכון שלא מצליח לעלות חוזר אוטומטית לגרסה הקודמת.</p>
+          <div data-featgroup="updates"></div>
           <div data-perm="settings">
             <form id="upd-token-form" class="toolbar">
               <input name="token" type="password" placeholder="טוקן GitHub לקריאה בלבד" autocomplete="off" dir="ltr">
@@ -270,11 +344,19 @@
       </div>
     </section>
 
-    <section id="tab-admins" class="tabpane hidden">
-      <div class="toolbar"><span class="spacer"></span><button id="btn-add-admin" class="primary">מנהל חדש</button></div>
-      <div id="admin-table"></div>
+    <section id="tab-settings" class="tabpane hidden">
+      <div class="pagehead"><h2>הגדרות מתקדמות</h2><p>זמנים טכניים ושמירת נתונים. בדרך כלל אין צורך לשנות.</p></div>
+      <div class="cols">
+        <div class="card">
+          <h3>הגדרות</h3>
+          <div data-setgroup="advanced"></div>
+          <button class="primary btn-save-settings" data-perm="settings">שמירה</button>
+        </div>
+        <div class="card" id="card-adv-feats"><h3>מתגים נוספים</h3><div data-featgroup="advanced"></div></div>
+      </div>
     </section>
   </main>
+  </div>
 </div>
 
 <dialog id="dlg">
