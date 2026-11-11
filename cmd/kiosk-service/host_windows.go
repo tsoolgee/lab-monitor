@@ -191,6 +191,7 @@ func startHost(ctx context.Context, st *core.Station, cfg core.Config) error {
 	go watchdogLoop(ctx, st, sid, shellPath)
 	go autostartLoop(ctx, st, sid)
 	go printLoop(ctx, st, cfg.KioskUser)
+	go explorerConfigLoop(ctx, st)
 	return nil
 }
 
@@ -248,6 +249,31 @@ func enforceLoop(ctx context.Context, st *core.Station, sid, installDir string) 
 				ev["decision"], ev["seconds"] = "ended", c.Seconds
 			}
 			st.ReportEvent("app", "info", ev)
+		}
+	}
+}
+
+// explorerConfigLoop writes the kiosk file browser's settings from the panel.
+// The folder is readable by users (the browser runs as the kiosk user) and
+// writable only by SYSTEM and administrators.
+func explorerConfigLoop(ctx context.Context, st *core.Station) {
+	protect := func(dir string) {
+		c := exec.Command("icacls.exe", dir, "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX")
+		c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+		c.Run()
+	}
+	t := time.NewTicker(10 * time.Second)
+	defer t.Stop()
+	for {
+		if wrote, err := st.SyncExplorerConfig(core.ExplorerConfigDir(), protect); err != nil {
+			st.Log.Printf("explorer settings: %v", err)
+		} else if wrote {
+			st.Log.Print("explorer settings updated from the panel")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
 		}
 	}
 }

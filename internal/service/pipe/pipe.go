@@ -61,9 +61,10 @@ type Backend interface {
 	ChangeExitPassword(old, newPw, by string) error
 	Apps() any
 	Launch(appID string, client ClientInfo) error
-	Reply(text string) error // the user answers the administrator's message (chat)
-	Relock() error           // end the maintenance now (tray icon after the F8 exit)
-	RestartService() error   // restart the whole station software (maintenance only)
+	Reply(text string) error        // the user answers the administrator's message (chat)
+	Relock() error                  // end the maintenance now (tray icon after the F8 exit)
+	RestartService() error          // restart the whole station software (maintenance only)
+	VerifyPassword(pw string) error // the management (exit) password, for the file browser's local settings
 }
 
 var errForbidden = errors.New("forbidden")
@@ -72,7 +73,7 @@ var errForbidden = errors.New("forbidden")
 var shellOnly = map[string]bool{"login": true, "enter": true, "personal": true, "logout": true, "launch": true, "exit_kiosk": true, "reply": true, "relock": true, "restart_service": true}
 
 // adminOnly methods belong to the local admin tool (T-14).
-var adminOnly = map[string]bool{"change_exit_password": true}
+var adminOnly = map[string]bool{"change_exit_password": true, "verify_password": true}
 
 // Policy for who may call what. RequireShellImage=false only in development.
 type Policy struct {
@@ -179,6 +180,8 @@ func dispatch(ctx context.Context, b Backend, c ClientInfo, pol Policy, req Requ
 		return nil, b.Relock()
 	case "restart_service":
 		return nil, b.RestartService()
+	case "verify_password":
+		return nil, b.VerifyPassword(p.Password)
 	default:
 		return nil, errors.New("unknown_method")
 	}

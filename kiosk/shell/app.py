@@ -211,6 +211,19 @@ class Shell:
                 os.startfile(exe)  # asks for administrator rights (UAC)
             except OSError as e:
                 self.popup(f"לא נפתח כלי הניהול: {e}")
+        elif act == "explorer_settings":
+            # the kiosk file browser's local settings: administrator rights + the management password
+            for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")):
+                exe = os.path.join(base or "", "TSOOL GEE", "Kosher Explorer", "KosherExplorer.exe")
+                if base and os.path.exists(exe):
+                    try:
+                        import ctypes
+                        ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, "--settings", None, 1)
+                    except Exception as e:
+                        self.popup(f"לא נפתחו הגדרות הסייר: {e}")
+                    break
+            else:
+                self.popup("סייר הקבצים לא מותקן בעמדה")
         elif act in ("panel_local", "panel_public") and st.get(act):
             webbrowser.open(st[act])
         elif act == "restart_shell":

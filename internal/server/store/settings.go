@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"lab-monitor/internal/protocol"
@@ -81,6 +82,7 @@ const (
 	SetMaxDebtAgorot        = "max_debt_agorot"         // how far below 0 the credit may go (0 = never)
 	SetOpenHours            = "open_hours"              // "" = any time, else JSON windows (protocol.ParseHours)
 	SetPanelPublicURL       = "panel_public_url"        // the panel from outside (tunnel), shown in the stations' tray menu
+	SetExplorerConfig       = "explorer_config"         // settings of the kiosk file browser (JSON, its config.json)
 	SetPrintPageAgorot      = "print_page_agorot"       // price of a printed page (0 = printing is free)
 	SetPrintColorPageAgorot = "print_color_page_agorot" // price of a color page (0 = like black & white)
 	SetConcurrentPolicy     = "concurrent_policy"       // ask | reject | takeover: login while already logged in elsewhere (FR-ACC3)
@@ -108,6 +110,7 @@ var DefaultSettings = map[string]string{
 	SetMaxDebtAgorot:        "0",
 	SetOpenHours:            "",
 	SetPanelPublicURL:       "",
+	SetExplorerConfig:       "",
 	SetPrintPageAgorot:      "0",
 	SetPrintColorPageAgorot: "0",
 	SetBackupDir:            "",
@@ -233,6 +236,12 @@ func (t *Tx) SetSetting(key, val string) error {
 	def, ok := DefaultSettings[key]
 	if !ok {
 		return fmt.Errorf("%w: %q", ErrUnknownSetting, key)
+	}
+	if key == SetExplorerConfig && val != "" {
+		var o map[string]any
+		if err := json.Unmarshal([]byte(val), &o); err != nil {
+			return fmt.Errorf("setting %q: not a JSON object", key)
+		}
 	}
 	if key == SetOpenHours && val != "" {
 		if _, _, err := protocol.ParseHours(val); err != nil {

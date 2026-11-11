@@ -32,6 +32,8 @@ type Policy struct {
 	NetLossRebootSec *int64 `json:"net_loss_reboot_sec,omitempty"`
 	// PanelURL: the admin panel's address from outside (e.g. a Cloudflare tunnel), for the station's tray menu
 	PanelURL string `json:"panel_url,omitempty"`
+	// Explorer: settings of the kiosk file browser (its config.json), from the panel
+	Explorer json.RawMessage `json:"explorer,omitempty"`
 }
 
 // ExitPassword is the argon2id hash of the kiosk exit password and when it was set.

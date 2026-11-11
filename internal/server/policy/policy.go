@@ -248,6 +248,9 @@ func Issue(t *store.Tx, signer *pki.Signer, stationID string, userID int64) (pro
 	if u, err := t.Setting(store.SetPanelPublicURL); err == nil && (strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://")) {
 		p.PanelURL = u
 	}
+	if x, err := t.Setting(store.SetExplorerConfig); err == nil && json.Valid([]byte(x)) && strings.HasPrefix(strings.TrimSpace(x), "{") {
+		p.Explorer = json.RawMessage(x)
+	}
 	switch ep, err := t.LocalExitPasswordFor(stationID); {
 	case err == nil:
 		p.LocalExitPassword = &protocol.ExitPassword{Hash: ep.Hash, SetAt: ep.SetAt}

@@ -30,7 +30,8 @@ def _icon_image():
 def menu_items(state: dict | None) -> list[tuple[str, str]]:
     """(label, action) for the menu; "-" = separator. Actions are handled by the Shell."""
     st = state or {}
-    items = [("החזרת הנעילה", "relock"), ("-", ""), ("ניהול מקומי של העמדה", "local_admin")]
+    items = [("החזרת הנעילה", "relock"), ("-", ""), ("ניהול מקומי של העמדה", "local_admin"),
+             ("הגדרות סייר הקבצים (מקומי)", "explorer_settings")]
     if st.get("panel_local"):
         items.append(("לוח הניהול — ברשת המקומית", "panel_local"))
     if st.get("panel_public"):

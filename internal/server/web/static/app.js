@@ -753,6 +753,7 @@ loaders.settings = async () => {
   $$("[data-feat]").forEach(i => i.onchange = () => run(() => api("PUT", "settings", { features: { [i.dataset.feat]: i.checked } }), "נשמר").catch(() => { i.checked = !i.checked; }));
   const days = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
   if (typeof renderDefaults === "function") renderDefaults(s);
+  if (typeof renderExplorer === "function") renderExplorer(s);
   $("#setting-list").innerHTML = Object.keys(SETTING).filter(k => k in s.settings).map(k => {
     let input;
     if (k === "concurrent_policy") input = `<select data-set="${k}">${[["ask", "לשאול את המשתמש אם לנתק את העמדה האחרת"], ["reject", "לדחות את הכניסה השנייה"], ["takeover", "לנתק את העמדה האחרת בלי לשאול"]].map(o => `<option value="${o[0]}" ${s.settings[k] === o[0] ? "selected" : ""}>${o[1]}</option>`).join("")}</select>`;

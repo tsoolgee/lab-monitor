@@ -173,6 +173,10 @@ func (b PipeBackend) RestartService() error {
 	return nil
 }
 
+// VerifyPassword checks the management (exit) password: the server one or the
+// local one. The kiosk file browser uses it for its local settings.
+func (b PipeBackend) VerifyPassword(pw string) error { return b.S.VerifyExit(pw) }
+
 // Relock ends the maintenance (the tray icon "החזרת הנעילה").
 func (b PipeBackend) Relock() error { return b.S.Relock() }
 

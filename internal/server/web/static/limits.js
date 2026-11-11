@@ -198,3 +198,53 @@ document.addEventListener("click", e => {
   if (e.target.id === "btn-grant") grantDialog();
   if (e.target.id === "btn-save-defaults") saveDefaults().catch(() => { });
 });
+
+
+// ---------- the kiosk file browser (settings card) ----------
+function explorerParse(raw) {
+  try { const o = JSON.parse(raw || "{}"); return o && typeof o === "object" ? o : {}; } catch { return {}; }
+}
+const rootsToText = rs => (rs || []).map(r => r.Title && r.Title !== r.Path ? `${r.Path} | ${r.Title}` : r.Path).join("\n");
+function textToRoots(t) {
+  return t.split("\n").map(l => l.trim()).filter(Boolean).map(l => {
+    const [p, title] = l.split("|").map(x => x.trim());
+    if (!/^[a-zA-Z]:\\|^\\\\/.test(p)) throw new Error(`נתיב לא תקין: ${p} (צריך נתיב מלא, למשל D:\\חומרים)`);
+    return { Path: p, Title: title || p.split("\\").filter(Boolean).pop() || p, Exclusions: [] };
+  });
+}
+// the browser keeps types with a leading dot (".docx")
+const extList = t => [...new Set(t.split(/[,;|\s]+/).map(x => x.trim().replace(/^\*/, "").replace(/^\./, "").toLowerCase()).filter(Boolean).map(x => "." + x))];
+function renderExplorer(s) {
+  const el = $("#explorer-form");
+  if (!el) return;
+  const c = explorerParse(s.settings.explorer_config);
+  const chk = (id, label, on) => `<label class="check"><input type="checkbox" id="${id}" ${on ? "checked" : ""}> ${label}</label>`;
+  el.innerHTML = `
+    <label>כותרת החלון<input id="ex-title" value="${esc(c.WindowTitle || "סייר הקבצים")}"></label>
+    <label>תיקיות לצפייה והעתקה בלבד (שורה לכל תיקייה: נתיב | שם)<textarea id="ex-roots" dir="ltr" rows="3" placeholder="D:\\חומרי לימוד | חומרי לימוד">${esc(rootsToText(c.Roots))}</textarea></label>
+    <label>תיקיות עבודה — קריאה וכתיבה (בנוסף ל"המסמכים שלי")<textarea id="ex-work" dir="ltr" rows="2" placeholder="D:\\עבודות | עבודות">${esc(rootsToText(c.WorkRoots))}</textarea></label>
+    <label>להציג רק את סוגי הקבצים האלה (ריק = הכל)<input id="ex-show" dir="ltr" value="${esc((c.ShowExt || []).map(x => x.replace(/^\./, "")).join(", "))}" placeholder="docx, pdf, jpg"></label>
+    ${chk("ex-open", "פתיחת קבצים בלחיצה כפולה (בתוכנה המשויכת, אם היא מותרת)", c.OpenFiles)}
+    <label>סוגים שמותר לפתוח (ריק = כל מה שמוצג)<input id="ex-openext" dir="ltr" value="${esc((c.OpenExt || []).map(x => x.replace(/^\./, "")).join(", "))}" placeholder="docx, pdf"></label>
+    <h4>דיסק-און-קי והתקנים</h4>
+    ${chk("ex-hidedev", "בלי התקנים חיצוניים בכלל", c.HideDevices)}
+    ${chk("ex-single", "רק התקן אחד בכל פעם (שלא יעבירו קבצים בין שני התקנים)", c.SingleDevice)}
+    ${chk("ex-alldrives", "להציג גם כוננים פנימיים נוספים כהתקן", c.AllDriveTypes)}
+    ${chk("ex-del", "מותר למחוק קבצים בהתקן", c.AllowDeviceDelete !== false)}`;
+  $$("#explorer-form input, #explorer-form textarea").forEach(i => i.disabled = !can("settings"));
+  state.explorerBase = c;
+}
+function saveExplorer() {
+  return run(async () => {
+    const c = Object.assign({}, state.explorerBase || {}, {
+      WindowTitle: $("#ex-title").value.trim() || "סייר הקבצים",
+      Roots: textToRoots($("#ex-roots").value), WorkRoots: textToRoots($("#ex-work").value),
+      ShowExt: extList($("#ex-show").value), OpenFiles: $("#ex-open").checked, OpenExt: extList($("#ex-openext").value),
+      HideDevices: $("#ex-hidedev").checked, SingleDevice: $("#ex-single").checked, AllDriveTypes: $("#ex-alldrives").checked,
+      AllowDeviceDelete: $("#ex-del").checked, ExtOnDevices: true,
+    });
+    await api("PUT", "settings", { settings: { explorer_config: JSON.stringify(c) } });
+    state.explorerBase = c;
+  }, "נשמר — הסייר בעמדות יתעדכן תוך שניות");
+}
+document.addEventListener("click", e => { if (e.target.id === "btn-save-explorer") saveExplorer().catch(() => { }); });
