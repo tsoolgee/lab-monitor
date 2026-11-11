@@ -26,6 +26,8 @@ ERRORS = {
     "launch_failed": "הפעלת התוכנה נכשלה",
     "no_session": "אין סשן פעיל",
     "forbidden": "הפעולה אינה מורשית",
+    "bad_sheets": "מספר דפים בין 1 ל-500",
+    "print_failed": "החיוב נכשל. נסו שוב או פנו לאחראי",
 }
 
 END_REASONS = {
@@ -99,6 +101,15 @@ def screen_for(state: dict | None) -> str:
 
 
 WARN_AT = (60, 120, 300)  # seconds before the end: 1, 2 and 5 minutes
+
+
+def self_print_text(sheets: int, r: dict) -> str:
+    """After a self-charge for printing."""
+    paid = (r.get("agorot") or 0) / 100
+    left = (r.get("left") or 0) / 100
+    if paid <= 0:
+        return f"נרשמו {sheets} דפים. ההדפסה בחינם."
+    return f"חויבו {paid:.2f} ₪ על {sheets} דפים.\nיתרה: {left:.2f} ₪"
 
 
 def login_title(state: dict | None) -> str:

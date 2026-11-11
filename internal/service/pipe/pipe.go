@@ -67,12 +67,13 @@ type Backend interface {
 	VerifyPassword(pw string) error // the management (exit) password, for the file browser's local settings
 	SetBarPos(x, y int) error       // where the session bar was left
 	AdminExit() error               // the logged-in kiosk admin leaves the kiosk
+	SelfPrint(sheets int64, color bool) (any, error) // the user charges pages printed elsewhere
 }
 
 var errForbidden = errors.New("forbidden")
 
 // shellOnly methods drive the kiosk session; only the installed Shell may call them.
-var shellOnly = map[string]bool{"login": true, "enter": true, "personal": true, "logout": true, "launch": true, "exit_kiosk": true, "reply": true, "relock": true, "restart_service": true, "bar_pos": true, "admin_exit": true}
+var shellOnly = map[string]bool{"login": true, "enter": true, "personal": true, "logout": true, "launch": true, "exit_kiosk": true, "reply": true, "relock": true, "restart_service": true, "bar_pos": true, "admin_exit": true, "self_print": true}
 
 // adminOnly methods belong to the local admin tool (T-14).
 var adminOnly = map[string]bool{"change_exit_password": true, "verify_password": true}
@@ -141,6 +142,8 @@ func dispatch(ctx context.Context, b Backend, c ClientInfo, pol Policy, req Requ
 		Force      bool   `json:"force"`
 		App        string `json:"app"`
 		Text       string `json:"text"`
+		Sheets     int64  `json:"sheets"`
+		Color      bool   `json:"color"`
 		X          int    `json:"x"`
 		Y          int    `json:"y"`
 	}
@@ -182,6 +185,8 @@ func dispatch(ctx context.Context, b Backend, c ClientInfo, pol Policy, req Requ
 		return nil, b.Reply(p.Text)
 	case "relock":
 		return nil, b.Relock()
+	case "self_print":
+		return b.SelfPrint(p.Sheets, p.Color)
 	case "admin_exit":
 		return nil, b.AdminExit()
 	case "bar_pos":

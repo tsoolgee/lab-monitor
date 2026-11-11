@@ -204,3 +204,10 @@ def test_local_exit_when_service_down(tmp_path):
     p.write_text('{"hashes": []}', encoding="utf-8")
     assert localexit.check("secret12", str(p)) == "disabled"
     assert localexit.check("secret12", str(tmp_path / "missing.json")) == "disabled"
+
+
+def test_self_print_text():
+    assert "חויבו 1.50 ₪ על 3 דפים" in texts.self_print_text(3, {"agorot": 150, "left": 850})
+    assert "8.50" in texts.self_print_text(3, {"agorot": 150, "left": 850})
+    assert "בחינם" in texts.self_print_text(2, {"agorot": 0})
+    assert texts.error_text("bad_sheets")

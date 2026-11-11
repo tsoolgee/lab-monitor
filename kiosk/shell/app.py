@@ -387,6 +387,10 @@ class Shell:
         tk.Button(row, text="יציאה", font=(FONT, 15), width=10, command=self.do_logout).pack(side="right", padx=6)
         if ((self.state or {}).get("session") or {}).get("kiosk_admin"):
             tk.Button(row, text="יציאה מהקיוסק", font=(FONT, 15), command=self.admin_exit).pack(side="right", padx=6)
+        more = tk.Frame(wrap, bg=BG)
+        more.pack(pady=(14, 0))
+        tk.Button(more, text="✉ פנייה לאחראי", font=(FONT, 13), command=self.contact_admin).pack(side="right", padx=6)
+        tk.Button(more, text="🖨 חיוב על הדפסה", font=(FONT, 13), command=self.self_print).pack(side="right", padx=6)
 
         def done(p, err):
             if not info.winfo_exists():
@@ -494,14 +498,68 @@ class Shell:
         top.after(20000, lambda: top.winfo_exists() and top.destroy())
 
     # ---------- chat with the administrator ----------
-    def chat_message(self, text: str) -> None:
-        """A message from the administrator, with a box to answer (like a chat)."""
+    def contact_admin(self) -> None:
+        """The user writes to the administrator (it appears in the panel like a chat reply)."""
+        self.chat_message("", title="פנייה לאחראי — מה שתכתבו יופיע בלוח הניהול")
+
+    def self_print(self) -> None:
+        """The user charges themself for pages printed elsewhere (a printer that is not on this station)."""
+        top = tk.Toplevel(self.root, bg=BG)
+        top.attributes("-topmost", True)
+        top.overrideredirect(True)
+        tk.Label(top, text="חיוב על הדפסה", fg=FG, bg=BG, font=(FONT, 15, "bold")).pack(padx=24, pady=(16, 4))
+        tk.Label(top, text="הדפסתם במדפסת אחרת? רשמו כמה דפים, והסכום יורד מהקרדיט שלכם.",
+                 fg=SUB, bg=BG, font=(FONT, 11), wraplength=420, justify="right").pack(padx=24)
+        row = tk.Frame(top, bg=BG)
+        row.pack(pady=10)
+        tk.Label(row, text="מספר דפים", fg=FG, bg=BG, font=(FONT, 13)).pack(side="right", padx=6)
+        pages = tk.Spinbox(row, from_=1, to=500, width=5, font=(FONT, 14), justify="center")
+        pages.pack(side="right")
+        color = tk.BooleanVar(value=False)
+        tk.Checkbutton(top, text="הדפסה בצבע", variable=color, fg=FG, bg=BG, selectcolor=BG, activebackground=BG,
+                       font=(FONT, 12)).pack()
+        msg = tk.Label(top, text="", fg=ERR, bg=BG, font=(FONT, 11))
+        msg.pack(pady=4)
+        btns = tk.Frame(top, bg=BG)
+        btns.pack(pady=(0, 14))
+
+        def submit():
+            try:
+                n = int(pages.get())
+            except ValueError:
+                n = 0
+            if not 1 <= n <= 500:
+                msg.config(text="מספר דפים בין 1 ל-500")
+                return
+            msg.config(text="מחייב…", fg=SUB)
+
+            def done(r, err):
+                if not top.winfo_exists():
+                    return
+                if err:
+                    msg.config(text=texts.error_text(err), fg=ERR)
+                    return
+                top.destroy()
+                self.popup(texts.self_print_text(n, r or {}))
+                if self.screen == "lobby":
+                    self.show_lobby()  # the balance on the screen changed
+            self.background(lambda: self.client.call("self_print", sheets=n, color=color.get()), done)
+        tk.Button(btns, text="חיוב", command=submit).pack(side="right", padx=4)
+        tk.Button(btns, text="ביטול", command=top.destroy).pack(side="right", padx=4)
+        top.update_idletasks()
+        top.geometry(f"+{(top.winfo_screenwidth() - top.winfo_width()) // 2}+{(top.winfo_screenheight() - top.winfo_height()) // 3}")
+        top.grab_set()
+        pages.focus_force()
+
+    def chat_message(self, text: str, title: str = "הודעה מהאחראי") -> None:
+        """A message from the administrator, with a box to answer (like a chat).
+        text="" opens it empty (the user writes first: a request to the administrator)."""
         if self.chat_top is None or not self.chat_top.winfo_exists():
             top = tk.Toplevel(self.root, bg=BG)
             top.attributes("-topmost", True)
             top.overrideredirect(True)
             self.chat_top = top
-            tk.Label(top, text="הודעה מהאחראי", fg=SUB, bg=BG, font=(FONT, 11)).pack(anchor="e", padx=16, pady=(12, 0))
+            tk.Label(top, text=title, fg=SUB, bg=BG, font=(FONT, 11)).pack(anchor="e", padx=16, pady=(12, 0))
             self.chat_log = tk.Frame(top, bg=BG)
             self.chat_log.pack(fill="both", padx=16)
             row = tk.Frame(top, bg=BG)
@@ -513,7 +571,8 @@ class Shell:
             self.chat_status = tk.Label(top, text="", fg=SUB, bg=BG, font=(FONT, 10))
             self.chat_status.pack(anchor="e", padx=16)
             tk.Button(top, text="סגירה", command=self.chat_close).pack(pady=(0, 12))
-        self.chat_line(text, mine=False)
+        if text:
+            self.chat_line(text, mine=False)
         self.chat_top.update_idletasks()
         x = (self.chat_top.winfo_screenwidth() - self.chat_top.winfo_width()) // 2
         y = (self.chat_top.winfo_screenheight() - self.chat_top.winfo_height()) // 3

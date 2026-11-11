@@ -1269,3 +1269,18 @@ loaders.programs = loaders.limits = loaders.kiosk = loaders.explorer = Object.as
 setInterval(() => {
   if ((location.hash.slice(1) || "overview") === "updates" && !$("#app").classList.contains("hidden") && !document.querySelector("dialog[open]")) loaders.updates().catch(() => { });
 }, 15000);
+
+// display mode: automatic (like Windows) / light / dark, remembered in this browser
+const THEMES = [["auto", "🌓 אוטומטי"], ["light", "☀️ בהיר"], ["dark", "🌙 כהה"]];
+function applyTheme(t) {
+  if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+  const b = $("#btn-theme"); if (b) b.textContent = (THEMES.find(x => x[0] === t) || THEMES[0])[1];
+}
+let theme = "auto";
+try { theme = localStorage.getItem("theme") || "auto"; } catch { }
+applyTheme(theme);
+$("#btn-theme").onclick = () => {
+  theme = THEMES[(THEMES.findIndex(x => x[0] === theme) + 1) % THEMES.length][0];
+  try { localStorage.setItem("theme", theme); } catch { }
+  applyTheme(theme);
+};

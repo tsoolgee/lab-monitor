@@ -8,6 +8,7 @@
 <script src="app.js" defer></script>
 <script src="limits.js" defer></script>
 <script src="activity.js" defer></script>
+<script src="simple.js" defer></script>
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -35,6 +36,7 @@
     <button id="btn-nav" class="navtoggle" aria-label="תפריט">☰</button>
     <strong class="brand">ניהול חדר מחשבים</strong>
     <span class="spacer"></span>
+    <button id="btn-theme" class="themebtn" title="מצב תצוגה">🌓 אוטומטי</button>
     <span class="who"><span id="who"></span> <span id="live" class="dot" title="עדכון חי"></span>
       <button id="btn-mypw" class="link">החלפת סיסמה</button>
       <button id="btn-my2fa" class="link">אימות דו-שלבי</button>
@@ -43,28 +45,47 @@
   <div class="layout">
   <nav id="tabs" class="side">
     <div class="navgroup">שוטף</div>
-    <button data-tab="overview" class="tab active"><span class="ico">🖥️</span>עמדות עכשיו</button>
+    <button data-tab="home" class="tab"><span class="ico">🏠</span>בית</button>
+    <button data-tab="overview" class="tab"><span class="ico">🖥️</span>עמדות עכשיו</button>
     <button data-tab="users" class="tab" data-perm="view"><span class="ico">👥</span>משתמשים וקבוצות</button>
     <button data-tab="alerts" class="tab"><span class="ico">🔔</span>התראות <span id="alert-count" class="badge hidden"></span></button>
     <div class="navgroup">מה מותר</div>
     <button data-tab="programs" class="tab"><span class="ico">🧩</span>תוכנות</button>
     <button data-tab="sites" class="tab"><span class="ico">🌐</span>אתרים</button>
     <button data-tab="limits" class="tab"><span class="ico">⏱️</span>זמן, תשלום ושעות</button>
-    <button data-tab="policies" class="tab"><span class="ico">📜</span>מדיניות מתקדמת</button>
+    <button data-tab="policies" class="tab adv"><span class="ico">📜</span>מדיניות מתקדמת</button>
     <div class="navgroup">העמדות</div>
     <button data-tab="kiosk" class="tab"><span class="ico">🔒</span>מסך הקיוסק ואבטחה</button>
     <button data-tab="explorer" class="tab"><span class="ico">📁</span>סייר הקבצים</button>
-    <button data-tab="stations" class="tab" data-perm="stations"><span class="ico">➕</span>רישום עמדות</button>
+    <button data-tab="stations" class="tab adv" data-perm="stations"><span class="ico">➕</span>רישום עמדות</button>
     <div class="navgroup">מערכת</div>
     <button data-tab="reports" class="tab"><span class="ico">📊</span>דוחות</button>
-    <button data-tab="audit" class="tab" data-perm="audit"><span class="ico">🧾</span>יומן פעולות</button>
-    <button data-tab="admins" class="tab" data-perm="admins"><span class="ico">🛡️</span>מנהלים</button>
-    <button data-tab="server" class="tab"><span class="ico">💾</span>שרת, גיבוי והתראות</button>
-    <button data-tab="updates" class="tab"><span class="ico">⬆️</span>עדכונים</button>
-    <button data-tab="settings" class="tab"><span class="ico">⚙️</span>הגדרות מתקדמות</button>
+    <button data-tab="audit" class="tab adv" data-perm="audit"><span class="ico">🧾</span>יומן פעולות</button>
+    <button data-tab="admins" class="tab adv" data-perm="admins"><span class="ico">🛡️</span>מנהלים</button>
+    <button data-tab="server" class="tab adv"><span class="ico">💾</span>שרת, גיבוי והתראות</button>
+    <button data-tab="updates" class="tab adv"><span class="ico">⬆️</span>עדכונים</button>
+    <button data-tab="settings" class="tab adv"><span class="ico">⚙️</span>הגדרות מתקדמות</button>
+    <label class="advtoggle"><input type="checkbox" id="adv-toggle"> הצגת אפשרויות מתקדמות</label>
+    <p class="muted small advnote">בלי הסימון רואים רק את מה שצריך ביום-יום.</p>
   </nav>
   <main>
-    <section id="tab-overview" class="tabpane">
+    <section id="tab-home" class="tabpane hidden">
+      <div class="pagehead"><h2>שלום 👋</h2><p>מה קורה בחדר המחשבים, והפעולות הנפוצות בלחיצה אחת.</p></div>
+      <div id="home-stats" class="stats"></div>
+      <h3 class="homeh">מה רוצים לעשות?</h3>
+      <div class="tiles">
+        <button class="tile" data-home="add-user" data-perm="users"><span>➕</span>משתמש חדש</button>
+        <button class="tile" data-home="topup" data-perm="balance"><span>💰</span>טעינת זמן או כסף</button>
+        <button class="tile" data-home="find"><span>🔍</span>חיפוש משתמש</button>
+        <button class="tile" data-home="message" data-perm="commands"><span>✉️</span>הודעה לכל העמדות</button>
+        <button class="tile" data-home="lock" data-perm="commands"><span>🔒</span>נעילת כל העמדות</button>
+        <button class="tile" data-home="unlock" data-perm="commands"><span>🔓</span>שחרור כל העמדות</button>
+        <button class="tile" data-home="stations"><span>🖥️</span>מה קורה בכל עמדה</button>
+      </div>
+      <div class="card"><h3>מי בפנים עכשיו</h3><div id="home-inside"></div></div>
+    </section>
+
+    <section id="tab-overview" class="tabpane hidden">
       <div class="pagehead"><h2>עמדות עכשיו</h2>
         <p>כל עמדה בכרטיס: מי יושב בה ומה המצב שלה. מסמנים עמדות ובוחרים פעולה למעלה. לחיצה על שם עמדה מציגה את כל מה שקרה בה.</p></div>
       <div class="toolbar card actionsbar">
@@ -72,9 +93,9 @@
         <span id="sel-count" class="muted"></span>
         <span class="spacer"></span>
         <span class="btngroup"><button data-cmd="LockStation">נעילה</button><button data-cmd="UnlockStation">שחרור נעילה</button><button data-cmd="ForceLogoff">ניתוק משתמש</button></span>
-        <span class="btngroup"><button data-cmd="SendMessage">הודעה</button><button data-cmd="Screenshot">צילום מסך</button><button data-cmd="SyncPolicy">סנכרון מדיניות</button></span>
-        <span class="btngroup" data-perm="power"><button data-cmd="EnterMaintenance" data-perm="power">מצב תחזוקה</button><button data-cmd="ExitMaintenance" data-perm="power">סיום תחזוקה</button><button id="btn-sel-update" data-perm="power">עדכון גרסה</button></span>
-        <button id="btn-sel-script" data-perm="run_script">PowerShell</button>
+        <span class="btngroup"><button data-cmd="SendMessage">הודעה</button><button data-cmd="Screenshot">צילום מסך</button><button class="adv-only" data-cmd="SyncPolicy">סנכרון מדיניות</button></span>
+        <span class="btngroup adv-only" data-perm="power"><button data-cmd="EnterMaintenance" data-perm="power">מצב תחזוקה</button><button data-cmd="ExitMaintenance" data-perm="power">סיום תחזוקה</button><button id="btn-sel-update" data-perm="power">עדכון גרסה</button></span>
+        <button class="adv-only" id="btn-sel-script" data-perm="run_script">PowerShell</button>
         <span class="btngroup" data-perm="power"><button data-cmd="RebootHost" data-perm="power" class="danger">הפעלה מחדש</button><button data-cmd="ShutdownHost" data-perm="power" class="danger">כיבוי</button></span>
       </div>
       <div id="station-grid" class="grid"></div>

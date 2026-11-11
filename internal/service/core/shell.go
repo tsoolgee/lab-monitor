@@ -180,6 +180,27 @@ func (b PipeBackend) VerifyPassword(pw string) error { return b.S.VerifyExit(pw)
 // Relock ends the maintenance (the tray icon "החזרת הנעילה").
 func (b PipeBackend) Relock() error { return b.S.Relock() }
 
+// ErrBadSheets: self-charge for 1-500 pages.
+var ErrBadSheets = errors.New("bad_sheets")
+
+// SelfPrint: the logged-in user charges themself for pages printed elsewhere
+// (a printer that is not on this station). Same price and debt limit as a
+// print from the station; in the user's history and the panel's log.
+func (b PipeBackend) SelfPrint(sheets int64, color bool) (any, error) {
+	if sheets < 1 || sheets > 500 {
+		return nil, ErrBadSheets
+	}
+	r, err := b.S.ChargePrint(context.Background(), sheets, color, "חיוב עצמי באזור האישי", false)
+	if err != nil {
+		var re *RemoteError
+		if errors.As(err, &re) {
+			return nil, errors.New(re.Code)
+		}
+		return nil, err
+	}
+	return r, nil
+}
+
 // AdminExit: the logged-in kiosk admin leaves the kiosk.
 func (b PipeBackend) AdminExit() error { return b.S.AdminExit() }
 
