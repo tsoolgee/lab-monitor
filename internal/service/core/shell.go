@@ -157,6 +157,22 @@ func (b PipeBackend) ChangeExitPassword(old, n, by string) error {
 
 func (b PipeBackend) Apps() any { return b.S.LauncherApps() }
 
+// ErrNotInMaintenance: restarting the software is only offered while the kiosk is open.
+var ErrNotInMaintenance = errors.New("not_in_maintenance")
+
+// RestartService restarts the station service (tray menu, maintenance only).
+func (b PipeBackend) RestartService() error {
+	if !b.S.Snapshot().Maintenance {
+		return ErrNotInMaintenance
+	}
+	if b.S.RestartService == nil {
+		return ErrNotImplemented
+	}
+	b.S.event("security", "info", map[string]any{"kind": "service_restart"})
+	b.S.RestartService()
+	return nil
+}
+
 // Relock ends the maintenance (the tray icon "החזרת הנעילה").
 func (b PipeBackend) Relock() error { return b.S.Relock() }
 

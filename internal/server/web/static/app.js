@@ -244,12 +244,13 @@ const FEATURE = {
   station_id_on_lock: ["מזהה העמדה במסך הנעילה", ""],
   admin_2fa: ["אימות דו-שלבי למנהלים", "מומלץ מאוד להשאיר פעיל"],
   user_login_lockout: ["נעילת משתמש אחרי סיסמאות שגויות", ""],
+  panel_public_url: ["כתובת הלוח מבחוץ", "למשל https://admin-tifarto.tsoolgee.uk — מופיעה בתפריט המגש בעמדה כשהיא פתוחה לתחזוקה"],
   auto_lock_on_tamper: ["נעילה אוטומטית בחשד לחבלה", "כבוי = העמדה ננעלת רק כשנועלים אותה. דלוק = כשבדיקת שלמות מתחילה להיכשל העמדה ננעלת (פעם אחת, לא בכל חיבור מחדש)"],
   alerts: ["התראות במייל / Webhook", "הכתובות מוגדרות למטה"],
   remote_scripts: ["הרצת פקודות PowerShell", "מנהל-על יכול להריץ סקריפטים כ-SYSTEM בעמדות. כל סקריפט נשמר ביומן"],
   auto_update: ["עדכון אוטומטי", "השרת בודק ב-GitHub כל 6 שעות ומוריד גרסה חדשה. כל עמדה מתעדכנת כשהיא עולה מחדש, והשרת כשהוא עולה מחדש. צריך טוקן בלשונית עדכונים"],
 };
-const TEXT_SETTINGS = new Set(["timezone", "backup_dir", "backup_offsite_dir", "alert_email_to", "smtp_host", "smtp_user", "smtp_from", "alert_webhook"]);
+const TEXT_SETTINGS = new Set(["timezone", "backup_dir", "backup_offsite_dir", "alert_email_to", "smtp_host", "smtp_user", "smtp_from", "alert_webhook", "panel_public_url"]);
 const SETTING = {
   price_per_minute_agorot: ["מחיר לדקה (אגורות)", "לחיוב קרדיט"],
   heartbeat_sec: ["דופק כל (שניות)", ""],

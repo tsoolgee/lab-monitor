@@ -63,7 +63,7 @@ class Shell:
         self.root.bind_all("<F8>", lambda e: self.ask_exit())
         self.body = tk.Frame(self.root, bg=BG)
         self.body.pack(fill="both", expand=True)
-        self.tray = MaintenanceTray(self.root, self.relock)
+        self.tray = MaintenanceTray(self.root, self.tray_action)
 
     # ---------- plumbing ----------
     def run(self) -> None:
@@ -192,10 +192,40 @@ class Shell:
             self.root.attributes("-fullscreen", False)
         self.root.withdraw()
         # the station is open (F8 exit / maintenance): a tray icon brings the lock back
-        self.tray.show()
+        self.tray.show(self.state)
 
     def relock(self) -> None:
         self.background(lambda: self.client.call("relock"), self.on_result)
+
+    def tray_action(self, act: str) -> None:
+        """The tray menu while the kiosk is open for maintenance."""
+        import subprocess
+        import sys
+        import webbrowser
+        st = self.state or {}
+        if act == "relock":
+            self.relock()
+        elif act == "local_admin":
+            exe = os.path.join(os.path.dirname(sys.executable), "kiosk-local-admin.exe")
+            try:
+                os.startfile(exe)  # asks for administrator rights (UAC)
+            except OSError as e:
+                self.popup(f"לא נפתח כלי הניהול: {e}")
+        elif act in ("panel_local", "panel_public") and st.get(act):
+            webbrowser.open(st[act])
+        elif act == "restart_shell":
+            self.quit_for_restart()  # the service starts the kiosk screen again within seconds
+        elif act == "restart_all":
+            def done(_r, err):
+                if err:
+                    self.popup("ההפעלה מחדש נכשלה: " + texts.error_text(err))
+                else:
+                    self.quit_for_restart()
+            self.background(lambda: self.client.call("restart_service"), done)
+
+    def quit_for_restart(self) -> None:
+        self.tray.hide()
+        self.root.after(300, self.root.destroy)
 
     def show_locked(self) -> None:
         self.fullscreen(True)

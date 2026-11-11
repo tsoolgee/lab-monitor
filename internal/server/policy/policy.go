@@ -245,6 +245,9 @@ func Issue(t *store.Tx, signer *pki.Signer, stationID string, userID int64) (pro
 	if v, err := t.SettingInt(store.SetNetLossRebootSec); err == nil {
 		p.NetLossRebootSec = &v
 	}
+	if u, err := t.Setting(store.SetPanelPublicURL); err == nil && (strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://")) {
+		p.PanelURL = u
+	}
 	switch ep, err := t.LocalExitPasswordFor(stationID); {
 	case err == nil:
 		p.LocalExitPassword = &protocol.ExitPassword{Hash: ep.Hash, SetAt: ep.SetAt}

@@ -113,6 +113,15 @@ func startHost(ctx context.Context, st *core.Station, cfg core.Config) error {
 	}
 	st.Actions = winActions{kioskSID: sid, shellPath: shellPath}
 	st.AppInstalled = core.FileInstalled
+	// restart from the tray menu: exit after the reply; the service manager starts
+	// it again (recovery: restart), and the watchdog brings the Shell back
+	st.RestartService = func() {
+		go func() {
+			time.Sleep(1500 * time.Millisecond)
+			st.Log.Print("restart requested from the tray menu")
+			os.Exit(3)
+		}()
+	}
 	st.Screen = &winScreen{exe: exe}
 
 	l := &pipe.Listener{KioskSID: sid, ShellPath: shellPath, Policy: pipe.Policy{RequireShellImage: true},

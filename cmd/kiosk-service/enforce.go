@@ -21,6 +21,10 @@ func startEnforcement(ctx context.Context, st *core.Station, cfg core.Config, en
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	px := &netguard.Proxy{Log: st.Log,
 		Rules: func() netguard.Rules {
+			if st.Snapshot().Maintenance {
+				// out of the kiosk (F8 / maintenance): the web is open until the lock is back
+				return netguard.Rules{Enabled: true, Allow: []string{"*"}}
+			}
 			p := st.Policy()
 			if p == nil || !st.PolicyUsable() || !p.Features["proxy"] {
 				return netguard.Rules{} // fail-closed: nothing allowed

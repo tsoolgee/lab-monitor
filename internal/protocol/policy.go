@@ -30,6 +30,8 @@ type Policy struct {
 	LocalExitPassword *ExitPassword `json:"local_exit_password,omitempty"`
 	// NetLossRebootSec: reboot after this long without the server (0 = never; nil-safe default 180)
 	NetLossRebootSec *int64 `json:"net_loss_reboot_sec,omitempty"`
+	// PanelURL: the admin panel's address from outside (e.g. a Cloudflare tunnel), for the station's tray menu
+	PanelURL string `json:"panel_url,omitempty"`
 }
 
 // ExitPassword is the argon2id hash of the kiosk exit password and when it was set.

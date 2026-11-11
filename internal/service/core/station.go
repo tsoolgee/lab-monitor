@@ -111,6 +111,9 @@ type Snapshot struct {
 	// system program). FileExplorer: File Explorer windows are allowed.
 	Desktop      bool `json:"desktop"`
 	FileExplorer bool `json:"file_explorer"`
+	// the admin panel, for the tray menu while the station is open for maintenance
+	PanelLocal  string `json:"panel_local,omitempty"`
+	PanelPublic string `json:"panel_public,omitempty"`
 }
 
 // Station is the running service core.
@@ -120,6 +123,8 @@ type Station struct {
 	Actions   Actions
 	Integrity IntegrityFunc
 	Version   string
+	// RestartService restarts the whole station service (set by the Windows host).
+	RestartService func()
 	// AppInstalled reports whether a program exists on this PC (nil = all do);
 	// the menu and the autostart skip programs that aren't installed here.
 	AppInstalled func(path string) bool
@@ -210,12 +215,16 @@ func (s *Station) snapshotLocked() Snapshot {
 			sn.ShowID = v
 		}
 		sn.Desktop, sn.FileExplorer = explorerFlags(s.policy.Apps.Apps)
+		sn.PanelPublic = s.policy.PanelURL
 	}
 	sn.CanLogin = s.connected && !s.p.Locked && s.p.Session == nil
 	sv, lc := s.exitLocked()
 	sn.ExitEnabled = sv != nil || lc != nil
 	if s.remote != nil {
 		sn.RemoteActive, sn.RemoteLevel = true, s.remote.level
+	}
+	if s.cfg.Server != "" {
+		sn.PanelLocal = "https://" + s.cfg.Server + "/"
 	}
 	if s.p.Session != nil {
 		c := *s.p.Session

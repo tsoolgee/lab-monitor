@@ -144,3 +144,12 @@ def test_tray_icon_image():
         return
     img = tray._icon_image()
     assert img.size == (64, 64)
+
+
+def test_tray_menu_items():
+    from kiosk.shell.tray import menu_items
+    acts = [a for _, a in menu_items({"panel_local": "https://10.0.0.5:8443/"})]
+    assert acts[0] == "relock" and "local_admin" in acts and "panel_local" in acts
+    assert "panel_public" not in acts and "restart_shell" in acts and "restart_all" in acts
+    acts = [a for _, a in menu_items({"panel_local": "x", "panel_public": "https://admin.example"})]
+    assert "panel_public" in acts

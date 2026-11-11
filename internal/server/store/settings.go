@@ -80,6 +80,7 @@ const (
 	SetDefaultQuotaTotal    = "default_quota_total_sec"
 	SetMaxDebtAgorot        = "max_debt_agorot"         // how far below 0 the credit may go (0 = never)
 	SetOpenHours            = "open_hours"              // "" = any time, else JSON windows (protocol.ParseHours)
+	SetPanelPublicURL       = "panel_public_url"        // the panel from outside (tunnel), shown in the stations' tray menu
 	SetPrintPageAgorot      = "print_page_agorot"       // price of a printed page (0 = printing is free)
 	SetPrintColorPageAgorot = "print_color_page_agorot" // price of a color page (0 = like black & white)
 	SetConcurrentPolicy     = "concurrent_policy"       // ask | reject | takeover: login while already logged in elsewhere (FR-ACC3)
@@ -106,6 +107,7 @@ var DefaultSettings = map[string]string{
 	SetDefaultQuotaTotal:    "0",
 	SetMaxDebtAgorot:        "0",
 	SetOpenHours:            "",
+	SetPanelPublicURL:       "",
 	SetPrintPageAgorot:      "0",
 	SetPrintColorPageAgorot: "0",
 	SetBackupDir:            "",

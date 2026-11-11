@@ -1,8 +1,9 @@
 """Tray icon while the kiosk is open for maintenance (after F8, or from the panel).
 
-It shows that the station is not locked and offers "החזרת הנעילה", which ends
-the maintenance at once. Without pystray (or if the tray can't be created) a
-small always-on-top button in the corner of the screen does the same.
+Its menu: bring the lock back, the local admin tool, the admin panel (on the
+local network and from outside), and restarting the kiosk screen or the whole
+station software. Without pystray (or if the tray can't be created) a small
+always-on-top panel in the corner of the screen offers the same.
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ try:  # optional: the installer bundles it
 except Exception:  # pragma: no cover - depends on the machine
     pystray = None
 
-TITLE = "העמדה פתוחה (תחזוקה) — לחצו להחזרת הנעילה"
+TITLE = "העמדה פתוחה (תחזוקה)"
 
 
 def _icon_image():
@@ -26,45 +27,65 @@ def _icon_image():
     return img
 
 
+def menu_items(state: dict | None) -> list[tuple[str, str]]:
+    """(label, action) for the menu; "-" = separator. Actions are handled by the Shell."""
+    st = state or {}
+    items = [("החזרת הנעילה", "relock"), ("-", ""), ("ניהול מקומי של העמדה", "local_admin")]
+    if st.get("panel_local"):
+        items.append(("לוח הניהול — ברשת המקומית", "panel_local"))
+    if st.get("panel_public"):
+        items.append(("לוח הניהול — מבחוץ", "panel_public"))
+    items += [("-", ""), ("הפעלה מחדש של מסך הקיוסק", "restart_shell"),
+              ("הפעלה מחדש של כל התוכנה (כולל השירות)", "restart_all")]
+    return items
+
+
 class MaintenanceTray:
-    """Shown in the "hidden" screen; on_relock runs on the Tk thread."""
+    """Shown in the "hidden" screen. on_action(name) runs on the Tk thread."""
 
-    def __init__(self, root: tk.Tk, on_relock):
+    def __init__(self, root: tk.Tk, on_action):
         self.root = root
-        self.on_relock = on_relock
+        self.on_action = on_action
         self.icon = None
-        self.button: tk.Toplevel | None = None
+        self.panel: tk.Toplevel | None = None
 
-    def show(self, until_text: str = "") -> None:
-        if self.icon or self.button:
+    def show(self, state: dict | None = None) -> None:
+        if self.icon or self.panel:
             return
+        items = menu_items(state)
         if pystray is not None:
             try:
-                menu = pystray.Menu(
-                    pystray.MenuItem("החזרת הנעילה", self._clicked, default=True),
-                    pystray.MenuItem(f"פתוח לתחזוקה{(' עד ' + until_text) if until_text else ''}", None, enabled=False),
-                )
-                self.icon = pystray.Icon("kiosk-maintenance", _icon_image(), TITLE, menu)
+                entries = []
+                for label, act in items:
+                    if label == "-":
+                        entries.append(pystray.Menu.SEPARATOR)
+                    else:
+                        entries.append(pystray.MenuItem(label, self._cb(act), default=(act == "relock")))
+                self.icon = pystray.Icon("kiosk-maintenance", _icon_image(), TITLE, pystray.Menu(*entries))
                 threading.Thread(target=self.icon.run, daemon=True).start()
                 return
             except Exception:
                 self.icon = None
-        self._show_button()
+        self._show_panel(items)
 
-    def _clicked(self, *_):
-        self.root.after(0, self.on_relock)  # back to the Tk thread
+    def _cb(self, act: str):
+        return lambda *_: self.root.after(0, lambda: self.on_action(act))  # back to the Tk thread
 
-    def _show_button(self) -> None:
+    def _show_panel(self, items) -> None:
         top = tk.Toplevel(self.root, bg="#E67814")
         top.overrideredirect(True)
         top.attributes("-topmost", True)
-        tk.Button(top, text="🔒 החזרת הנעילה", command=self.on_relock, bg="#E67814", fg="white",
-                  relief="flat", font=("Segoe UI", 11, "bold"), padx=10, pady=4).pack()
+        tk.Label(top, text="🔓 " + TITLE, bg="#E67814", fg="white", font=("Segoe UI", 10, "bold")).pack(fill="x", padx=8, pady=(6, 2))
+        for label, act in items:
+            if label == "-":
+                continue
+            tk.Button(top, text=label, command=lambda a=act: self.on_action(a), relief="flat", anchor="e",
+                      font=("Segoe UI", 10)).pack(fill="x", padx=6, pady=1)
         top.update_idletasks()
         x = top.winfo_screenwidth() - top.winfo_width() - 12
         y = top.winfo_screenheight() - top.winfo_height() - 56  # above the taskbar
         top.geometry(f"+{x}+{y}")
-        self.button = top
+        self.panel = top
 
     def hide(self) -> None:
         if self.icon is not None:
@@ -73,9 +94,9 @@ class MaintenanceTray:
             except Exception:
                 pass
             self.icon = None
-        if self.button is not None:
+        if self.panel is not None:
             try:
-                self.button.destroy()
+                self.panel.destroy()
             except Exception:
                 pass
-            self.button = None
+            self.panel = None
