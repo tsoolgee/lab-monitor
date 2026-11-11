@@ -326,9 +326,7 @@ func watchdogLoop(ctx context.Context, st *core.Station, sid, shellPath string) 
 			return
 		case <-t.C:
 		}
-		if st.Snapshot().Maintenance {
-			continue
-		}
+		maint := st.Snapshot().Maintenance
 		sess := proc.KioskSession(sid)
 		if sess == 0 {
 			continue // kiosk user not logged on yet (auto-logon in progress)
@@ -345,6 +343,14 @@ func watchdogLoop(ctx context.Context, st *core.Station, sid, shellPath string) 
 			}
 		}
 		if alive {
+			continue
+		}
+		if maint {
+			// open for maintenance (F8 / panel): the Shell stays hidden but must run, it
+			// holds the tray icon that brings the lock back. Not counted as a crash.
+			if err := (proc.WinLauncher{}).Launch(shellPath, sess); err != nil {
+				st.Log.Printf("watchdog (maintenance) start shell: %v", err)
+			}
 			continue
 		}
 		act := w.Decide(time.Now().Unix())
