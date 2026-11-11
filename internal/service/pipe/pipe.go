@@ -61,12 +61,13 @@ type Backend interface {
 	ChangeExitPassword(old, newPw, by string) error
 	Apps() any
 	Launch(appID string, client ClientInfo) error
+	Reply(text string) error // the user answers the administrator's message (chat)
 }
 
 var errForbidden = errors.New("forbidden")
 
 // shellOnly methods drive the kiosk session; only the installed Shell may call them.
-var shellOnly = map[string]bool{"login": true, "enter": true, "personal": true, "logout": true, "launch": true, "exit_kiosk": true}
+var shellOnly = map[string]bool{"login": true, "enter": true, "personal": true, "logout": true, "launch": true, "exit_kiosk": true, "reply": true}
 
 // adminOnly methods belong to the local admin tool (T-14).
 var adminOnly = map[string]bool{"change_exit_password": true}
@@ -134,6 +135,7 @@ func dispatch(ctx context.Context, b Backend, c ClientInfo, pol Policy, req Requ
 		Version    int64  `json:"version"`
 		Force      bool   `json:"force"`
 		App        string `json:"app"`
+		Text       string `json:"text"`
 	}
 	if len(req.Params) > 0 {
 		if err := json.Unmarshal(req.Params, &p); err != nil {
@@ -169,6 +171,8 @@ func dispatch(ctx context.Context, b Backend, c ClientInfo, pol Policy, req Requ
 		return b.Apps(), nil
 	case "launch":
 		return nil, b.Launch(p.App, c)
+	case "reply":
+		return nil, b.Reply(p.Text)
 	default:
 		return nil, errors.New("unknown_method")
 	}

@@ -157,6 +157,19 @@ func (b PipeBackend) ChangeExitPassword(old, n, by string) error {
 
 func (b PipeBackend) Apps() any { return b.S.LauncherApps() }
 
+// ErrBadReply: an empty or too long chat reply.
+var ErrBadReply = errors.New("bad_text")
+
+// Reply sends the user's answer to the administrator (chat thread in the panel).
+func (b PipeBackend) Reply(text string) error {
+	text = strings.TrimSpace(text)
+	if text == "" || len([]rune(text)) > 500 {
+		return ErrBadReply
+	}
+	b.S.event("chat", "info", map[string]any{"text": text})
+	return nil
+}
+
 var ErrAppNotAllowed = errors.New("app_not_allowed")
 
 // Launch starts an allowed app in the caller's session, as the kiosk user.

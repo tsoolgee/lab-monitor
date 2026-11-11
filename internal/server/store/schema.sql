@@ -312,4 +312,15 @@ BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS ledger_no_delete BEFORE DELETE ON ledger
 BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
 
+-- chat with a station: admin messages + the user's replies from the kiosk screen
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id         INTEGER PRIMARY KEY,
+  station_id TEXT NOT NULL,
+  ts         INTEGER NOT NULL,
+  from_admin INTEGER NOT NULL,
+  author     TEXT NOT NULL DEFAULT '',
+  text       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS chat_station ON chat_messages(station_id, id);
+
 CREATE INDEX IF NOT EXISTS proxy_logs_ts ON proxy_logs(ts);

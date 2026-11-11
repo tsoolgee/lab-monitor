@@ -102,3 +102,5 @@ func TestWatchTimesOut(t *testing.T) {
 		t.Fatalf("%+v", resp)
 	}
 }
+
+func (f *fake) Reply(text string) error { return nil }

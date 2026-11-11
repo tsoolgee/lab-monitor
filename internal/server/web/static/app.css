@@ -85,3 +85,14 @@ dialog.remote img { width: 100%; background: #000; min-height: 200px; display: b
 .presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; margin-bottom: 12px; }
 .preset { border: 1px solid var(--line, #ddd); border-radius: 8px; padding: 8px 10px; }
 .preset .link { margin-inline-end: 8px; }
+dialog.remote .typebar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+dialog.remote .typebar input { flex: 1 1 260px; }
+dialog.remote .typebar .key { padding: 4px 8px; min-width: 36px; }
+dialog.chat { width: min(560px, calc(100vw - 24px)); }
+dialog.chat .chat-log { max-height: 55vh; min-height: 160px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 0; }
+dialog.chat .msg { max-width: 80%; padding: 6px 10px; border-radius: 10px; background: var(--bg); }
+dialog.chat .msg.admin { align-self: flex-start; background: #dbe8ff; color: #13294b; }
+dialog.chat .msg.user { align-self: flex-end; }
+dialog.chat .msg .who { font-size: 11px; color: var(--muted); }
+dialog.chat .chat-send { display: flex; gap: 6px; }
+dialog.chat .chat-send input { flex: 1; }

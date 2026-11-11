@@ -191,6 +191,10 @@ function connectEvents() {
   events.onmessage = m => {
     let e; try { e = JSON.parse(m.data); } catch { return; }
     if (e.kind === "alert") toast(`התראה מעמדה ${e.station_id}: ${ALERT[e.detail] || e.detail}`, true);
+    if (e.kind === "chat") {
+      if (chatOpen && chatOpen.station === e.station_id) chatOpen.reload();
+      else toast(`💬 תשובה מעמדה ${e.station_id}: ${e.detail} — לחצו "צ'אט" בכרטיס העמדה`);
+    }
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(() => {
       const t = location.hash.slice(1) || "overview";
@@ -281,12 +285,13 @@ loaders.overview = async () => {
       <div class="meta">${esc(st.DisplayName && st.DisplayName !== st.StationID ? st.DisplayName : "")} ${st.GroupName ? "· " + esc(st.GroupName) : ""}</div>
       <div><span class="pill ${esc(st.Status)}">${STATUS[st.Status] || esc(st.Status)}</span> <span class="meta" data-hb="${st.LastHeartbeat || 0}">${ago(st.LastHeartbeat)}</span></div>
       <div class="user">${s ? `👤 ${esc(userName(s.UserID))} <span class="meta">${s.State === "lobby" ? "באזור האישי" : fmtDur(s.SecondsUsed)}</span>` : `<span class="meta">פנויה</span>`}</div>
-      <div class="st-actions"><button class="link" data-hist>חיבורים</button><button class="link" data-shots>צילומים</button>${can("remote_view") && st.connected ? `<button class="link" data-remote>מסך חי</button>` : ""}</div>
+      <div class="st-actions"><button class="link" data-hist>חיבורים</button><button class="link" data-shots>צילומים</button><button class="link" data-chat>צ'אט</button>${can("remote_view") && st.connected ? `<button class="link" data-remote>מסך חי</button>` : ""}</div>
     </div>`);
     el.onclick = () => { toggleSel(st.StationID); loaders.overview(); };
     const sb = $("[data-shots]", el); if (sb) sb.onclick = e => { e.stopPropagation(); showShots(st.StationID); };
     $("[data-hist]", el).onclick = e => { e.stopPropagation(); showStationHistory(st.StationID); };
     const rb = $("[data-remote]", el); if (rb) rb.onclick = e => { e.stopPropagation(); openRemote(st.StationID); };
+    $("[data-chat]", el).onclick = e => { e.stopPropagation(); openChat(st.StationID); };
     grid.append(el);
   }
   updateSelCount();
@@ -379,13 +384,53 @@ async function showShots(station) {
     async () => { await api("POST", "commands", { station_ids: [station], type: "Screenshot" }); toast("התבקש צילום חדש"); setTimeout(() => showShots(station), 2500); }, "צלם עכשיו");
 }
 
+// ---------- chat with a station (messages + the user's replies) ----------
+let chatOpen = null;
+async function openChat(station) {
+  const dlg = h(`<dialog class="chat"><div class="toolbar"><b>צ'אט — ${esc(station)}</b><span class="spacer"></span><button data-close>סגירה</button></div>
+    <div class="chat-log" data-log></div>
+    ${can("commands") ? `<form class="chat-send"><input name="t" placeholder="הודעה לעמדה…" autocomplete="off" maxlength="2000"><button class="primary">שליחה</button></form>` : ""}</dialog>`);
+  document.body.append(dlg);
+  const log = $("[data-log]", dlg);
+  const reload = async () => {
+    const msgs = await api("GET", `stations/${encodeURIComponent(station)}/chat`);
+    log.innerHTML = msgs.length ? msgs.map(m => `<div class="msg ${m.from_admin ? "admin" : "user"}"><div class="who">${esc(m.author)} · ${fmtTime(m.ts)}</div><div>${esc(m.text)}</div></div>`).join("")
+      : `<p class="muted">אין עדיין הודעות. מה שתכתבו יופיע במסך העמדה, והמשתמש יוכל לענות.</p>`;
+    log.scrollTop = log.scrollHeight;
+  };
+  chatOpen = { station, reload };
+  const form = $("form", dlg);
+  if (form) form.onsubmit = async e => {
+    e.preventDefault();
+    const t = form.t.value.trim();
+    if (!t) return;
+    try {
+      const res = await api("POST", "commands", { station_ids: [station], type: "SendMessage", params: { text: t } });
+      if (res[0] && res[0].error) { toast(res[0].error === "not_found" ? "העמדה לא נמצאה" : "לא נשלח", true); return; }
+      form.t.value = ""; await reload();
+    } catch (err) { toast(err.message, true); }
+  };
+  const close = () => { chatOpen = null; dlg.remove(); };
+  $("[data-close]", dlg).onclick = close;
+  dlg.addEventListener("cancel", e => { e.preventDefault(); close(); });
+  dlg.showModal();
+  await reload();
+  if (form) form.t.focus();
+}
+
 async function openRemote(station) {
   const control = can("remote_control");
   let r;
   try { r = await api("POST", "remote", { station_id: station, level: control ? "control" : "view" }); }
   catch (e) { toast(e.code === "station_offline" ? "העמדה לא מחוברת" : e.code === "remote_disabled" ? "שליטה מרחוק כבויה בהגדרות" : e.message, true); return; }
   const dlg = h(`<dialog class="remote"><div class="toolbar"><b>${esc(station)}</b><span class="muted">${control ? "שליטה" : "צפייה בלבד"} · נרשם ביומן</span><span class="spacer"></span><button data-close>סגירה</button></div>
-    <img alt="" tabindex="0" draggable="false"><p class="muted small" data-status>מתחבר…</p></dialog>`);
+    <img alt="" tabindex="0" draggable="false"><p class="muted small" data-status>מתחבר…</p>
+    ${control ? `<div class="typebar">
+      <input data-type placeholder="הקלידו כאן טקסט ולחצו Enter — הוא יוקלד בעמדה" autocomplete="off">
+      <button data-send>שליחה</button>
+      ${[["Enter", 13], ["⌫", 8], ["Tab", 9], ["Esc", 27], ["←", 37], ["→", 39], ["↑", 38], ["↓", 40], ["Del", 46]].map(k => `<button class="key" data-vk="${k[1]}">${k[0]}</button>`).join("")}
+      <span class="muted small">או: לחיצה על התמונה ואז הקלדה ישירה</span>
+    </div>` : ""}</dialog>`);
   document.body.append(dlg);
   const img = $("img", dlg), status = $("[data-status]", dlg);
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${API}remote/${r.remote_id}/ws`);
@@ -404,11 +449,23 @@ async function openRemote(station) {
     img.onwheel = e => { e.preventDefault(); send({ type: "wheel", delta: e.deltaY > 0 ? -120 : 120 }); };
     img.onkeydown = e => { e.preventDefault(); if (e.key.length === 1 && !e.ctrlKey && !e.altKey) send({ type: "text", text: e.key }); else send({ type: "key_down", vk: e.keyCode }); };
     img.onkeyup = e => { e.preventDefault(); if (!(e.key.length === 1 && !e.ctrlKey && !e.altKey)) send({ type: "key_up", vk: e.keyCode }); };
+    // the typing row: a whole text at once (Hebrew too), and the common special keys
+    const box = $("[data-type]", dlg);
+    const sendText = () => {
+      const t = box.value;
+      if (!t) return;
+      for (let i = 0; i < t.length; i += 200) send({ type: "text", text: t.slice(i, i + 200) });
+      box.value = "";
+    };
+    box.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); sendText(); send({ type: "key_down", vk: 13 }); send({ type: "key_up", vk: 13 }); } };
+    $("[data-send]", dlg).onclick = () => { sendText(); box.focus(); };
+    $$("[data-vk]", dlg).forEach(b => b.onclick = () => { const vk = +b.dataset.vk; send({ type: "key_down", vk }); send({ type: "key_up", vk }); });
   }
   const close = () => { try { ws.close(); } catch { } api("POST", `remote/${r.remote_id}/stop`).catch(() => { }); if (last) URL.revokeObjectURL(last); dlg.remove(); };
   $("[data-close]", dlg).onclick = close;
   dlg.addEventListener("cancel", e => { e.preventDefault(); close(); });
   dlg.showModal();
+  img.focus(); // keys typed right away go to the station, not to the close button
 }
 
 // ---------- users ----------

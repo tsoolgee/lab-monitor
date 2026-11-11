@@ -5,6 +5,7 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -753,6 +754,22 @@ func (h *Hub) event(c *conn, b protocol.EventBody) error {
 		case "app":
 			return t.AddAppEvent(store.AppEvent{StationID: c.stationID, UserID: b.UserID, AppName: str("app_name"),
 				Path: str("path"), Decision: str("decision"), Reason: str("reason")})
+		case "chat":
+			// the user answered a message from the kiosk screen
+			text := str("text")
+			if len(bytes.TrimSpace([]byte(text))) == 0 {
+				return nil
+			}
+			author := "משתמש בעמדה"
+			if b.UserID > 0 {
+				if u, err := t.UserByID(b.UserID); err == nil {
+					author = u.DisplayName
+				}
+			}
+			if _, err := t.AddChat(c.stationID, false, author, text); err != nil {
+				return err
+			}
+			h.publish(Event{Kind: "chat", StationID: c.stationID, Detail: text})
 		case "proxy":
 			n, _ := b.Data["bytes"].(float64)
 			return t.AddProxyLog(c.stationID, b.UserID, str("dest"), str("decision"), int64(n))

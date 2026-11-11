@@ -105,6 +105,18 @@ func TestSitesReportsAlertsServer(t *testing.T) {
 	}
 	mu.Unlock()
 
+	// ---- chat: an admin message is kept in the station's thread, replies too ----
+	if code, _, raw := a.call("POST", "/api/v1/admin/commands", map[string]any{"station_ids": []string{"PC-01"}, "type": "SendMessage", "params": map[string]string{"text": "הכל בסדר?"}}); code != 200 {
+		t.Fatalf("message: %d %s", code, raw)
+	}
+	a.st.WithTx(ctx, func(x *store.Tx) error { _, err := x.AddChat("PC-01", false, "דן", "כן, תודה"); return err })
+	_, _, raw = a.call("GET", "/api/v1/admin/stations/PC-01/chat", nil)
+	var chat []store.ChatMessage
+	json.Unmarshal(raw, &chat)
+	if len(chat) != 2 || !chat[0].FromAdmin || chat[0].Author != "root" || chat[1].Text != "כן, תודה" {
+		t.Fatalf("chat: %s", raw)
+	}
+
 	// ---- server status + backup now ----
 	_, _, raw = a.call("GET", "/api/v1/admin/server", nil)
 	var h ServerHealth

@@ -45,8 +45,9 @@ class Shell:
         self.state: dict | None = None
         self.screen = ""
         self.warned: set[int] = set()
-        self.last_message = ""
+        self.last_message: tuple | None = None
         self.exit_dialog: tk.Toplevel | None = None
+        self.chat_top: tk.Toplevel | None = None
         self.bar_x: int | None = None  # the bar's place along the top edge (dragged by the user)
         self._drag_dx = 0
         # the Windows desktop in a session, without File Explorer (not in the windowed dev mode)
@@ -122,9 +123,9 @@ class Shell:
     # ---------- state ----------
     def apply(self, state: dict | None) -> None:
         self.state = state
-        if state and state.get("message") and state["message"] != self.last_message:
-            self.last_message = state["message"]
-            self.popup(state["message"])
+        if state and state.get("message") and (state.get("message_id"), state["message"]) != self.last_message:
+            self.last_message = (state.get("message_id"), state["message"])
+            self.chat_message(state["message"])
         remote = bool(state and state.get("remote_active"))
         if remote and not getattr(self, "remote_shown", False):
             self.popup("האחראי מתחבר למסך הזה" + (" ושולט בו" if state.get("remote_level") == "control" else ""))
@@ -357,6 +358,60 @@ class Shell:
         y = (top.winfo_screenheight() - top.winfo_height()) // 3
         top.geometry(f"+{x}+{y}")
         top.after(20000, lambda: top.winfo_exists() and top.destroy())
+
+    # ---------- chat with the administrator ----------
+    def chat_message(self, text: str) -> None:
+        """A message from the administrator, with a box to answer (like a chat)."""
+        if self.chat_top is None or not self.chat_top.winfo_exists():
+            top = tk.Toplevel(self.root, bg=BG)
+            top.attributes("-topmost", True)
+            top.overrideredirect(True)
+            self.chat_top = top
+            tk.Label(top, text="הודעה מהאחראי", fg=SUB, bg=BG, font=(FONT, 11)).pack(anchor="e", padx=16, pady=(12, 0))
+            self.chat_log = tk.Frame(top, bg=BG)
+            self.chat_log.pack(fill="both", padx=16)
+            row = tk.Frame(top, bg=BG)
+            row.pack(fill="x", padx=16, pady=10)
+            self.chat_entry = tk.Entry(row, font=(FONT, 13), justify="right", width=34)
+            self.chat_entry.pack(side="right", fill="x", expand=True)
+            self.chat_entry.bind("<Return>", lambda e: self.chat_send())
+            tk.Button(row, text="שליחה", command=self.chat_send).pack(side="right", padx=(0, 6))
+            self.chat_status = tk.Label(top, text="", fg=SUB, bg=BG, font=(FONT, 10))
+            self.chat_status.pack(anchor="e", padx=16)
+            tk.Button(top, text="סגירה", command=self.chat_close).pack(pady=(0, 12))
+        self.chat_line(text, mine=False)
+        self.chat_top.update_idletasks()
+        x = (self.chat_top.winfo_screenwidth() - self.chat_top.winfo_width()) // 2
+        y = (self.chat_top.winfo_screenheight() - self.chat_top.winfo_height()) // 3
+        self.chat_top.geometry(f"+{x}+{y}")
+        self.chat_top.after(50, self._chat_focus)
+
+    def _chat_focus(self) -> None:
+        if self.chat_top and self.chat_top.winfo_exists():
+            self.chat_top.focus_force()
+            self.chat_entry.focus_set()
+
+    def chat_line(self, text: str, mine: bool) -> None:
+        tk.Label(self.chat_log, text=("אני: " if mine else "") + text, fg=SUB if mine else FG, bg=BG,
+                 font=(FONT, 12 if mine else 14), wraplength=520, justify="right").pack(anchor="e", pady=2)
+
+    def chat_send(self) -> None:
+        text = self.chat_entry.get().strip()
+        if not text:
+            return
+        self.chat_entry.delete(0, "end")
+        self.chat_line(text, mine=True)
+        self.chat_status.config(text="שולח…")
+
+        def done(_r, err):
+            if self.chat_top and self.chat_top.winfo_exists():
+                self.chat_status.config(text=("לא נשלח: " + texts.error_text(err)) if err else "✓ נשלח לאחראי")
+        self.background(lambda: self.client.call("reply", text=text), done)
+
+    def chat_close(self) -> None:
+        if self.chat_top and self.chat_top.winfo_exists():
+            self.chat_top.destroy()
+        self.chat_top = None
 
     def confirm(self, text: str, yes: str, on_yes, no: str, on_no=None) -> None:
         top = tk.Toplevel(self.root, bg=BG)

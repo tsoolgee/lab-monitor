@@ -102,6 +102,7 @@ type Snapshot struct {
 	Session     *Session `json:"session,omitempty"`
 	Remaining   int64    `json:"remaining_sec"`
 	Message     string   `json:"message,omitempty"`
+	MessageID   int64    `json:"message_id,omitempty"` // a new id for every message (the same text twice shows twice)
 	// RemoteActive: an administrator is viewing (or controlling) this screen
 	RemoteActive bool   `json:"remote_active"`
 	RemoteLevel  string `json:"remote_level,omitempty"`
@@ -138,6 +139,7 @@ type Station struct {
 	lostAt    time.Time
 	link      *link
 	message   string
+	messageID int64
 	version   int64
 	notify    chan struct{}
 	remote    *remoteSession
@@ -197,7 +199,7 @@ func (s *Station) StationID() string { return s.cfg.StationID }
 func (s *Station) snapshotLocked() Snapshot {
 	now := s.Now().Unix()
 	sn := Snapshot{StationID: s.cfg.StationID, Mode: ModeOffline, Locked: s.p.Locked,
-		Maintenance: s.p.MaintUntil > now, Message: s.message, ShowID: true}
+		Maintenance: s.p.MaintUntil > now, Message: s.message, MessageID: s.messageID, ShowID: true}
 	if s.connected {
 		sn.Mode = ModeOnline
 	}
@@ -663,6 +665,7 @@ func (s *Station) execute(c protocol.Command) (bool, string) {
 		}
 		s.mu.Lock()
 		s.message = p.Text
+		s.messageID++
 		s.mu.Unlock()
 		s.changed()
 		return res(s.Actions.Message(p.Text))

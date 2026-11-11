@@ -50,6 +50,7 @@ func (a *Admin) AdminRoutes(mux *http.ServeMux) {
 
 	mux.HandleFunc("POST "+p+"commands", a.authed(PermCommands, a.sendCommands))
 	mux.HandleFunc("GET "+p+"commands", a.authed(PermView, a.listCommands))
+	mux.HandleFunc("GET "+p+"stations/{id}/chat", a.authed(PermView, a.stationChat))
 
 	mux.HandleFunc("GET "+p+"users", a.authed(PermView, a.listUsers))
 	mux.HandleFunc("POST "+p+"users", a.authed(PermUsers, a.createUser))
@@ -387,6 +388,11 @@ type commandReq struct {
 	TTLSec     int64           `json:"ttl_sec,omitempty"`
 }
 
+// stationChat: the message thread with one station (admin messages + user replies).
+func (a *Admin) stationChat(w http.ResponseWriter, r *http.Request, s *Session) {
+	a.tx(w, r, func(t *store.Tx) (any, error) { return t.ListChat(r.PathValue("id"), 200) })
+}
+
 func (a *Admin) sendCommands(w http.ResponseWriter, r *http.Request, s *Session) {
 	var req commandReq
 	if !readJSON(w, r, 32<<10, &req) {
@@ -466,6 +472,20 @@ func (a *Admin) sendCommands(w http.ResponseWriter, r *http.Request, s *Session)
 			}
 		}
 		out = append(out, x)
+	}
+	if req.Type == protocol.CmdSendMessage {
+		var mp struct {
+			Text string `json:"text"`
+		}
+		json.Unmarshal(req.Params, &mp)
+		a.St.WithTx(r.Context(), func(t *store.Tx) error {
+			for _, x := range out {
+				if x.Error == "" {
+					t.AddChat(x.StationID, true, s.Admin.Username, mp.Text)
+				}
+			}
+			return nil
+		})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
