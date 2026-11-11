@@ -582,6 +582,7 @@ type userView struct {
 	MaxDebtAgorot *int64  `json:"max_debt_agorot"`
 	HoursJSON     *string `json:"hours_json"`
 	Locked        bool    `json:"locked"`
+	KioskAdmin    bool    `json:"kiosk_admin"`
 }
 
 func view(u store.User, now int64) userView {
@@ -589,7 +590,7 @@ func view(u store.User, now int64) userView {
 		TimeSec: u.RemainingTimeSec, CreditAgorot: u.CreditAgorot, Active: u.Active, ValidFrom: u.ValidFrom,
 		ValidUntil: u.ValidUntil, MaxConcurrent: u.MaxConcurrent, QuotaDaily: u.QuotaDaily, QuotaWeekly: u.QuotaWeekly,
 		QuotaMonthly: u.QuotaMonthly, QuotaTotal: u.QuotaTotal, LobbyMaxSec: u.LobbyMaxSec, MaxDebtAgorot: u.MaxDebtAgorot,
-		HoursJSON: u.HoursJSON, Locked: u.LockedUntil != nil && *u.LockedUntil > now}
+		HoursJSON: u.HoursJSON, Locked: u.LockedUntil != nil && *u.LockedUntil > now, KioskAdmin: u.KioskAdmin}
 }
 
 func (a *Admin) listUsers(w http.ResponseWriter, r *http.Request, s *Session) {
@@ -619,6 +620,7 @@ type userReq struct {
 	LobbyMaxSec   *int64  `json:"lobby_max_sec"`   // nil = global setting, 0 = no limit
 	MaxDebtAgorot *int64  `json:"max_debt_agorot"` // nil = group/general
 	HoursJSON     *string `json:"hours_json"`      // nil/"" = group/general, "always", or JSON windows
+	KioskAdmin    *bool   `json:"kiosk_admin"`     // nil = unchanged; needs the settings permission
 }
 
 func (u userReq) fields() store.UserFields {
@@ -647,10 +649,22 @@ func (a *Admin) createUser(w http.ResponseWriter, r *http.Request, s *Session) {
 		fail(w, http.StatusBadRequest, "bad_hours")
 		return
 	}
+	if req.KioskAdmin != nil && *req.KioskAdmin && !s.can(PermSettings) {
+		fail(w, http.StatusForbidden, "forbidden")
+		return
+	}
 	a.tx(w, r, func(t *store.Tx) (any, error) {
 		id, err := t.CreateUser(req.NationalID, h, req.fields())
 		if err != nil {
 			return nil, err
+		}
+		if req.KioskAdmin != nil && *req.KioskAdmin {
+			if err := t.SetUserKioskAdmin(id, true); err != nil {
+				return nil, err
+			}
+			if err := s.audit(t, "user.kiosk_admin", "user:"+strconvI(id), map[string]bool{"on": true}); err != nil {
+				return nil, err
+			}
 		}
 		return map[string]int64{"id": id}, s.audit(t, "user.create", "user:"+strconvI(id), map[string]string{"name": req.DisplayName})
 	})
@@ -670,9 +684,26 @@ func (a *Admin) updateUser(w http.ResponseWriter, r *http.Request, s *Session) {
 		fail(w, http.StatusBadRequest, "bad_hours")
 		return
 	}
+	if req.KioskAdmin != nil && !s.can(PermSettings) {
+		req.KioskAdmin = nil // without the settings permission the flag stays as it is
+	}
 	a.tx(w, r, func(t *store.Tx) (any, error) {
 		if err := t.UpdateUser(id, req.fields()); err != nil {
 			return nil, err
+		}
+		if req.KioskAdmin != nil {
+			u, err := t.UserByID(id)
+			if err != nil {
+				return nil, err
+			}
+			if u.KioskAdmin != *req.KioskAdmin {
+				if err := t.SetUserKioskAdmin(id, *req.KioskAdmin); err != nil {
+					return nil, err
+				}
+				if err := s.audit(t, "user.kiosk_admin", "user:"+strconvI(id), map[string]bool{"on": *req.KioskAdmin}); err != nil {
+					return nil, err
+				}
+			}
 		}
 		return nil, s.audit(t, "user.update", "user:"+strconvI(id), req.fields())
 	})

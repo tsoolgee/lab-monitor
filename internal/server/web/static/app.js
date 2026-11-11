@@ -546,7 +546,7 @@ function renderUsers() {
     .filter(x => x[1] != null).map(x => `${x[0]} ${fmtDur(x[1])}`).join(", ");
   $("#user-table").innerHTML = table([
     [`<input type="checkbox" id="usel-all" title="בחירת כולם">`, u => `<input type="checkbox" data-usel="${u.id}" ${state.userSel && state.userSel.has(u.id) ? "checked" : ""}>`],
-    ["שם", u => esc(u.display_name) + (u.active ? "" : ' <span class="pill">לא פעיל</span>') + (u.locked ? ' <span class="pill critical">נעול</span>' : "")],
+    ["שם", u => esc(u.display_name) + (u.active ? "" : ' <span class="pill">לא פעיל</span>') + (u.locked ? ' <span class="pill critical">נעול</span>' : "") + (u.kiosk_admin ? ' <span class="pill">מנהל קיוסק</span>' : "")],
     ["ת.ז.", u => `<span class="ltr">${esc(u.national_id)}</span>`], ["קבוצה", u => esc(gname(u.role_group_id))],
     ["זמן", u => fmtDur(u.time_sec)], ["קרדיט", u => fmtMoney(u.credit_agorot)], ["מכסות", u => esc(quota(u))],
     ["", u => [can("balance") && `<button class="link" data-topup="${u.id}">טעינה</button>`,
@@ -575,12 +575,13 @@ function userFields(u = {}) {
     ...limitFields(u, "כמו הקבוצה / ברירת המחדל"),
     ...userExtraFields(u),
     { name: "active", label: "פעיל", type: "checkbox", value: u.id ? u.active : true },
+    ...(can("settings") ? [{ name: "kiosk_admin", label: "מנהל קיוסק — בכניסה בעמדה יכול לבחור לצאת מהקיוסק (בלי סיסמת יציאה)", type: "checkbox", value: !!u.kiosk_admin }] : []),
   ];
 }
 function userBody(v) {
   return { display_name: v.display_name, national_id: v.national_id, password: v.password,
     role_group_id: v.role_group_id === "" ? null : +v.role_group_id, max_concurrent: +v.max_concurrent || 1, active: v.active,
-    ...limitBody(v), hours_json: hoursRead("uh", v) };
+    ...limitBody(v), hours_json: hoursRead("uh", v), ...(can("settings") ? { kiosk_admin: !!v.kiosk_admin } : {}) };
 }
 $("#btn-add-user").onclick = async () => {
   const ac = await appChoices(0);

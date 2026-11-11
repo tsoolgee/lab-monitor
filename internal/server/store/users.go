@@ -44,6 +44,7 @@ type User struct {
 	FailedLogins          int64
 	LockedUntil           *int64
 	CreatedAt, UpdatedAt  int64
+	KioskAdmin            bool // may leave the kiosk at a station (offered at login)
 }
 
 // UserFields are the admin-editable fields.
@@ -66,16 +67,17 @@ var ErrBadNationalID = errors.New("invalid national id")
 
 const userCols = `id, national_id, display_name, password_hash, role_group_id, remaining_time_sec,
  credit_agorot, is_active, valid_from, valid_until, max_concurrent_sessions, quota_daily_sec,
- quota_weekly_sec, quota_monthly_sec, quota_total_sec, lobby_max_sec, max_debt_agorot, hours_json, failed_logins, locked_until, created_at, updated_at`
+ quota_weekly_sec, quota_monthly_sec, quota_total_sec, lobby_max_sec, max_debt_agorot, hours_json, failed_logins, locked_until, created_at, updated_at, kiosk_admin`
 
 func scanUser(r interface{ Scan(...any) error }) (User, error) {
 	var u User
 	var rg, vf, vu, qd, qw, qm, qt, lm, md, lu sql.NullInt64
 	var hj sql.NullString
-	var active int64
+	var active, kadmin int64
 	err := r.Scan(&u.ID, &u.NationalID, &u.DisplayName, &u.PasswordHash, &rg, &u.RemainingTimeSec,
 		&u.CreditAgorot, &active, &vf, &vu, &u.MaxConcurrent, &qd, &qw, &qm, &qt, &lm, &md, &hj, &u.FailedLogins, &lu,
-		&u.CreatedAt, &u.UpdatedAt)
+		&u.CreatedAt, &u.UpdatedAt, &kadmin)
+	u.KioskAdmin = kadmin != 0
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
@@ -237,4 +239,20 @@ func isUnique(err error) bool {
 
 func isCheck(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "CHECK constraint failed")
+}
+
+// SetUserKioskAdmin marks a user who may leave the kiosk at a station.
+func (t *Tx) SetUserKioskAdmin(id int64, on bool) error {
+	v := 0
+	if on {
+		v = 1
+	}
+	res, err := t.exec(`UPDATE users SET kiosk_admin=?, updated_at=? WHERE id=?`, v, t.now, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }

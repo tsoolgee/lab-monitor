@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS users (
   locked_until            INTEGER,
   created_at              INTEGER NOT NULL,
   updated_at              INTEGER NOT NULL,
+  kiosk_admin             INTEGER NOT NULL DEFAULT 0, -- may leave the kiosk at a station (offered at login)
   CHECK (remaining_time_sec >= 0)               -- credit may go below 0 down to the allowed debt
 );
 

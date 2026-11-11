@@ -68,3 +68,15 @@ func TestMessagesAndLockReason(t *testing.T) {
 		t.Fatalf("lock reason and chat must be separate: %+v", sn)
 	}
 }
+
+// Leaving the kiosk without the password: only a logged-in kiosk admin.
+func TestAdminExitNeedsKioskAdmin(t *testing.T) {
+	st := &Station{Now: time.Now}
+	if err := st.AdminExit(); !errors.Is(err, ErrNotKioskAdmin) {
+		t.Fatalf("no session: %v", err)
+	}
+	st.p.Session = &Session{ID: "s", UserID: 1}
+	if err := st.AdminExit(); !errors.Is(err, ErrNotKioskAdmin) {
+		t.Fatalf("regular user: %v", err)
+	}
+}

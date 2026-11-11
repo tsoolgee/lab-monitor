@@ -180,6 +180,9 @@ func (b PipeBackend) VerifyPassword(pw string) error { return b.S.VerifyExit(pw)
 // Relock ends the maintenance (the tray icon "החזרת הנעילה").
 func (b PipeBackend) Relock() error { return b.S.Relock() }
 
+// AdminExit: the logged-in kiosk admin leaves the kiosk.
+func (b PipeBackend) AdminExit() error { return b.S.AdminExit() }
+
 // SetBarPos remembers where the session bar was left (the next user gets it there).
 func (b PipeBackend) SetBarPos(x, y int) error {
 	if x < -10000 || x > 20000 || y < -10000 || y > 20000 {

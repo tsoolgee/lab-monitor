@@ -285,6 +285,7 @@ type LoginResult struct {
 	Lobby       bool    `json:"lobby"`       // show the personal area first
 	AllowedSec  int64   `json:"allowed_sec"` // billable seconds left
 	Closing     bool    `json:"closing,omitempty"` // the limit is the closing time
+	KioskAdmin  bool    `json:"kiosk_admin,omitempty"` // may leave the kiosk (the station offers it)
 	TimeSec     int64   `json:"time_sec"`    // balances, for the personal area
 	CreditAg    int64   `json:"credit_agorot"`
 	Quotas      []Quota `json:"quotas,omitempty"`
@@ -426,7 +427,7 @@ func (e *Engine) Login(ctx context.Context, nationalID, password, stationID, sou
 			return err
 		}
 		res = LoginResult{SessionID: s.SessionID, UserID: u.ID, DisplayName: u.DisplayName, Lobby: c.lobby,
-			AllowedSec: left, Closing: closingFirst(t, c, u, now, left), TimeSec: u.RemainingTimeSec, CreditAg: u.CreditAgorot, Quotas: qs}
+			AllowedSec: left, Closing: closingFirst(t, c, u, now, left), KioskAdmin: u.KioskAdmin, TimeSec: u.RemainingTimeSec, CreditAg: u.CreditAgorot, Quotas: qs}
 		return nil
 	})
 	if err != nil {

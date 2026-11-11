@@ -66,12 +66,13 @@ type Backend interface {
 	RestartService() error          // restart the whole station software (maintenance only)
 	VerifyPassword(pw string) error // the management (exit) password, for the file browser's local settings
 	SetBarPos(x, y int) error       // where the session bar was left
+	AdminExit() error               // the logged-in kiosk admin leaves the kiosk
 }
 
 var errForbidden = errors.New("forbidden")
 
 // shellOnly methods drive the kiosk session; only the installed Shell may call them.
-var shellOnly = map[string]bool{"login": true, "enter": true, "personal": true, "logout": true, "launch": true, "exit_kiosk": true, "reply": true, "relock": true, "restart_service": true, "bar_pos": true}
+var shellOnly = map[string]bool{"login": true, "enter": true, "personal": true, "logout": true, "launch": true, "exit_kiosk": true, "reply": true, "relock": true, "restart_service": true, "bar_pos": true, "admin_exit": true}
 
 // adminOnly methods belong to the local admin tool (T-14).
 var adminOnly = map[string]bool{"change_exit_password": true, "verify_password": true}
@@ -181,6 +182,8 @@ func dispatch(ctx context.Context, b Backend, c ClientInfo, pol Policy, req Requ
 		return nil, b.Reply(p.Text)
 	case "relock":
 		return nil, b.Relock()
+	case "admin_exit":
+		return nil, b.AdminExit()
 	case "bar_pos":
 		return nil, b.SetBarPos(p.X, p.Y)
 	case "restart_service":

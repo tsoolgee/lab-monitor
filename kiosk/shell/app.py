@@ -239,6 +239,8 @@ class Shell:
         st = self.state or {}
         if act == "relock":
             self.relock()
+        elif act == "show_window":
+            self.tray.show_window()
         elif act == "local_admin":
             exe = os.path.join(os.path.dirname(sys.executable), "kiosk-local-admin.exe")
             try:
@@ -329,6 +331,9 @@ class Shell:
                 return
             self.login_btn.config(state="normal")
             if err is None:
+                if isinstance(r, dict) and r.get("kiosk_admin"):
+                    self.confirm("שלום " + (r.get("display_name") or "") + "\nאתם מנהלי קיוסק. מה לעשות?",
+                                 "כניסה רגילה", lambda: None, "יציאה מהקיוסק", self.admin_exit)
                 return  # success: the watcher switches the screen
             if err.code == "already_logged_in":
                 text, offer = texts.concurrent_question(err.detail)
@@ -365,6 +370,8 @@ class Shell:
         tk.Button(row, text="כניסה למחשב", font=(FONT, 15, "bold"), width=14,
                   command=lambda: self.background(lambda: self.client.call("enter"), self.on_result)).pack(side="right", padx=6)
         tk.Button(row, text="יציאה", font=(FONT, 15), width=10, command=self.do_logout).pack(side="right", padx=6)
+        if ((self.state or {}).get("session") or {}).get("kiosk_admin"):
+            tk.Button(row, text="יציאה מהקיוסק", font=(FONT, 15), command=self.admin_exit).pack(side="right", padx=6)
 
         def done(p, err):
             if not info.winfo_exists():
@@ -406,6 +413,9 @@ class Shell:
             w.bind("<B1-Motion>", self._drag_move)
             w.bind("<ButtonRelease-1>", self._drag_end)
         tk.Button(bar, text="יציאה", command=self.do_logout).pack(side="left", padx=4)
+        sess = (self.state or {}).get("session") or {}
+        if sess.get("kiosk_admin"):  # a kiosk admin may open the station (maintenance)
+            tk.Button(bar, text="יציאה מהקיוסק", command=self.admin_exit).pack(side="left", padx=4)
         self.apps_btn = tk.Menubutton(bar, text="תוכנות ▾", relief="raised")
         self.apps_btn.pack(side="left", padx=4)
         menu = tk.Menu(self.apps_btn, tearoff=0)
@@ -443,6 +453,10 @@ class Shell:
             self._dragged = False
             x, y = self.bar_x, self.bar_y
             self.background(lambda: self.client.call("bar_pos", x=x, y=y), lambda _r, _err: None)
+
+    def admin_exit(self) -> None:
+        """A kiosk admin leaves the kiosk: the station opens for maintenance (like F8 + password)."""
+        self.background(lambda: self.client.call("admin_exit"), self.on_result)
 
     def do_logout(self) -> None:
         self.background(lambda: self.client.call("logout"), self.on_result)

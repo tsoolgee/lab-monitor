@@ -176,3 +176,9 @@ def test_start_menu_keys():
     assert startblock.should_block(0x5B, False) and startblock.should_block(0x5C, False)
     assert startblock.should_block(0x1B, True) and not startblock.should_block(0x1B, False)
     assert not startblock.should_block(0x41, True)
+
+
+def test_tray_menu_has_window():
+    from kiosk.shell import tray
+    acts = [a for _l, a in tray.menu_items({})]
+    assert "relock" in acts and "show_window" in acts

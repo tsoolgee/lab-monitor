@@ -63,6 +63,7 @@ type Session struct {
 	AllowedSec  int64  `json:"allowed_sec"` // from the last server tick
 	AllowedAt   int64  `json:"allowed_at"`  // unix time of that tick
 	Closing     bool   `json:"closing,omitempty"` // the end is the closing time (the Shell's warning text)
+	KioskAdmin  bool   `json:"kiosk_admin,omitempty"` // this user may leave the kiosk (from the server's login answer)
 	OfflineFrom int64  `json:"offline_from,omitempty"`
 }
 
@@ -347,6 +348,28 @@ func (s *Station) ExitKiosk(pw string) error {
 	return s.Actions.ExitKiosk()
 }
 
+// ErrNotKioskAdmin: leaving the kiosk without the password needs a logged-in kiosk admin.
+var ErrNotKioskAdmin = errors.New("forbidden")
+
+// AdminExit: a user the server marked as kiosk admin leaves the kiosk (no
+// password: the server already checked who they are). Same as the F8 exit.
+func (s *Station) AdminExit() error {
+	s.mu.Lock()
+	sess := s.p.Session
+	s.mu.Unlock()
+	if sess == nil || !sess.KioskAdmin {
+		return ErrNotKioskAdmin
+	}
+	s.event("security", "warning", map[string]any{"kind": "kiosk_exit", "by_user": sess.UserID, "name": sess.DisplayName})
+	s.mu.Lock()
+	s.p.MaintUntil = s.Now().Unix() + ExitMaintenanceMinutes*60
+	s.saveLocked()
+	s.mu.Unlock()
+	s.endSession("kiosk_exit")
+	s.changed()
+	return s.Actions.ExitKiosk()
+}
+
 // Relock ends a maintenance (F8 exit or from the panel) right away: the kiosk
 // screen comes back and programs that aren't allowed are closed again.
 // Anyone at the station may do it: it only locks.
@@ -444,6 +467,7 @@ type LoginResult struct {
 	Lobby       bool            `json:"lobby"`
 	AllowedSec  int64           `json:"allowed_sec"`
 	Closing     bool            `json:"closing,omitempty"`
+	KioskAdmin  bool            `json:"kiosk_admin,omitempty"`
 	TimeSec     int64           `json:"time_sec"`
 	CreditAg    int64           `json:"credit_agorot"`
 	Quotas      json.RawMessage `json:"quotas,omitempty"`
@@ -476,7 +500,7 @@ func (s *Station) Login(ctx context.Context, nationalID, password string, force 
 	s.mu.Lock()
 	s.message, s.messageLocal = "", false // a new user starts without old messages
 	s.p.Session = &Session{ID: r.SessionID, UserID: r.UserID, DisplayName: r.DisplayName, Lobby: r.Lobby,
-		AllowedSec: r.AllowedSec, AllowedAt: s.Now().Unix(), Closing: r.Closing}
+		AllowedSec: r.AllowedSec, AllowedAt: s.Now().Unix(), Closing: r.Closing, KioskAdmin: r.KioskAdmin}
 	s.saveLocked()
 	s.mu.Unlock()
 	s.changed()

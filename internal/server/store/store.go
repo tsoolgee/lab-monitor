@@ -108,7 +108,7 @@ func (t *Tx) queryRow(q string, args ...any) *sql.Row        { return t.tx.Query
 func (t *Tx) query(q string, args ...any) (*sql.Rows, error) { return t.tx.Query(q, args...) }
 
 // schema version, bumped by future migrations.
-const schemaVersion = 5
+const schemaVersion = 6
 
 func migrate(db *sql.DB) error {
 	var v int
@@ -137,6 +137,12 @@ func migrate(db *sql.DB) error {
 	if v >= 1 && v < 5 {
 		// v5: an admin may turn two-step login off for their own account
 		if _, err := db.Exec(`ALTER TABLE admins ADD COLUMN totp_off INTEGER NOT NULL DEFAULT 0`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return err
+		}
+	}
+	if v >= 1 && v < 6 {
+		// v6: a user may be a kiosk admin (may leave the kiosk at a station)
+		if _, err := db.Exec(`ALTER TABLE users ADD COLUMN kiosk_admin INTEGER NOT NULL DEFAULT 0`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			return err
 		}
 	}
