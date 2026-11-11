@@ -217,6 +217,12 @@ class Shell:
     def title(self, parent, text, size=26):
         return tk.Label(parent, text=text, font=(FONT, size, "bold"), fg=FG, bg=BG)
 
+    def footer(self) -> None:
+        """The station's number and version, small in the corner (always, for support)."""
+        t = texts.station_footer(self.state)
+        if t:
+            tk.Label(self.body, text=t, font=(FONT, 10), fg=SUB, bg=BG).place(relx=0.01, rely=0.99, anchor="sw")
+
     def station_label(self, parent):
         if self.state and self.state.get("show_station_id", True):
             tk.Label(parent, text=f"עמדה {self.state.get('station_id', '')}", font=(FONT, 14), fg=SUB, bg=BG).pack(pady=(0, 20))
@@ -303,6 +309,7 @@ class Shell:
     def show_locked(self) -> None:
         self.fullscreen(True)
         self.clear()
+        self.footer()
         wrap = tk.Frame(self.body, bg=BG)
         wrap.place(relx=0.5, rely=0.45, anchor="center")
         self.title(wrap, "העמדה נעולה").pack(pady=8)
@@ -314,6 +321,7 @@ class Shell:
     def show_login(self) -> None:
         self.fullscreen(True)
         self.clear()
+        self.footer()
         wrap = tk.Frame(self.body, bg=BG)
         wrap.place(relx=0.5, rely=0.45, anchor="center")
         self.login_title = self.title(wrap, texts.login_title(self.state))
@@ -383,6 +391,7 @@ class Shell:
     def show_lobby(self) -> None:
         self.fullscreen(True)
         self.clear()
+        self.footer()
         wrap = tk.Frame(self.body, bg=BG)
         wrap.place(relx=0.5, rely=0.42, anchor="center")
         sess = (self.state or {}).get("session") or {}

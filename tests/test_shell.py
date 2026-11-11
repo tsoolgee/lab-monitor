@@ -222,3 +222,9 @@ def test_chat_history_line():
 def test_id_complete():
     assert texts.id_complete("123456782") and texts.id_complete(" 123456782 ")
     assert not texts.id_complete("12345678") and not texts.id_complete("12345678a") and not texts.id_complete("")
+
+
+def test_station_footer():
+    assert texts.station_footer({"station_id": "PC-01", "version": "0.0.19"}) == "עמדה PC-01 · גרסה 0.0.19"
+    assert texts.station_footer({"station_id": "PC-01"}) == "עמדה PC-01"
+    assert texts.station_footer(None) == ""

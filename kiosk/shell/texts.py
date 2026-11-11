@@ -122,6 +122,17 @@ def self_print_text(sheets: int, r: dict) -> str:
     return f"חויבו {paid:.2f} ₪ על {sheets} דפים.\nיתרה: {left:.2f} ₪"
 
 
+def station_footer(state: dict | None) -> str:
+    """ "עמדה PC-01 · גרסה 0.0.19" for the corner of the screen."""
+    st = state or {}
+    parts = []
+    if st.get("station_id"):
+        parts.append(f"עמדה {st['station_id']}")
+    if st.get("version"):
+        parts.append(f"גרסה {st['version']}")
+    return " · ".join(parts)
+
+
 def id_complete(text: str) -> bool:
     """A full Israeli ID number was typed (9 digits): move on to the password."""
     t = (text or "").strip()

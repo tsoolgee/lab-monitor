@@ -306,6 +306,7 @@ const TARGET = { global: "כל העמדות", station_group: "קבוצת עמד�
 // ---------- overview ----------
 loaders.overview = async () => {
   const [o, cmds, users] = await Promise.all([api("GET", "overview"), api("GET", "commands"), api("GET", "users")]);
+  if (!state.serverVersion) { try { state.serverVersion = (await api("GET", "updates")).server_version; } catch { } }
   state.stations = o.stations; state.sessions = o.sessions || []; state.users = users;
   const userName = id => (users.find(u => u.id === id) || {}).display_name || `#${id}`;
   const sessByStation = {};
@@ -319,6 +320,7 @@ loaders.overview = async () => {
       <input type="checkbox" ${state.selected.has(st.StationID) ? "checked" : ""} aria-label="בחירה">
       <div class="id"><button class="link st-name" data-act title="פעילות העמדה">${esc(st.StationID)}</button></div>
       <div class="meta">${esc(st.DisplayName && st.DisplayName !== st.StationID ? st.DisplayName : "")} ${st.GroupName ? "· " + esc(st.GroupName) : ""}</div>
+      <div class="meta ver">${st.ServiceVersion ? `גרסה <span class="ltr">${esc(st.ServiceVersion)}</span>${state.serverVersion && cmpVer(st.ServiceVersion, state.serverVersion) < 0 ? ' <span class="pill warning">צריכה עדכון</span>' : ""}` : "גרסה לא ידועה"}</div>
       <div><span class="pill ${esc(st.Status)}">${STATUS[st.Status] || esc(st.Status)}</span> <span class="meta" data-hb="${st.LastHeartbeat || 0}">${ago(st.LastHeartbeat)}</span></div>
       <div class="user">${s ? `${userTag(s.UserID, userName(s.UserID))} <span class="meta">${s.State === "lobby" ? "באזור האישי" : fmtDur(s.SecondsUsed)}</span>` : `<span class="meta">פנויה</span>`}</div>
       <div class="st-actions"><button class="link" data-hist>פעילות</button><button class="link" data-shots>צילומים</button><button class="link" data-chat>צ'אט</button>${can("remote_view") && st.connected ? `<button class="link" data-remote>מסך חי</button>` : ""}</div>

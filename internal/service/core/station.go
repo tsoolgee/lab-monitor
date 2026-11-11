@@ -110,6 +110,7 @@ type Snapshot struct {
 	CanLogin     bool     `json:"can_login"`
 	ExitEnabled  bool     `json:"exit_enabled"`
 	ShowID       bool     `json:"show_station_id"`
+	Version      string   `json:"version,omitempty"` // this station's software version (shown on the screen)
 	BarMode      string   `json:"bar_mode,omitempty"`
 	LoginTitle   string   `json:"login_title,omitempty"`
 	BarPos       *BarPos  `json:"bar_pos,omitempty"`
@@ -222,7 +223,7 @@ func (s *Station) StationID() string { return s.cfg.StationID }
 func (s *Station) snapshotLocked() Snapshot {
 	now := s.Now().Unix()
 	sn := Snapshot{StationID: s.cfg.StationID, Mode: ModeOffline, Locked: s.p.Locked, LockMessage: s.p.LockMessage,
-		Maintenance: s.p.MaintUntil > now, Message: s.message, MessageID: s.messageID, MessageLocal: s.messageLocal, ShowID: true}
+		Maintenance: s.p.MaintUntil > now, Message: s.message, MessageID: s.messageID, MessageLocal: s.messageLocal, ShowID: true, Version: s.Version}
 	if s.connected {
 		sn.Mode = ModeOnline
 	}
