@@ -29,7 +29,14 @@ func CompareVersions(a, b string) (cmp int, ok bool) {
 
 func parseVer(v string) ([3]int, bool) {
 	var out [3]int
-	parts := strings.Split(strings.TrimPrefix(strings.TrimSpace(v), "v"), ".")
+	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+	if i := strings.IndexAny(v, "-+"); i > 0 { // 0.0.10-debug = 0.0.10; a CI dev build (0.0.0-dev.5) is not a release
+		if strings.HasPrefix(v[i+1:], "dev") {
+			return [3]int{}, false
+		}
+		v = v[:i]
+	}
+	parts := strings.Split(v, ".")
 	if len(parts) != 3 {
 		return out, false
 	}

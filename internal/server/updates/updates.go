@@ -306,7 +306,12 @@ func (s Store) Versions() []string {
 			}
 		}
 	}
-	sort.Strings(out)
+	sort.Slice(out, func(i, j int) bool { // 0.0.9 before 0.0.10
+		if c, ok := CompareVersions(out[i], out[j]); ok {
+			return c < 0
+		}
+		return out[i] < out[j]
+	})
 	return out
 }
 

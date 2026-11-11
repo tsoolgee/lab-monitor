@@ -112,7 +112,7 @@ func TestVersionsAndAuto(t *testing.T) {
 		a, b string
 		cmp  int
 		ok   bool
-	}{{"0.0.10", "0.0.9", 1, true}, {"1.0.0", "0.9.9", 1, true}, {"0.0.4", "0.0.4", 0, true}, {"v0.0.3", "0.0.4", -1, true}, {"dev", "0.0.4", 0, false}, {"0.0.0-dev.5", "0.0.4", 0, false}} {
+	}{{"0.0.10", "0.0.9", 1, true}, {"1.0.0", "0.9.9", 1, true}, {"0.0.4", "0.0.4", 0, true}, {"v0.0.3", "0.0.4", -1, true}, {"dev", "0.0.4", 0, false}, {"0.0.0-dev.5", "0.0.4", 0, false}, {"0.0.10-debug", "0.0.10", 0, true}, {"0.0.6-debug", "0.0.10", -1, true}} {
 		if cmp, ok := CompareVersions(c.a, c.b); cmp != c.cmp || ok != c.ok {
 			t.Errorf("%s vs %s: %d %v", c.a, c.b, cmp, ok)
 		}

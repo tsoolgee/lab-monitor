@@ -1025,21 +1025,36 @@ loaders.updates = async () => {
   srv += `<br><span class="muted small">עדכון אוטומטי: ${u.auto_update ? "פעיל" : "כבוי (מתג \"עדכון אוטומטי\" בהגדרות)"}</span>`;
   $("#upd-server").innerHTML = srv;
   $("#upd-token-state").textContent = u.token_set ? "✔ טוקן שמור" : "אין טוקן";
+  state.updDownloaded = u.downloaded || []; state.updServer = u.server_version;
+  const rel = v => { const c = cmpVer(v, u.server_version); return c === 0 ? "current" : c > 0 ? "newer" : c < 0 ? "older" : ""; };
   $("#upd-downloaded").innerHTML = table([["גרסה", v => `<b class="ltr">${esc(v)}</b>`],
-    ["", v => (can("power") ? `<button class="link" data-deploy="${esc(v)}">עדכון כל העמדות</button>` : "") +
-      (can("settings") ? `<button class="link" data-srvupd="${esc(v)}">עדכון השרת</button>` : "")]], (u.downloaded || []).slice().reverse(), "עוד לא הורדו גרסאות");
+    ["שרת", v => ({ current: '<span class="pill success">רצה עכשיו בשרת</span>', newer: '<span class="pill warning">חדשה יותר מהשרת</span>', older: '<span class="muted small">ישנה יותר</span>' })[rel(v)] || ""],
+    ["", v => (can("settings") && rel(v) !== "current" ? `<button class="${rel(v) === "newer" ? "primary" : "link"}" data-srvupd="${esc(v)}">התקנה על השרת</button> ` : "") +
+      (can("power") ? `<button class="link" data-deploy="${esc(v)}">עדכון כל העמדות</button>` : "")]], (u.downloaded || []).slice().reverse(), "עוד לא הורדו גרסאות");
   $("#upd-stations").innerHTML = table([["עמדה", x => esc(x.station_id)], ["גרסה", x => `<span class="ltr">${esc(x.version || "—")}</span>`], ["מצב", x => STATUS[x.status] || esc(x.status)]], u.stations, "אין עמדות");
   $$("[data-deploy]").forEach(b => b.onclick = () => dialog(`עדכון העמדות לגרסה ${b.dataset.deploy}`,
     [{ html: "<p>כל עמדה תוריד את הקבצים מהשרת, תבדוק אותם ותתעדכן.</p>" },
      { name: "now", label: "מיד (מפעיל מחדש גם עמדות שיש עליהן משתמש)", type: "checkbox", value: false },
      { html: `<p class="muted small">בלי "מיד": כל עמדה מתעדכנת כשהיא עולה מחדש, בלי לנתק אף אחד.</p>` }],
     async v => { const r = await api("POST", "updates/deploy", { version: b.dataset.deploy, now: v.now }); toast(`נשלח ל-${r.sent} עמדות`); }, "עדכון"));
-  $$("[data-srvupd]").forEach(b => b.onclick = () => dialog(`עדכון השרת לגרסה ${b.dataset.srvupd}`,
-    [{ html: "<p>השרת יופעל מחדש. הלוח יתנתק לכמה שניות.</p>" }],
-    async () => { await api("POST", "updates/server", { version: b.dataset.srvupd }); toast("השרת מתעדכן ועולה מחדש…"); setTimeout(() => location.reload(), 8000); }, "עדכון"));
+  bindServerUpdate();
   bindDownloadButtons();
   pollUpdProgress();
 };
+// "0.0.10" vs "0.0.9" by numbers (a "-debug" suffix is ignored); null = not comparable
+function cmpVer(a, b) {
+  const p = v => { v = String(v || "").trim(); if (/-dev/.test(v)) return null; const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(v); return m ? m.slice(1).map(Number) : null; };
+  const x = p(a), y = p(b);
+  if (!x || !y) return null;
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
+  return 0;
+}
+function bindServerUpdate() {
+  $$("[data-srvupd]").forEach(b => b.onclick = () => dialog(`עדכון השרת לגרסה ${b.dataset.srvupd}`,
+    [{ html: "<p>השרת מתקין את הגרסה שכבר הורדה ועולה מחדש. הלוח יתנתק לכמה שניות, והעמדות מתחברות מחדש לבד.</p>" }],
+    async () => { await api("POST", "updates/server", { version: b.dataset.srvupd }); toast("השרת מתעדכן ועולה מחדש…"); setTimeout(() => location.reload(), 10000); }, "עדכון"));
+  bindDownloadButtons();
+}
 function bindDownloadButtons() {
   $$("[data-dlinstall]").forEach(b => b.onclick = () => dialog(`עדכון השרת לגרסה ${b.dataset.dlinstall}`,
     [{ html: "<p>השרת יוריד את הגרסה, יבדוק אותה ויתקין אותה על עצמו. בסוף הוא עולה מחדש והלוח מתנתק לכמה שניות. העמדות מתחברות מחדש לבד.</p>" }],
@@ -1091,8 +1106,13 @@ $("#upd-token-form").onsubmit = ev => {
 };
 $("#btn-upd-check").onclick = () => run(async () => {
   const rels = await api("POST", "updates/check");
+  const have = new Set(state.updDownloaded || []);
   $("#upd-releases").innerHTML = table([["גרסה", r => `<b class="ltr">${esc(r.version)}</b>`], ["פורסמה", r => esc((r.published || "").slice(0, 10))],
-    ["", r => `<button class="link" data-dl="${esc(r.version)}">הורדה לשרת</button>`]], rels, "אין גרסאות");
+    ["מצב", r => cmpVer(r.version, state.updServer) === 0 ? '<span class="pill success">רצה עכשיו בשרת</span>' : have.has(r.version) ? '<span class="pill">✔ כבר הורדה לשרת</span>' : ""],
+    ["", r => cmpVer(r.version, state.updServer) === 0 ? "" :
+      have.has(r.version) ? (cmpVer(r.version, state.updServer) > 0 ? `<button class="primary" data-srvupd="${esc(r.version)}">התקנה על השרת</button>` : "")
+        : `<button class="link" data-dl="${esc(r.version)}">הורדה לשרת</button>` + (cmpVer(r.version, state.updServer) > 0 && r.has_server ? ` <button class="link" data-dlinstall="${esc(r.version)}">הורדה והתקנה</button>` : "")]], rels, "אין גרסאות");
+  bindServerUpdate();
   bindDownloadButtons();
   loaders.updates(); // the version line shows what was found
   pollUpdProgress(); // a download already running: its buttons stay disabled
