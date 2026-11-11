@@ -42,6 +42,10 @@ jobs:
           New-Item -ItemType Directory -Force installer/dist | Out-Null
           go build -trimpath -ldflags "-s -w -X lab-monitor/internal/server/app.Version=$env:VERSION" -o installer/dist/kiosk-server.exe ./cmd/kiosk-server
           go build -trimpath -ldflags "-s -w -X main.Version=$env:VERSION" -o installer/dist/kiosk-service.exe ./cmd/kiosk-service
+          # 64-bit Windows gets a 64-bit service (Setup and the update pick it)
+          $env:GOARCH = "amd64"
+          go build -trimpath -ldflags "-s -w -X main.Version=$env:VERSION" -o installer/dist/kiosk-service-x64.exe ./cmd/kiosk-service
+          $env:GOARCH = "386"
           go build -trimpath -ldflags "-s -w" -o installer/dist/kiosk-import.exe ./cmd/kiosk-import
       - name: Build Shell + local admin (PyInstaller)
         shell: pwsh
@@ -71,7 +75,7 @@ jobs:
           # station update package for the local server: exes + manifest with SHA-256 of each
           New-Item -ItemType Directory -Force upd | Out-Null
           $files = @{}
-          foreach ($n in "kiosk-service.exe", "kiosk-shell.exe", "kiosk-local-admin.exe") {
+          foreach ($n in "kiosk-service.exe", "kiosk-service-x64.exe", "kiosk-shell.exe", "kiosk-local-admin.exe", "KosherExplorer.exe") {
             Copy-Item "dist/$n" "upd/$n"
             $files[$n] = (Get-FileHash "upd/$n" -Algorithm SHA256).Hash.ToLower()
           }

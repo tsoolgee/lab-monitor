@@ -112,9 +112,7 @@ async function editGroup(g) {
 
 // ---------- user: extra fields + temporary programs ----------
 function userExtraFields(u = {}) {
-  return [{ html: `<div class="row2">` },
-    { name: "debt", label: "מינוס מרבי (₪)", type: "number", min: 0, step: "0.01", value: agIn(u.max_debt_agorot), placeholder: "כמו הקבוצה / כולם", hint: "ריק = כמו הקבוצה או ברירת המחדל" },
-    { html: `</div>` }, { html: hoursHtml("uh", u.hours_json, "כמו הקבוצה / השעות הכלליות") }];
+  return [{ html: hoursHtml("uh", u.hours_json, "כמו הקבוצה / השעות הכלליות") }];
 }
 async function tempAppsHtml(userId) {
   if (!userId) return "";

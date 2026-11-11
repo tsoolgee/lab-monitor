@@ -76,16 +76,21 @@ class Shell:
     def _pump(self) -> None:
         try:
             while True:
-                kind, data = self.events.get_nowait()
-                if kind == "state":
-                    self.apply(data)
-                elif kind == "f8":
-                    self.ask_exit()
-                elif kind == "call":
-                    data()
-        except queue.Empty:
-            pass
-        self.root.after(100, self._pump)
+                try:
+                    kind, data = self.events.get_nowait()
+                except queue.Empty:
+                    break
+                try:
+                    if kind == "state":
+                        self.apply(data)
+                    elif kind == "f8":
+                        self.ask_exit()
+                    elif kind == "call":
+                        data()
+                except Exception:  # one failing handler must never freeze the kiosk screen
+                    pass
+        finally:
+            self.root.after(100, self._pump)
 
     def background(self, fn, done) -> None:
         """Run a blocking service call off the UI thread; done(result, error_code) on the UI thread."""
@@ -94,7 +99,8 @@ class Shell:
                 r, err = fn(), None
             except ServiceError as e:
                 r, err = None, e
-            if err is not None and getattr(done, "__code__", None) and done.__code__.co_argcount < 3 and not getattr(done, "wants_detail", False):
+            # callbacks get the error code, unless they asked for the whole error (login: detail)
+            if err is not None and not getattr(done, "wants_detail", False):
                 code = err.code
                 self.events.put(("call", lambda: done(r, code)))
             else:
@@ -137,6 +143,8 @@ class Shell:
         self.remote_shown = remote
         screen = texts.screen_for(state)
         if screen != self.screen:
+            if self.screen in ("bar", "lobby") and screen not in ("bar", "lobby"):
+                self.chat_close()  # the session ended: the next user must not see this conversation
             self.desktop.reset()
             if screen != "hidden":
                 self.tray.hide()
@@ -155,7 +163,7 @@ class Shell:
                 self.desktop.ensure()
             # File Explorer windows: closed unless File Explorer is an allowed program
             # (after F8 / maintenance everything is allowed)
-            if self.screen != "hidden" and not st.get("file_explorer"):
+            if self.screen != "hidden" and not (self.screen == "bar" and st.get("file_explorer")):
                 self.desktop.close_folders()
         except Exception:  # never let the desktop helper stop the Shell
             pass
@@ -247,7 +255,7 @@ class Shell:
         wrap.place(relx=0.5, rely=0.45, anchor="center")
         self.title(wrap, "העמדה נעולה").pack(pady=8)
         self.station_label(wrap)
-        msg = (self.state or {}).get("message") or "פנו לאחראי"
+        msg = (self.state or {}).get("lock_message") or "פנו לאחראי"
         tk.Label(wrap, text=msg, font=(FONT, 15), fg=SUB, bg=BG, wraplength=700).pack()
 
     def show_login(self) -> None:

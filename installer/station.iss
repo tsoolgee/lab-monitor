@@ -27,7 +27,9 @@ AlwaysRestart=yes
 Name: "he"; MessagesFile: "compiler:Languages\Hebrew.isl"
 
 [Files]
-Source: "dist\kiosk-service.exe"; DestDir: "{app}"; Flags: ignoreversion
+; the service matches Windows: a 32-bit service on 64-bit Windows sees a redirected registry and System32
+Source: "dist\kiosk-service-x64.exe"; DestDir: "{app}"; DestName: "kiosk-service.exe"; Flags: ignoreversion; Check: IsWin64
+Source: "dist\kiosk-service.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: not IsWin64
 Source: "dist\kiosk-shell.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dist\kiosk-local-admin.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "station-setup.ps1"; DestDir: "{app}"; Flags: ignoreversion
@@ -45,6 +47,27 @@ var
 
 function SetEnvironmentVariable(lpName, lpValue: string): Boolean;
   external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+
+// The installer is 32-bit: on 64-bit Windows "powershell.exe" would be the
+// 32-bit one (no New-LocalUser, no bcdedit, a redirected registry).
+function PowerShellExe: string;
+begin
+  if IsWin64 then Result := ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe')
+  else Result := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+end;
+
+// 45: a reinstall over a running station: stop the service and the kiosk
+// screen before the files are replaced
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var rc: Integer;
+begin
+  Result := '';
+  Exec('sc.exe', 'stop KioskService', '', SW_HIDE, ewWaitUntilTerminated, rc);
+  Sleep(3000);
+  Exec('taskkill.exe', '/F /IM kiosk-shell.exe', '', SW_HIDE, ewWaitUntilTerminated, rc);
+  Exec('taskkill.exe', '/F /IM KosherExplorer.exe', '', SW_HIDE, ewWaitUntilTerminated, rc);
+  Sleep(1000);
+end;
 
 // kiosk-station.json (admin panel -> רישום עמדות -> קובץ הגדרות להתקנה) next to
 // this Setup: then only the station number and the local exit password are asked.
@@ -125,7 +148,7 @@ begin
       ' -Token "' + Trim(ServerPage.Values[2]) + '"' +
       ' -CaFingerprint "' + Trim(ServerPage.Values[3]) + '"' +
       ' -KioskUser "' + Trim(ServerPage.Values[4]) + '"';
-  if not Exec('powershell.exe', params, '', SW_HIDE, ewWaitUntilTerminated, rc) or (rc <> 0) then
+  if not Exec(PowerShellExe, params, '', SW_HIDE, ewWaitUntilTerminated, rc) or (rc <> 0) then
     MsgBox('ההגדרה נכשלה. הפרטים בקובץ kiosk-station-setup.log שבתיקיית TEMP.' + #13#10 +
       'סיבות נפוצות: השרת לא זמין, מפתח ההתקנה פג או נוצל, או שה-IP כבר תפוס.', mbError, MB_OK)
   else if LoadStringFromFile(ExpandConstant('{%TEMP}\kiosk-station-result.txt'), summary) then
@@ -147,5 +170,5 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var rc: Integer;
 begin
   if CurUninstallStep = usUninstall then
-    Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\station-uninstall.ps1') + '"', '', SW_HIDE, ewWaitUntilTerminated, rc);
+    Exec(PowerShellExe, '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\station-uninstall.ps1') + '"', '', SW_HIDE, ewWaitUntilTerminated, rc);
 end;

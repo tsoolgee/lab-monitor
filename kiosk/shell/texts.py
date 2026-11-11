@@ -36,7 +36,8 @@ END_REASONS = {
 }
 
 
-def error_text(code: str) -> str:
+def error_text(code) -> str:
+    code = str(getattr(code, "code", code))  # a ServiceError or its code
     return ERRORS.get(code, "שגיאה (" + code + ")")
 
 

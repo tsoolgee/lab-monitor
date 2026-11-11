@@ -153,3 +153,10 @@ def test_tray_menu_items():
     assert "panel_public" not in acts and "restart_shell" in acts and "restart_all" in acts
     acts = [a for _, a in menu_items({"panel_local": "x", "panel_public": "https://admin.example"})]
     assert "panel_public" in acts
+
+
+def test_error_text_accepts_error_objects():
+    from kiosk.shell.client import ServiceError
+    assert texts.error_text("no_time") == texts.ERRORS["no_time"]
+    assert texts.error_text(ServiceError("no_time")) == texts.ERRORS["no_time"]
+    assert "weird" in texts.error_text("weird")

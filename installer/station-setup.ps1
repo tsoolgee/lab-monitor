@@ -29,7 +29,9 @@ Remove-Item $result -ErrorAction SilentlyContinue
 function Log($m) { Add-Content -Path $log -Value ("{0}  {1}" -f (Get-Date -Format s), $m) }
 function Run($what, [scriptblock]$b) {
   Log $what
-  $out = & $b 2>&1
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"   # a warning on stderr is not a failure; the exit code is
+  try { $out = & $b 2>&1 } finally { $ErrorActionPreference = $prev }
   if ($out) { Log ($out | Out-String) }
   if ($LASTEXITCODE -ne 0) { throw "$what failed (exit $LASTEXITCODE): $out" }
   return $out

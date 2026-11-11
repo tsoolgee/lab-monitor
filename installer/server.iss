@@ -40,6 +40,15 @@ var AdminPage: TInputQueryWizardPage;
 function SetEnvironmentVariable(lpName, lpValue: string): Boolean;
   external 'SetEnvironmentVariableW@kernel32.dll stdcall';
 
+// a reinstall over a running server: stop it before kiosk-server.exe is replaced
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var rc: Integer;
+begin
+  Result := '';
+  Exec('sc.exe', 'stop KioskServer', '', SW_HIDE, ewWaitUntilTerminated, rc);
+  Sleep(3000);
+end;
+
 procedure InitializeWizard;
 begin
   AdminPage := CreateInputQueryPage(wpWelcome, 'מנהל ראשון',
