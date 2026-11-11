@@ -96,3 +96,6 @@ dialog.chat .msg.user { align-self: flex-end; }
 dialog.chat .msg .who { font-size: 11px; color: var(--muted); }
 dialog.chat .chat-send { display: flex; gap: 6px; }
 dialog.chat .chat-send input { flex: 1; }
+fieldset.hours .hgrid { border-collapse: collapse; margin: 6px 0; }
+fieldset.hours .hgrid td, fieldset.hours .hgrid th { padding: 2px 6px; text-align: right; font-weight: normal; }
+fieldset.hours .hgrid input[type=time] { width: 7.5em; }

@@ -481,6 +481,7 @@ function renderUsers() {
   const quota = u => [["יומי", u.quota_daily_sec], ["שבועי", u.quota_weekly_sec], ["חודשי", u.quota_monthly_sec], ["כולל", u.quota_total_sec]]
     .filter(x => x[1] != null).map(x => `${x[0]} ${fmtDur(x[1])}`).join(", ");
   $("#user-table").innerHTML = table([
+    [`<input type="checkbox" id="usel-all" title="בחירת כולם">`, u => `<input type="checkbox" data-usel="${u.id}" ${state.userSel && state.userSel.has(u.id) ? "checked" : ""}>`],
     ["שם", u => esc(u.display_name) + (u.active ? "" : ' <span class="pill">לא פעיל</span>') + (u.locked ? ' <span class="pill critical">נעול</span>' : "")],
     ["ת.ז.", u => `<span class="ltr">${esc(u.national_id)}</span>`], ["קבוצה", u => esc(gname(u.role_group_id))],
     ["זמן", u => fmtDur(u.time_sec)], ["קרדיט", u => fmtMoney(u.credit_agorot)], ["מכסות", u => esc(quota(u))],
@@ -494,6 +495,8 @@ function renderUsers() {
   $$("[data-pw]").forEach(b => b.onclick = () => dialog("סיסמה חדשה למשתמש", [{ name: "password", label: "סיסמה (4 תווים לפחות)", required: true }],
     v => api("POST", `users/${b.dataset.pw}/password`, { password: v.password }).then(() => toast("הסיסמה עודכנה"))));
   $$("[data-hist]").forEach(b => b.onclick = () => history_(+b.dataset.hist));
+  if (typeof bindUserSelection === "function") bindUserSelection();
+  if (typeof renderGroups === "function") renderGroups();
 }
 $("#user-search").oninput = renderUsers;
 
@@ -505,20 +508,15 @@ function userFields(u = {}) {
     ...(u.id ? [] : [{ name: "national_id", label: "ת.ז. (שם הכניסה)", required: true, ltr: true }, { name: "password", label: "סיסמה", required: true }]),
     { name: "role_group_id", label: "קבוצה", type: "select", value: u.role_group_id ?? "", options: [["", "(ללא)"], ...state.groups.map(g => [g.ID, g.Name])] },
     { name: "max_concurrent", label: "מספר עמדות במקביל", type: "number", min: 1, value: u.max_concurrent || 1 },
-    { html: `<div class="row2">` },
-    { name: "qd", label: "מכסה יומית (דקות)", type: "number", min: 0, value: toMin(u.quota_daily_sec), placeholder: "ללא" },
-    { name: "qw", label: "מכסה שבועית (דקות)", type: "number", min: 0, value: toMin(u.quota_weekly_sec), placeholder: "ללא" },
-    { name: "qm", label: "מכסה חודשית (דקות)", type: "number", min: 0, value: toMin(u.quota_monthly_sec), placeholder: "ללא" },
-    { name: "qt", label: "מכסה כוללת (דקות)", type: "number", min: 0, value: toMin(u.quota_total_sec), placeholder: "ללא" },
-    { html: `</div>` },
-    { name: "lm", label: "זמן מרבי באזור האישי (דקות)", type: "number", min: 0, value: toMin(u.lobby_max_sec), placeholder: "לפי ההגדרה הכללית", hint: "ריק = לפי ההגדרה הכללית · 0 = ללא הגבלה למשתמש הזה" },
+    ...limitFields(u, "כמו הקבוצה / ברירת המחדל"),
+    ...userExtraFields(u),
     { name: "active", label: "פעיל", type: "checkbox", value: u.id ? u.active : true },
   ];
 }
 function userBody(v) {
   return { display_name: v.display_name, national_id: v.national_id, password: v.password,
     role_group_id: v.role_group_id === "" ? null : +v.role_group_id, max_concurrent: +v.max_concurrent || 1, active: v.active,
-    quota_daily_sec: minOrNull(v.qd), quota_weekly_sec: minOrNull(v.qw), quota_monthly_sec: minOrNull(v.qm), quota_total_sec: minOrNull(v.qt), lobby_max_sec: minOrNull(v.lm) };
+    ...limitBody(v), hours_json: hoursRead("uh", v) };
 }
 $("#btn-add-user").onclick = async () => {
   const ac = await appChoices(0);
@@ -550,13 +548,15 @@ async function siteChoices(userId) {
 async function editUser(u) {
   const ac = await appChoices(u.id);
   const sc = await siteChoices(u.id);
-  dialog(`עריכה — ${u.display_name}`, [...userFields(u), { html: ac.html }, { html: sc.html }], async v => {
+  const temp = await tempAppsHtml(u.id);
+  dialog(`עריכה — ${u.display_name}`, [...userFields(u), { html: ac.html }, { html: temp }, { html: sc.html }], async v => {
     const b = userBody(v); delete b.national_id; delete b.password;
     await api("PUT", `users/${u.id}`, b);
     if (can("users")) await api("PUT", `users/${u.id}/apps`, { app_ids: ac.ids(v) });
     if (can("users")) await api("PUT", `users/${u.id}/sites`, { site_ids: sc.ids(v) });
     toast("נשמר"); loaders.users();
   });
+  bindRevoke(u.id);
 }
 function topup(id) {
   const u = state.users.find(x => x.id === id);
@@ -734,6 +734,7 @@ loaders.settings = async () => {
     <label class="switch"><input type="checkbox" data-feat="${k}" ${s.features[k] ? "checked" : ""} ${editable ? "" : "disabled"}><span></span></label></div>`).join("");
   $$("[data-feat]").forEach(i => i.onchange = () => run(() => api("PUT", "settings", { features: { [i.dataset.feat]: i.checked } }), "נשמר").catch(() => { i.checked = !i.checked; }));
   const days = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
+  if (typeof renderDefaults === "function") renderDefaults(s);
   $("#setting-list").innerHTML = Object.keys(SETTING).filter(k => k in s.settings).map(k => {
     let input;
     if (k === "concurrent_policy") input = `<select data-set="${k}">${[["ask", "לשאול את המשתמש אם לנתק את העמדה האחרת"], ["reject", "לדחות את הכניסה השנייה"], ["takeover", "לנתק את העמדה האחרת בלי לשאול"]].map(o => `<option value="${o[0]}" ${s.settings[k] === o[0] ? "selected" : ""}>${o[1]}</option>`).join("")}</select>`;

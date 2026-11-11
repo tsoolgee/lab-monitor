@@ -35,6 +35,9 @@ func (t *Tx) AddProxyLog(stationID string, userID int64, dest, decision string, 
 // PruneOld deletes log rows older than the retention settings (logs only;
 // the ledger and the audit log are never pruned).
 func (t *Tx) PruneOld() error {
+	if err := t.PruneExpiredGrants(); err != nil {
+		return err
+	}
 	days, err := t.SettingInt(SetRetainLogsDays)
 	if err != nil {
 		return err

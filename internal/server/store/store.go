@@ -108,7 +108,7 @@ func (t *Tx) queryRow(q string, args ...any) *sql.Row        { return t.tx.Query
 func (t *Tx) query(q string, args ...any) (*sql.Rows, error) { return t.tx.Query(q, args...) }
 
 // schema version, bumped by future migrations.
-const schemaVersion = 3
+const schemaVersion = 4
 
 func migrate(db *sql.DB) error {
 	var v int
@@ -129,8 +129,67 @@ func migrate(db *sql.DB) error {
 			return fmt.Errorf("v3 app kinds: %w", err)
 		}
 	}
+	if v >= 1 && v < 4 {
+		if err := migrateV4(db); err != nil {
+			return fmt.Errorf("v4 limits: %w", err)
+		}
+	}
 	_, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion))
 	return err
+}
+
+// migrateV4: limits by group (quotas, debt, personal area, opening hours), a
+// debt limit and opening hours per user, and credit may go below 0 (down to
+// the allowed debt). The CHECK on credit can only go with a table rebuild;
+// ids are kept so sessions, ledger and grants stay valid.
+func migrateV4(db *sql.DB) error {
+	for _, col := range []string{"quota_daily_sec INTEGER", "quota_weekly_sec INTEGER", "quota_monthly_sec INTEGER",
+		"quota_total_sec INTEGER", "max_debt_agorot INTEGER", "lobby_max_sec INTEGER", "hours_json TEXT"} {
+		if _, err := db.Exec(`ALTER TABLE role_groups ADD COLUMN ` + col); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return err
+		}
+	}
+	if _, err := db.Exec(`ALTER TABLE user_apps ADD COLUMN expires_at INTEGER`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return err
+	}
+	var has int
+	db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('users') WHERE name='max_debt_agorot'`).Scan(&has)
+	if has > 0 {
+		return nil
+	}
+	if _, err := db.Exec(`PRAGMA foreign_keys=OFF`); err != nil {
+		return err
+	}
+	defer db.Exec(`PRAGMA foreign_keys=ON`)
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	cols := `id, national_id, display_name, password_hash, role_group_id, remaining_time_sec, credit_agorot, is_active,
+		valid_from, valid_until, max_concurrent_sessions, quota_daily_sec, quota_weekly_sec, quota_monthly_sec,
+		quota_total_sec, lobby_max_sec, failed_logins, locked_until, created_at, updated_at`
+	for _, q := range []string{
+		`CREATE TABLE users_v4 (
+		  id INTEGER PRIMARY KEY, national_id TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL,
+		  password_hash TEXT NOT NULL, role_group_id INTEGER REFERENCES role_groups(id),
+		  remaining_time_sec INTEGER NOT NULL DEFAULT 0, credit_agorot INTEGER NOT NULL DEFAULT 0,
+		  is_active INTEGER NOT NULL DEFAULT 1, valid_from INTEGER, valid_until INTEGER,
+		  max_concurrent_sessions INTEGER NOT NULL DEFAULT 1, quota_daily_sec INTEGER, quota_weekly_sec INTEGER,
+		  quota_monthly_sec INTEGER, quota_total_sec INTEGER, lobby_max_sec INTEGER,
+		  max_debt_agorot INTEGER, hours_json TEXT,
+		  failed_logins INTEGER NOT NULL DEFAULT 0, locked_until INTEGER,
+		  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+		  CHECK (remaining_time_sec >= 0))`,
+		`INSERT INTO users_v4 (` + cols + `) SELECT ` + cols + ` FROM users`,
+		`DROP TABLE users`,
+		`ALTER TABLE users_v4 RENAME TO users`,
+	} {
+		if _, err := tx.Exec(q); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // migrateAppKinds (v3): app_catalog gets a kind (app / system) and the unique
@@ -168,6 +227,13 @@ func migrateAppKinds(db *sql.DB) error {
 		}
 	}
 	return tx.Commit()
+}
+
+func nullStrP(p *string) any {
+	if p == nil {
+		return nil
+	}
+	return *p
 }
 
 func nullInt(p *int64) any {

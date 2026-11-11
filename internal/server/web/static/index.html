@@ -6,6 +6,7 @@
 <title>ניהול חדר מחשבים</title>
 <link rel="stylesheet" href="app.css">
 <script src="app.js" defer></script>
+<script src="limits.js" defer></script>
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -80,9 +81,13 @@
         <input id="user-search" type="search" placeholder="חיפוש לפי שם או ת.ז.">
         <span class="spacer"></span>
         <button id="btn-add-user" class="primary" data-perm="users">משתמש חדש</button>
+        <button id="btn-grant" data-perm="users" disabled>הוספת תוכנות לנבחרים</button>
         <button id="btn-add-group" data-perm="policy">קבוצה חדשה</button>
       </div>
       <div id="user-table"></div>
+      <h3>קבוצות</h3>
+      <p class="muted small">לקבוצה אפשר לתת מכסות, מינוס, שעות פתיחה, תוכנות ואתרים משלה. משתמש בקבוצה מקבל אותם, אלא אם הוגדר לו אחרת אישית.</p>
+      <div id="group-table"></div>
     </section>
 
     <section id="tab-stations" class="tabpane hidden">
@@ -122,6 +127,13 @@
         <div class="card">
           <h3>מתגים</h3>
           <div id="feature-list"></div>
+        </div>
+        <div class="card">
+          <h3>ברירות מחדל לכולם</h3>
+          <div id="defaults-form"></div>
+          <h4>שעות פתיחה כלליות</h4>
+          <div id="hours-form"></div>
+          <button id="btn-save-defaults" class="primary" data-perm="settings">שמירה</button>
         </div>
         <div class="card">
           <h3>הגדרות</h3>

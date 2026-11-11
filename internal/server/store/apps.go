@@ -141,13 +141,16 @@ func (t *Tx) DeleteApp(id int64) error {
 	if _, err := t.exec(`DELETE FROM user_apps WHERE app_id=?`, id); err != nil {
 		return err
 	}
+	if _, err := t.exec(`DELETE FROM group_apps WHERE app_id=?`, id); err != nil {
+		return err
+	}
 	res, err := t.exec(`DELETE FROM app_catalog WHERE id=?`, id)
 	return mustAffect(res, err)
 }
 
 // UserAppIDs returns the apps opened for one user (besides the for-all ones).
 func (t *Tx) UserAppIDs(userID int64) ([]int64, error) {
-	rows, err := t.query(`SELECT app_id FROM user_apps WHERE user_id=? ORDER BY app_id`, userID)
+	rows, err := t.query(`SELECT app_id FROM user_apps WHERE user_id=? AND expires_at IS NULL ORDER BY app_id`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -166,18 +169,24 @@ func (t *Tx) SetUserApps(userID int64, appIDs []int64) error {
 	if _, err := t.UserByID(userID); err != nil {
 		return err
 	}
-	if _, err := t.exec(`DELETE FROM user_apps WHERE user_id=?`, userID); err != nil {
+	// permanent grants only: temporary ones are managed on their own
+	if _, err := t.exec(`DELETE FROM user_apps WHERE user_id=? AND expires_at IS NULL`, userID); err != nil {
 		return err
 	}
 	for _, id := range appIDs {
-		if _, err := t.exec(`INSERT OR IGNORE INTO user_apps (user_id, app_id) SELECT ?, id FROM app_catalog WHERE id=?`, userID, id); err != nil {
+		if _, err := t.exec(`INSERT INTO user_apps (user_id, app_id) SELECT ?, id FROM app_catalog WHERE id=?
+			ON CONFLICT(user_id, app_id) DO UPDATE SET expires_at=NULL`, userID, id); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// AppsForUser: the for-all apps plus the user's own (userID 0 = for-all only).
+// AppsForUser: the for-all apps, the user's own (temporary ones until they end)
+// and the ones opened for the user's group (userID 0 = for-all only).
 func (t *Tx) AppsForUser(userID int64) ([]CatalogApp, error) {
-	return t.apps(`WHERE for_all=1 OR id IN (SELECT app_id FROM user_apps WHERE user_id=?) ORDER BY name`, userID)
+	return t.apps(`WHERE for_all=1
+		OR id IN (SELECT app_id FROM user_apps WHERE user_id=? AND (expires_at IS NULL OR expires_at > ?))
+		OR id IN (SELECT app_id FROM group_apps WHERE group_id=(SELECT role_group_id FROM users WHERE id=?))
+		ORDER BY name`, userID, t.now, userID)
 }

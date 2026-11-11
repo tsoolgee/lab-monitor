@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"lab-monitor/internal/protocol"
 	"sort"
 	"strconv"
 )
@@ -70,10 +71,19 @@ const (
 	SetSMTPFrom             = "smtp_from"
 	SetAlertWebhook         = "alert_webhook" // POST {"subject","text"} — e.g. to a worker that rings a phone line
 	SetDiskLowMB            = "disk_low_mb"
-	SetBackupOffsiteDir     = "backup_offsite_dir"  // e.g. a Google Drive for Desktop folder; "" = off. Copies are encrypted
-	SetLobbyMaxSec          = "lobby_max_sec"       // personal-area limit for everyone (0 = none); users may override
-	SetConcurrentPolicy     = "concurrent_policy"   // ask | reject | takeover: login while already logged in elsewhere (FR-ACC3)
-	SetPolicyValiditySec    = "policy_validity_sec" // valid_until of signed policies
+	SetBackupOffsiteDir     = "backup_offsite_dir" // e.g. a Google Drive for Desktop folder; "" = off. Copies are encrypted
+	SetLobbyMaxSec          = "lobby_max_sec"      // personal-area limit for everyone (0 = none); users may override
+	// defaults for everyone; groups and users may override (0 = none)
+	SetDefaultQuotaDaily    = "default_quota_daily_sec"
+	SetDefaultQuotaWeekly   = "default_quota_weekly_sec"
+	SetDefaultQuotaMonthly  = "default_quota_monthly_sec"
+	SetDefaultQuotaTotal    = "default_quota_total_sec"
+	SetMaxDebtAgorot        = "max_debt_agorot"         // how far below 0 the credit may go (0 = never)
+	SetOpenHours            = "open_hours"              // "" = any time, else JSON windows (protocol.ParseHours)
+	SetPrintPageAgorot      = "print_page_agorot"       // price of a printed page (0 = printing is free)
+	SetPrintColorPageAgorot = "print_color_page_agorot" // price of a color page (0 = like black & white)
+	SetConcurrentPolicy     = "concurrent_policy"       // ask | reject | takeover: login while already logged in elsewhere (FR-ACC3)
+	SetPolicyValiditySec    = "policy_validity_sec"     // valid_until of signed policies
 	SetUserMaxFails         = "user_max_fails"
 	SetUserLockSec          = "user_lock_sec"
 	SetScreenshotEverySec   = "screenshot_every_sec"
@@ -90,6 +100,14 @@ var DefaultSettings = map[string]string{
 	SetOfflineAfterSec:      "30",
 	SetSessionGraceSec:      "0",
 	SetLobbyMaxSec:          "0",
+	SetDefaultQuotaDaily:    "0",
+	SetDefaultQuotaWeekly:   "0",
+	SetDefaultQuotaMonthly:  "0",
+	SetDefaultQuotaTotal:    "0",
+	SetMaxDebtAgorot:        "0",
+	SetOpenHours:            "",
+	SetPrintPageAgorot:      "0",
+	SetPrintColorPageAgorot: "0",
 	SetBackupDir:            "",
 	SetBackupHour:           "3",
 	SetBackupKeepDays:       "14",
@@ -213,6 +231,11 @@ func (t *Tx) SetSetting(key, val string) error {
 	def, ok := DefaultSettings[key]
 	if !ok {
 		return fmt.Errorf("%w: %q", ErrUnknownSetting, key)
+	}
+	if key == SetOpenHours && val != "" {
+		if _, _, err := protocol.ParseHours(val); err != nil {
+			return fmt.Errorf("setting %q: %v", key, err)
+		}
 	}
 	if _, err := strconv.ParseInt(def, 10, 64); err == nil {
 		if _, err := strconv.ParseInt(val, 10, 64); err != nil {

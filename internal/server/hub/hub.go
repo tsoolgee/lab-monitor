@@ -30,6 +30,8 @@ import (
 
 // Hub owns the live station connections.
 type Hub struct {
+	lastGrantCheck int64 // Sweep: temporary grants that ended since then
+
 	st   *store.Store
 	id   *identity.Identity
 	acct *accounting.Engine
@@ -818,6 +820,19 @@ func (h *Hub) Run(ctx context.Context, every time.Duration) {
 func (h *Hub) Sweep(ctx context.Context) error {
 	if _, err := h.acct.SweepStale(ctx); err != nil {
 		return err
+	}
+	// a temporary program grant ended: the stations get a policy without it
+	var expired bool
+	h.st.WithTx(ctx, func(t *store.Tx) error {
+		now := t.Now()
+		if h.lastGrantCheck > 0 {
+			expired, _ = t.GrantsExpiredBetween(h.lastGrantCheck, now)
+		}
+		h.lastGrantCheck = now
+		return nil
+	})
+	if expired {
+		h.RefreshPolicy("")
 	}
 	var changed []string
 	err := h.st.WithTx(ctx, func(t *store.Tx) error {

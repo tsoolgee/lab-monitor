@@ -93,6 +93,11 @@ func (t *Tx) ApplyLedger(e LedgerEntry) (ApplyResult, error) {
 // what is left, and records it as usage. Returns what was actually taken.
 // A zero charge writes nothing.
 func (t *Tx) ChargeUpTo(userID int64, sessionID string, wantSec, wantAgorot int64, note string) (tookSec, tookAgorot int64, err error) {
+	return t.ChargeUpToDebt(userID, sessionID, wantSec, wantAgorot, 0, note)
+}
+
+// ChargeUpToDebt is ChargeUpTo where the credit may go down to -maxDebt.
+func (t *Tx) ChargeUpToDebt(userID int64, sessionID string, wantSec, wantAgorot, maxDebt int64, note string) (tookSec, tookAgorot int64, err error) {
 	if wantSec < 0 || wantAgorot < 0 {
 		return 0, 0, errors.New("negative charge")
 	}
@@ -103,7 +108,7 @@ func (t *Tx) ChargeUpTo(userID int64, sessionID string, wantSec, wantAgorot int6
 		}
 		return 0, 0, err
 	}
-	tookSec, tookAgorot = min(wantSec, haveSec), min(wantAgorot, haveAg)
+	tookSec, tookAgorot = min(wantSec, haveSec), max(0, min(wantAgorot, haveAg+maxDebt))
 	if tookSec == 0 && tookAgorot == 0 {
 		return 0, 0, nil
 	}

@@ -6,10 +6,18 @@ CREATE TABLE IF NOT EXISTS settings (
   value TEXT NOT NULL
 );
 
+-- user groups. Every limit here: NULL = the general default, -1 = none for this group
 CREATE TABLE IF NOT EXISTS role_groups (
   id                INTEGER PRIMARY KEY,
   name              TEXT UNIQUE NOT NULL,
-  default_policy_id INTEGER REFERENCES policies(id)
+  default_policy_id INTEGER REFERENCES policies(id),
+  quota_daily_sec   INTEGER,
+  quota_weekly_sec  INTEGER,
+  quota_monthly_sec INTEGER,
+  quota_total_sec   INTEGER,
+  max_debt_agorot   INTEGER,
+  lobby_max_sec     INTEGER,
+  hours_json        TEXT
 );
 
 CREATE TABLE IF NOT EXISTS users (
@@ -29,12 +37,13 @@ CREATE TABLE IF NOT EXISTS users (
   quota_monthly_sec       INTEGER,
   quota_total_sec         INTEGER,
   lobby_max_sec           INTEGER,                   -- NULL = global setting, 0 = no limit
+  max_debt_agorot         INTEGER,                   -- how far below 0 the credit may go; NULL = group/general
+  hours_json              TEXT,                      -- opening hours; NULL = group/general, "always" = any time
   failed_logins           INTEGER NOT NULL DEFAULT 0,
   locked_until            INTEGER,
   created_at              INTEGER NOT NULL,
   updated_at              INTEGER NOT NULL,
-  CHECK (remaining_time_sec >= 0),
-  CHECK (credit_agorot >= 0)
+  CHECK (remaining_time_sec >= 0)               -- credit may go below 0 down to the allowed debt
 );
 
 CREATE TABLE IF NOT EXISTS stations (
@@ -129,9 +138,16 @@ CREATE TABLE IF NOT EXISTS app_catalog (
   UNIQUE (path, kind)
 );
 CREATE TABLE IF NOT EXISTS user_apps (
-  user_id INTEGER NOT NULL REFERENCES users(id),
-  app_id  INTEGER NOT NULL REFERENCES app_catalog(id),
+  user_id    INTEGER NOT NULL REFERENCES users(id),
+  app_id     INTEGER NOT NULL REFERENCES app_catalog(id),
+  expires_at INTEGER,                      -- NULL = permanent; else the grant ends then
   PRIMARY KEY (user_id, app_id)
+);
+-- programs opened for a whole user group
+CREATE TABLE IF NOT EXISTS group_apps (
+  group_id INTEGER NOT NULL REFERENCES role_groups(id),
+  app_id   INTEGER NOT NULL REFERENCES app_catalog(id),
+  PRIMARY KEY (group_id, app_id)
 );
 
 -- allowed websites: open to everyone (for_all) or per user (user_sites)
@@ -145,6 +161,11 @@ CREATE TABLE IF NOT EXISTS user_sites (
   user_id INTEGER NOT NULL REFERENCES users(id),
   site_id INTEGER NOT NULL REFERENCES site_catalog(id),
   PRIMARY KEY (user_id, site_id)
+);
+CREATE TABLE IF NOT EXISTS group_sites (
+  group_id INTEGER NOT NULL REFERENCES role_groups(id),
+  site_id  INTEGER NOT NULL REFERENCES site_catalog(id),
+  PRIMARY KEY (group_id, site_id)
 );
 
 CREATE TABLE IF NOT EXISTS policies (

@@ -89,6 +89,7 @@ func (a *Admin) AdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT "+p+"admins/{id}", a.authed(PermAdmins, a.updateAdmin))
 	mux.HandleFunc("POST "+p+"admins/{id}/reset-2fa", a.authed(PermAdmins, a.reset2FA))
 	mux.HandleFunc("GET "+p+"apps", a.authed(PermView, a.listApps))
+	a.GroupRoutes(mux)
 	a.PresetRoutes(mux)
 	mux.HandleFunc("POST "+p+"apps", a.authed(PermPolicy, a.createApp))
 	mux.HandleFunc("PUT "+p+"apps/{id}", a.authed(PermPolicy, a.updateApp))
@@ -511,29 +512,32 @@ func (a *Admin) listCommands(w http.ResponseWriter, r *http.Request, s *Session)
 // ---- users & balances ----
 
 type userView struct {
-	ID            int64  `json:"id"`
-	NationalID    string `json:"national_id"`
-	DisplayName   string `json:"display_name"`
-	RoleGroupID   *int64 `json:"role_group_id"`
-	TimeSec       int64  `json:"time_sec"`
-	CreditAgorot  int64  `json:"credit_agorot"`
-	Active        bool   `json:"active"`
-	ValidFrom     *int64 `json:"valid_from"`
-	ValidUntil    *int64 `json:"valid_until"`
-	MaxConcurrent int64  `json:"max_concurrent"`
-	QuotaDaily    *int64 `json:"quota_daily_sec"`
-	QuotaWeekly   *int64 `json:"quota_weekly_sec"`
-	QuotaMonthly  *int64 `json:"quota_monthly_sec"`
-	QuotaTotal    *int64 `json:"quota_total_sec"`
-	LobbyMaxSec   *int64 `json:"lobby_max_sec"`
-	Locked        bool   `json:"locked"`
+	ID            int64   `json:"id"`
+	NationalID    string  `json:"national_id"`
+	DisplayName   string  `json:"display_name"`
+	RoleGroupID   *int64  `json:"role_group_id"`
+	TimeSec       int64   `json:"time_sec"`
+	CreditAgorot  int64   `json:"credit_agorot"`
+	Active        bool    `json:"active"`
+	ValidFrom     *int64  `json:"valid_from"`
+	ValidUntil    *int64  `json:"valid_until"`
+	MaxConcurrent int64   `json:"max_concurrent"`
+	QuotaDaily    *int64  `json:"quota_daily_sec"`
+	QuotaWeekly   *int64  `json:"quota_weekly_sec"`
+	QuotaMonthly  *int64  `json:"quota_monthly_sec"`
+	QuotaTotal    *int64  `json:"quota_total_sec"`
+	LobbyMaxSec   *int64  `json:"lobby_max_sec"`
+	MaxDebtAgorot *int64  `json:"max_debt_agorot"`
+	HoursJSON     *string `json:"hours_json"`
+	Locked        bool    `json:"locked"`
 }
 
 func view(u store.User, now int64) userView {
 	return userView{ID: u.ID, NationalID: u.NationalID, DisplayName: u.DisplayName, RoleGroupID: u.RoleGroupID,
 		TimeSec: u.RemainingTimeSec, CreditAgorot: u.CreditAgorot, Active: u.Active, ValidFrom: u.ValidFrom,
 		ValidUntil: u.ValidUntil, MaxConcurrent: u.MaxConcurrent, QuotaDaily: u.QuotaDaily, QuotaWeekly: u.QuotaWeekly,
-		QuotaMonthly: u.QuotaMonthly, QuotaTotal: u.QuotaTotal, LobbyMaxSec: u.LobbyMaxSec, Locked: u.LockedUntil != nil && *u.LockedUntil > now}
+		QuotaMonthly: u.QuotaMonthly, QuotaTotal: u.QuotaTotal, LobbyMaxSec: u.LobbyMaxSec, MaxDebtAgorot: u.MaxDebtAgorot,
+		HoursJSON: u.HoursJSON, Locked: u.LockedUntil != nil && *u.LockedUntil > now}
 }
 
 func (a *Admin) listUsers(w http.ResponseWriter, r *http.Request, s *Session) {
@@ -548,26 +552,29 @@ func (a *Admin) listUsers(w http.ResponseWriter, r *http.Request, s *Session) {
 }
 
 type userReq struct {
-	NationalID    string `json:"national_id"`
-	Password      string `json:"password"`
-	DisplayName   string `json:"display_name"`
-	RoleGroupID   *int64 `json:"role_group_id"`
-	Active        *bool  `json:"active"`
-	ValidFrom     *int64 `json:"valid_from"`
-	ValidUntil    *int64 `json:"valid_until"`
-	MaxConcurrent int64  `json:"max_concurrent"`
-	QuotaDaily    *int64 `json:"quota_daily_sec"`
-	QuotaWeekly   *int64 `json:"quota_weekly_sec"`
-	QuotaMonthly  *int64 `json:"quota_monthly_sec"`
-	QuotaTotal    *int64 `json:"quota_total_sec"`
-	LobbyMaxSec   *int64 `json:"lobby_max_sec"` // nil = global setting, 0 = no limit
+	NationalID    string  `json:"national_id"`
+	Password      string  `json:"password"`
+	DisplayName   string  `json:"display_name"`
+	RoleGroupID   *int64  `json:"role_group_id"`
+	Active        *bool   `json:"active"`
+	ValidFrom     *int64  `json:"valid_from"`
+	ValidUntil    *int64  `json:"valid_until"`
+	MaxConcurrent int64   `json:"max_concurrent"`
+	QuotaDaily    *int64  `json:"quota_daily_sec"`
+	QuotaWeekly   *int64  `json:"quota_weekly_sec"`
+	QuotaMonthly  *int64  `json:"quota_monthly_sec"`
+	QuotaTotal    *int64  `json:"quota_total_sec"`
+	LobbyMaxSec   *int64  `json:"lobby_max_sec"`   // nil = global setting, 0 = no limit
+	MaxDebtAgorot *int64  `json:"max_debt_agorot"` // nil = group/general
+	HoursJSON     *string `json:"hours_json"`      // nil/"" = group/general, "always", or JSON windows
 }
 
 func (u userReq) fields() store.UserFields {
 	active := u.Active == nil || *u.Active
 	return store.UserFields{DisplayName: clip(u.DisplayName, 100), RoleGroupID: u.RoleGroupID, Active: active,
 		ValidFrom: u.ValidFrom, ValidUntil: u.ValidUntil, MaxConcurrent: u.MaxConcurrent, QuotaDaily: u.QuotaDaily,
-		QuotaWeekly: u.QuotaWeekly, QuotaMonthly: u.QuotaMonthly, QuotaTotal: u.QuotaTotal, LobbyMaxSec: u.LobbyMaxSec}
+		QuotaWeekly: u.QuotaWeekly, QuotaMonthly: u.QuotaMonthly, QuotaTotal: u.QuotaTotal, LobbyMaxSec: u.LobbyMaxSec,
+		MaxDebtAgorot: u.MaxDebtAgorot, HoursJSON: hoursOrNil(u.HoursJSON)}
 }
 
 func (a *Admin) createUser(w http.ResponseWriter, r *http.Request, s *Session) {
@@ -1195,4 +1202,13 @@ func (a *Admin) setUserApps(w http.ResponseWriter, r *http.Request, s *Session) 
 		return nil, s.audit(t, "user.apps", "user:"+strconvI(id), req.AppIDs)
 	})
 	a.Hub.RefreshPolicy("") // a station with this user logged in gets the new list now
+}
+
+// hoursOrNil drops invalid or empty opening hours (= inherit from the group / general).
+func hoursOrNil(h *string) *string {
+	v, err := checkHours(h)
+	if err != nil {
+		return nil
+	}
+	return v
 }

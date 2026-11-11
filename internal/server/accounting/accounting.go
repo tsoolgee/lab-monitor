@@ -64,6 +64,9 @@ type cfg struct {
 	timeBilling, creditBilling, quotas, lobby, lobbyCounts, lockout bool
 	price, maxFails, lockSec, grace, offlineAfter, lobbyMax         int64
 	concurrent                                                      string
+	defQuota                                                        [4]int64 // daily weekly monthly total (0 = none)
+	maxDebt                                                         int64
+	hours                                                           string
 	loc                                                             *time.Location
 	weekStart                                                       time.Weekday
 }
@@ -80,11 +83,16 @@ func loadCfg(t *store.Tx) (cfg, error) {
 		k string
 		p *int64
 	}{{store.SetPricePerMinuteAgorot, &c.price}, {store.SetUserMaxFails, &c.maxFails}, {store.SetUserLockSec, &c.lockSec},
-		{store.SetSessionGraceSec, &c.grace}, {store.SetOfflineAfterSec, &c.offlineAfter}, {store.SetLobbyMaxSec, &c.lobbyMax}}
+		{store.SetSessionGraceSec, &c.grace}, {store.SetOfflineAfterSec, &c.offlineAfter}, {store.SetLobbyMaxSec, &c.lobbyMax},
+		{store.SetDefaultQuotaDaily, &c.defQuota[0]}, {store.SetDefaultQuotaWeekly, &c.defQuota[1]},
+		{store.SetDefaultQuotaMonthly, &c.defQuota[2]}, {store.SetDefaultQuotaTotal, &c.defQuota[3]}, {store.SetMaxDebtAgorot, &c.maxDebt}}
 	for _, i := range ints {
 		if *i.p, err = t.SettingInt(i.k); err != nil {
 			return c, err
 		}
+	}
+	if c.hours, err = t.Setting(store.SetOpenHours); err != nil {
+		return c, err
 	}
 	if c.concurrent, err = t.Setting(store.SetConcurrentPolicy); err != nil {
 		return c, err
@@ -129,13 +137,82 @@ func windows(c cfg, now int64) (dayS, dayE, weekS, weekE, monS, monE int64) {
 	return d.Unix(), d.AddDate(0, 0, 1).Unix(), w.Unix(), w.AddDate(0, 0, 7).Unix(), m.Unix(), m.AddDate(0, 1, 0).Unix()
 }
 
+// Limits are what applies to one user: the user's own value, else the group's,
+// else the general default. A value of -1 at the user or group level means "none".
+type Limits struct {
+	Quota    [4]*int64 // daily weekly monthly total, nil = none
+	MaxDebt  int64     // credit may go this far below 0
+	Hours    []protocol.Window
+	LobbyMax int64 // 0 = none
+}
+
+func pick(user, group *int64, general int64) *int64 {
+	v := user
+	if v == nil {
+		v = group
+	}
+	if v != nil {
+		if *v < 0 {
+			return nil
+		}
+		x := *v
+		return &x
+	}
+	if general > 0 {
+		return &general
+	}
+	return nil
+}
+
+func effLimits(t *store.Tx, c cfg, u store.User) (Limits, error) {
+	var g store.RoleGroup
+	if u.RoleGroupID != nil {
+		var err error
+		if g, err = t.RoleGroupByID(*u.RoleGroupID); err != nil && err != store.ErrNotFound {
+			return Limits{}, err
+		}
+	}
+	var l Limits
+	for i, p := range [4][2]*int64{{u.QuotaDaily, g.QuotaDaily}, {u.QuotaWeekly, g.QuotaWeekly}, {u.QuotaMonthly, g.QuotaMonthly}, {u.QuotaTotal, g.QuotaTotal}} {
+		l.Quota[i] = pick(p[0], p[1], c.defQuota[i])
+	}
+	if d := pick(u.MaxDebtAgorot, g.MaxDebtAgorot, c.maxDebt); d != nil {
+		l.MaxDebt = *d
+	}
+	// lobby: the user's value (0 = none), else the group's, else the setting
+	switch {
+	case u.LobbyMaxSec != nil:
+		l.LobbyMax = *u.LobbyMaxSec
+	case g.LobbyMaxSec != nil:
+		l.LobbyMax = max(0, *g.LobbyMaxSec)
+	default:
+		l.LobbyMax = c.lobbyMax
+	}
+	for _, h := range []*string{u.HoursJSON, g.HoursJSON, &c.hours} {
+		if h == nil {
+			continue
+		}
+		ws, set, err := protocol.ParseHours(*h)
+		if err != nil || !set {
+			continue
+		}
+		l.Hours = ws
+		break
+	}
+	return l, nil
+}
+
 func quotas(t *store.Tx, c cfg, u store.User, now int64) ([]Quota, error) {
+	l, err := effLimits(t, c, u)
+	if err != nil {
+		return nil, err
+	}
 	dS, dE, wS, wE, mS, mE := windows(c, now)
 	defs := []struct {
 		kind     string
 		lim      *int64
 		from, to int64
-	}{{"daily", u.QuotaDaily, dS, dE}, {"weekly", u.QuotaWeekly, wS, wE}, {"monthly", u.QuotaMonthly, mS, mE}, {"total", u.QuotaTotal, 0, 0}}
+	}{{"daily", l.Quota[0], dS, dE}, {"weekly", l.Quota[1], wS, wE}, {"monthly", l.Quota[2], mS, mE}, {"total", l.Quota[3], 0, 0}}
 	var out []Quota
 	for _, d := range defs {
 		if d.lim == nil {
@@ -154,12 +231,18 @@ func quotas(t *store.Tx, c cfg, u store.User, now int64) ([]Quota, error) {
 // allowance is how many more billable seconds the user may use now.
 func allowance(t *store.Tx, c cfg, u store.User, now int64) (int64, []Quota, error) {
 	left := Unlimited
+	l, err := effLimits(t, c, u)
+	if err != nil {
+		return 0, nil, err
+	}
 	if c.timeBilling {
 		left = min(left, u.RemainingTimeSec)
 	}
 	if c.creditBilling && c.price > 0 {
-		left = min(left, u.CreditAgorot*60/c.price)
+		left = min(left, max(0, (u.CreditAgorot+l.MaxDebt)*60/c.price))
 	}
+	// opening hours: the session ends at closing time
+	left = min(left, protocol.OpenFor(l.Hours, time.Unix(now, 0).In(c.loc), Unlimited))
 	var qs []Quota
 	if c.quotas {
 		var err error
@@ -251,6 +334,12 @@ func (e *Engine) Login(ctx context.Context, nationalID, password, stationID, sou
 			return err
 		}
 		if !protocol.Allowed(eff.Schedule, time.Unix(now, 0).In(c.loc)) {
+			failErr = ErrOutsideHours
+			return nil
+		}
+		if lim, err := effLimits(t, c, u); err != nil {
+			return err
+		} else if protocol.OpenFor(lim.Hours, time.Unix(now, 0).In(c.loc), 1) == 0 {
 			failErr = ErrOutsideHours
 			return nil
 		}
@@ -431,7 +520,7 @@ func (e *Engine) charge(t *store.Tx, c cfg, s *store.Session, to int64) (TickRes
 				// total cost so far, rounded down; charge only the difference
 				wantAg = (s.SecondsUsed+secs)*c.price/60 - s.CostAgorot
 			}
-			_, tookAg, err := t.ChargeUpTo(s.UserID, s.SessionID, wantSec, wantAg, "")
+			_, tookAg, err := t.ChargeUpToDebt(s.UserID, s.SessionID, wantSec, wantAg, maxDebt(t, c, u), "")
 			if err != nil {
 				return TickResult{}, err
 			}
@@ -532,7 +621,7 @@ func (e *Engine) SweepStale(ctx context.Context) (int, error) {
 		for _, s := range open {
 			if s.State == store.SessLobby {
 				if u, err := t.UserByID(s.UserID); err == nil {
-					if lim := lobbyLimit(c, u); lim > 0 && t.Now()-s.StartedAt > lim {
+					if lim := lobbyLimitTx(t, c, u); lim > 0 && t.Now()-s.StartedAt > lim {
 						if err := e.close(t, c, s, store.EndLobbyTimeout, t.Now(), "system", ""); err != nil {
 							return err
 						}
@@ -560,6 +649,22 @@ func lobbyLimit(c cfg, u store.User) int64 {
 		return *u.LobbyMaxSec
 	}
 	return c.lobbyMax
+}
+
+// lobbyLimitTx also looks at the user's group.
+func lobbyLimitTx(t *store.Tx, c cfg, u store.User) int64 {
+	if l, err := effLimits(t, c, u); err == nil {
+		return l.LobbyMax
+	}
+	return lobbyLimit(c, u)
+}
+
+// maxDebt is how far below 0 u's credit may go.
+func maxDebt(t *store.Tx, c cfg, u store.User) int64 {
+	if l, err := effLimits(t, c, u); err == nil {
+		return l.MaxDebt
+	}
+	return 0
 }
 
 // ReportOfflineUsage charges seconds a station used while disconnected in
@@ -609,7 +714,7 @@ func (e *Engine) ReportOfflineUsage(ctx context.Context, sessionID, stationID st
 		if c.creditBilling && c.price > 0 {
 			wantAg = (s.SecondsUsed+secs)*c.price/60 - s.CostAgorot
 		}
-		_, ag, err := t.ChargeUpTo(s.UserID, s.SessionID, wantSec, wantAg, "offline")
+		_, ag, err := t.ChargeUpToDebt(s.UserID, s.SessionID, wantSec, wantAg, maxDebt(t, c, u), "offline")
 		if err != nil {
 			return err
 		}
@@ -673,7 +778,7 @@ func (e *Engine) Personal(ctx context.Context, sessionID, stationID string) (Per
 			l[i].IdemKey, l[i].AdminID = "", nil // not for the user's eyes
 		}
 		var lobbyLeft int64
-		if lim := lobbyLimit(c, u); lim > 0 && s.State == store.SessLobby {
+		if lim := lobbyLimitTx(t, c, u); lim > 0 && s.State == store.SessLobby {
 			lobbyLeft = max(1, lim-(t.Now()-s.StartedAt))
 		}
 		p = PersonalArea{LobbyLeftSec: lobbyLeft, DisplayName: u.DisplayName, TimeSec: u.RemainingTimeSec, CreditAg: u.CreditAgorot,

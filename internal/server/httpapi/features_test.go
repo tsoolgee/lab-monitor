@@ -117,6 +117,54 @@ func TestSitesReportsAlertsServer(t *testing.T) {
 		t.Fatalf("chat: %s", raw)
 	}
 
+	// ---- groups: programs for the whole group; temporary grants end by themselves ----
+	_, gm, _ := a.call("POST", "/api/v1/admin/groups", map[string]any{"name": "כיתה ב"})
+	gid := int64(gm["id"].(float64))
+	_, am, _ := a.call("POST", "/api/v1/admin/apps", map[string]any{"name": "Word", "path": `C:\Program Files\Microsoft Officeoot\Office16\WINWORD.EXE`})
+	word := int64(am["id"].(float64))
+	if code, _, raw := a.call("PUT", "/api/v1/admin/groups/"+strconvI(gid)+"/apps", map[string]any{"app_ids": []int64{word}}); code != 200 {
+		t.Fatalf("group apps: %d %s", code, raw)
+	}
+	if code, _, raw := a.call("PUT", "/api/v1/admin/groups/"+strconvI(gid), map[string]any{"name": "כיתה ב", "hours_json": "not json"}); code != 400 {
+		t.Fatalf("bad hours accepted: %d %s", code, raw)
+	}
+	a.call("PUT", "/api/v1/admin/groups/"+strconvI(gid), map[string]any{"name": "כיתה ב", "quota_daily_sec": 3600, "hours_json": `[{"days":[0,1,2,3,4],"from":"08:00","to":"20:00"}]`})
+	a.st.WithTx(ctx, func(x *store.Tx) error {
+		return x.UpdateUser(uid, store.UserFields{DisplayName: "דן", Active: true, RoleGroupID: &gid})
+	})
+	hasWord := func(user int64) bool {
+		found := false
+		a.st.WithTx(ctx, func(x *store.Tx) error {
+			e, _ := policy.Compute(x, "PC-01", user)
+			for _, r := range e.Apps.Apps {
+				if strings.HasSuffix(r.Value, "WINWORD.EXE") {
+					found = true
+				}
+			}
+			return nil
+		})
+		return found
+	}
+	if !hasWord(uid) || hasWord(other) {
+		t.Fatal("group program: member must have it, others not")
+	}
+	if code, _, raw := a.call("POST", "/api/v1/admin/users/grant-apps", map[string]any{"user_ids": []int64{other}, "app_ids": []int64{word}, "hours": 2}); code != 200 {
+		t.Fatalf("grant: %d %s", code, raw)
+	}
+	if !hasWord(other) {
+		t.Fatal("temporary grant missing")
+	}
+	_, _, raw = a.call("GET", "/api/v1/admin/users/"+strconvI(other)+"/temp-apps", nil)
+	if !strings.Contains(string(raw), "Word") {
+		t.Fatalf("temp list: %s", raw)
+	}
+	real := a.st.Now
+	a.st.Now = func() time.Time { return real().Add(3 * time.Hour) }
+	if hasWord(other) {
+		t.Fatal("temporary grant must end")
+	}
+	a.st.Now = real
+
 	// ---- server status + backup now ----
 	_, _, raw = a.call("GET", "/api/v1/admin/server", nil)
 	var h ServerHealth

@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -79,6 +80,78 @@ func Allowed(ws []Window, t time.Time) bool {
 		}
 	}
 	return false
+}
+
+// OpenFor returns how many seconds from t the windows stay open without a
+// break (windows that touch, e.g. a day ending 24:00 and the next one starting
+// 00:00, count as one). 0 = closed now. No windows = always open (max).
+func OpenFor(ws []Window, t time.Time, max int64) int64 {
+	if len(ws) == 0 {
+		return max
+	}
+	var total int64
+	cur := t
+	for i := 0; i < 15 && total < max; i++ {
+		m := cur.Hour()*60 + cur.Minute()
+		best := -1
+		for _, w := range ws {
+			from, ok1 := hhmm(w.From)
+			to, ok2 := hhmm(w.To)
+			if !ok1 || !ok2 {
+				continue
+			}
+			for _, d := range w.Days {
+				if d == int(cur.Weekday()) && m >= from && m < to && to > best {
+					best = to
+				}
+			}
+		}
+		if best < 0 {
+			break
+		}
+		day := time.Date(cur.Year(), cur.Month(), cur.Day(), 0, 0, 0, 0, cur.Location())
+		end := day.Add(time.Duration(best) * time.Minute)
+		if best == 24*60 {
+			end = day.AddDate(0, 0, 1)
+		}
+		total += int64(end.Sub(cur) / time.Second)
+		cur = end
+	}
+	if total > max {
+		total = max
+	}
+	return total
+}
+
+// ParseHours reads opening hours as stored for a user/group/the whole system:
+// "" = not set, "always" = any time (no windows), else a JSON list of windows.
+func ParseHours(s string) (ws []Window, set bool, err error) {
+	switch s {
+	case "":
+		return nil, false, nil
+	case "always":
+		return nil, true, nil
+	}
+	if err := json.Unmarshal([]byte(s), &ws); err != nil {
+		return nil, false, err
+	}
+	for _, w := range ws {
+		if _, ok := hhmm(w.From); !ok {
+			return nil, false, fmt.Errorf("bad time %q", w.From)
+		}
+		if _, ok := hhmm(w.To); !ok {
+			return nil, false, fmt.Errorf("bad time %q", w.To)
+		}
+		for _, d := range w.Days {
+			if d < 0 || d > 6 {
+				return nil, false, fmt.Errorf("bad day %d", d)
+			}
+		}
+	}
+	if len(ws) == 0 {
+		return nil, true, nil
+	}
+	return ws, true, nil
 }
 
 func hhmm(s string) (int, bool) {

@@ -39,6 +39,8 @@ type User struct {
 	QuotaMonthly          *int64
 	QuotaTotal            *int64
 	LobbyMaxSec           *int64 // personal-area limit; nil = global setting
+	MaxDebtAgorot         *int64 // credit may go this far below 0; nil = group/general
+	HoursJSON             *string
 	FailedLogins          int64
 	LockedUntil           *int64
 	CreatedAt, UpdatedAt  int64
@@ -56,20 +58,23 @@ type UserFields struct {
 	QuotaMonthly          *int64
 	QuotaTotal            *int64
 	LobbyMaxSec           *int64
+	MaxDebtAgorot         *int64
+	HoursJSON             *string // nil = group/general, "always" = any time, else JSON windows
 }
 
 var ErrBadNationalID = errors.New("invalid national id")
 
 const userCols = `id, national_id, display_name, password_hash, role_group_id, remaining_time_sec,
  credit_agorot, is_active, valid_from, valid_until, max_concurrent_sessions, quota_daily_sec,
- quota_weekly_sec, quota_monthly_sec, quota_total_sec, lobby_max_sec, failed_logins, locked_until, created_at, updated_at`
+ quota_weekly_sec, quota_monthly_sec, quota_total_sec, lobby_max_sec, max_debt_agorot, hours_json, failed_logins, locked_until, created_at, updated_at`
 
 func scanUser(r interface{ Scan(...any) error }) (User, error) {
 	var u User
-	var rg, vf, vu, qd, qw, qm, qt, lm, lu sql.NullInt64
+	var rg, vf, vu, qd, qw, qm, qt, lm, md, lu sql.NullInt64
+	var hj sql.NullString
 	var active int64
 	err := r.Scan(&u.ID, &u.NationalID, &u.DisplayName, &u.PasswordHash, &rg, &u.RemainingTimeSec,
-		&u.CreditAgorot, &active, &vf, &vu, &u.MaxConcurrent, &qd, &qw, &qm, &qt, &lm, &u.FailedLogins, &lu,
+		&u.CreditAgorot, &active, &vf, &vu, &u.MaxConcurrent, &qd, &qw, &qm, &qt, &lm, &md, &hj, &u.FailedLogins, &lu,
 		&u.CreatedAt, &u.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
@@ -80,7 +85,10 @@ func scanUser(r interface{ Scan(...any) error }) (User, error) {
 	u.Active = active != 0
 	u.RoleGroupID, u.ValidFrom, u.ValidUntil = ptr(rg), ptr(vf), ptr(vu)
 	u.QuotaDaily, u.QuotaWeekly, u.QuotaMonthly, u.QuotaTotal = ptr(qd), ptr(qw), ptr(qm), ptr(qt)
-	u.LockedUntil, u.LobbyMaxSec = ptr(lu), ptr(lm)
+	u.LockedUntil, u.LobbyMaxSec, u.MaxDebtAgorot = ptr(lu), ptr(lm), ptr(md)
+	if hj.Valid {
+		u.HoursJSON = &hj.String
+	}
 	return u, nil
 }
 
@@ -95,10 +103,10 @@ func (t *Tx) CreateUser(nationalID, passwordHash string, f UserFields) (int64, e
 	}
 	res, err := t.exec(`INSERT INTO users (national_id, display_name, password_hash, role_group_id, is_active,
 		valid_from, valid_until, max_concurrent_sessions, quota_daily_sec, quota_weekly_sec, quota_monthly_sec,
-		quota_total_sec, lobby_max_sec, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		quota_total_sec, lobby_max_sec, max_debt_agorot, hours_json, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		nid, f.DisplayName, passwordHash, nullInt(f.RoleGroupID), boolInt(f.Active), nullInt(f.ValidFrom),
 		nullInt(f.ValidUntil), f.MaxConcurrent, nullInt(f.QuotaDaily), nullInt(f.QuotaWeekly),
-		nullInt(f.QuotaMonthly), nullInt(f.QuotaTotal), nullInt(f.LobbyMaxSec), t.now, t.now)
+		nullInt(f.QuotaMonthly), nullInt(f.QuotaTotal), nullInt(f.LobbyMaxSec), nullInt(f.MaxDebtAgorot), nullStrP(f.HoursJSON), t.now, t.now)
 	if err != nil {
 		if isUnique(err) {
 			return 0, ErrConflict
@@ -115,10 +123,10 @@ func (t *Tx) UpdateUser(id int64, f UserFields) error {
 	}
 	res, err := t.exec(`UPDATE users SET display_name=?, role_group_id=?, is_active=?, valid_from=?, valid_until=?,
 		max_concurrent_sessions=?, quota_daily_sec=?, quota_weekly_sec=?, quota_monthly_sec=?, quota_total_sec=?, lobby_max_sec=?,
-		updated_at=? WHERE id=?`,
+		max_debt_agorot=?, hours_json=?, updated_at=? WHERE id=?`,
 		f.DisplayName, nullInt(f.RoleGroupID), boolInt(f.Active), nullInt(f.ValidFrom), nullInt(f.ValidUntil),
 		f.MaxConcurrent, nullInt(f.QuotaDaily), nullInt(f.QuotaWeekly), nullInt(f.QuotaMonthly),
-		nullInt(f.QuotaTotal), nullInt(f.LobbyMaxSec), t.now, id)
+		nullInt(f.QuotaTotal), nullInt(f.LobbyMaxSec), nullInt(f.MaxDebtAgorot), nullStrP(f.HoursJSON), t.now, id)
 	return mustAffect(res, err)
 }
 

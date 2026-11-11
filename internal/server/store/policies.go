@@ -184,31 +184,91 @@ func (t *Tx) CreateRoleGroup(name string, defaultPolicy *int64) (int64, error) {
 	return res.LastInsertId()
 }
 
-// RoleGroup is a row of role_groups.
+// RoleGroup is a user group with its own limits (nil = the general default, -1 = none).
 type RoleGroup struct {
 	ID            int64
 	Name          string
 	DefaultPolicy *int64
+	QuotaDaily    *int64  `json:"quota_daily_sec"`
+	QuotaWeekly   *int64  `json:"quota_weekly_sec"`
+	QuotaMonthly  *int64  `json:"quota_monthly_sec"`
+	QuotaTotal    *int64  `json:"quota_total_sec"`
+	MaxDebtAgorot *int64  `json:"max_debt_agorot"`
+	LobbyMaxSec   *int64  `json:"lobby_max_sec"`
+	HoursJSON     *string `json:"hours_json"`
+	Members       int64   `json:"members"`
+}
+
+const groupCols = `id, name, default_policy_id, quota_daily_sec, quota_weekly_sec, quota_monthly_sec, quota_total_sec,
+	max_debt_agorot, lobby_max_sec, hours_json, (SELECT COUNT(*) FROM users WHERE role_group_id=role_groups.id)`
+
+func scanGroup(r interface{ Scan(...any) error }) (RoleGroup, error) {
+	var g RoleGroup
+	var dp, qd, qw, qm, qt, md, lm sql.NullInt64
+	var hj sql.NullString
+	if err := r.Scan(&g.ID, &g.Name, &dp, &qd, &qw, &qm, &qt, &md, &lm, &hj, &g.Members); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return g, ErrNotFound
+		}
+		return g, err
+	}
+	g.DefaultPolicy, g.QuotaDaily, g.QuotaWeekly, g.QuotaMonthly, g.QuotaTotal = ptr(dp), ptr(qd), ptr(qw), ptr(qm), ptr(qt)
+	g.MaxDebtAgorot, g.LobbyMaxSec = ptr(md), ptr(lm)
+	if hj.Valid {
+		g.HoursJSON = &hj.String
+	}
+	return g, nil
 }
 
 // ListRoleGroups returns all role groups.
 func (t *Tx) ListRoleGroups() ([]RoleGroup, error) {
-	rows, err := t.query(`SELECT id, name, default_policy_id FROM role_groups ORDER BY name`)
+	rows, err := t.query(`SELECT ` + groupCols + ` FROM role_groups ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []RoleGroup
 	for rows.Next() {
-		var g RoleGroup
-		var dp sql.NullInt64
-		if err := rows.Scan(&g.ID, &g.Name, &dp); err != nil {
+		g, err := scanGroup(rows)
+		if err != nil {
 			return nil, err
 		}
-		g.DefaultPolicy = ptr(dp)
 		out = append(out, g)
 	}
 	return out, rows.Err()
+}
+
+// RoleGroupByID loads one group.
+func (t *Tx) RoleGroupByID(id int64) (RoleGroup, error) {
+	return scanGroup(t.queryRow(`SELECT `+groupCols+` FROM role_groups WHERE id=?`, id))
+}
+
+// UpdateRoleGroup saves a group's name and limits.
+func (t *Tx) UpdateRoleGroup(g RoleGroup) error {
+	res, err := t.exec(`UPDATE role_groups SET name=?, quota_daily_sec=?, quota_weekly_sec=?, quota_monthly_sec=?,
+		quota_total_sec=?, max_debt_agorot=?, lobby_max_sec=?, hours_json=? WHERE id=?`,
+		g.Name, nullInt(g.QuotaDaily), nullInt(g.QuotaWeekly), nullInt(g.QuotaMonthly), nullInt(g.QuotaTotal),
+		nullInt(g.MaxDebtAgorot), nullInt(g.LobbyMaxSec), nullStrP(g.HoursJSON), g.ID)
+	if isUnique(err) {
+		return ErrConflict
+	}
+	return mustAffect(res, err)
+}
+
+// DeleteRoleGroup removes a group: its members stay, without a group.
+func (t *Tx) DeleteRoleGroup(id int64) error {
+	for _, q := range []string{
+		`UPDATE users SET role_group_id=NULL WHERE role_group_id=?`,
+		`DELETE FROM group_apps WHERE group_id=?`,
+		`DELETE FROM group_sites WHERE group_id=?`,
+		`DELETE FROM policy_assignments WHERE target_type='group' AND target_id=CAST(? AS TEXT)`,
+	} {
+		if _, err := t.exec(q, id); err != nil {
+			return err
+		}
+	}
+	res, err := t.exec(`DELETE FROM role_groups WHERE id=?`, id)
+	return mustAffect(res, err)
 }
 
 // ListAssignments returns every assignment.

@@ -90,6 +90,9 @@ func (t *Tx) DeleteSite(id int64) error {
 	if _, err := t.exec(`DELETE FROM user_sites WHERE site_id=?`, id); err != nil {
 		return err
 	}
+	if _, err := t.exec(`DELETE FROM group_sites WHERE site_id=?`, id); err != nil {
+		return err
+	}
 	res, err := t.exec(`DELETE FROM site_catalog WHERE id=?`, id)
 	return mustAffect(res, err)
 }
@@ -128,7 +131,9 @@ func (t *Tx) SetUserSites(userID int64, ids []int64) error {
 
 // SitesForUser: the for-all sites plus the user's own.
 func (t *Tx) SitesForUser(userID int64) ([]Site, error) {
-	return t.sites(`WHERE for_all=1 OR id IN (SELECT site_id FROM user_sites WHERE user_id=?) ORDER BY domain`, userID)
+	return t.sites(`WHERE for_all=1 OR id IN (SELECT site_id FROM user_sites WHERE user_id=?)
+		OR id IN (SELECT site_id FROM group_sites WHERE group_id=(SELECT role_group_id FROM users WHERE id=?))
+		ORDER BY domain`, userID, userID)
 }
 
 // BlockedSite is one host stations tried to reach and the proxy refused.
