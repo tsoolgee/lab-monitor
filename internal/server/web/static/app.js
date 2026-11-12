@@ -501,18 +501,38 @@ async function startRemoteView(station, opt) {
   const show = blob => { const u = URL.createObjectURL(blob); img.src = u; if (last) URL.revokeObjectURL(last); last = u; frames++; status.textContent = ""; };
   const showErr = e => { if (e) status.textContent = `העמדה לא מצליחה לצלם את המסך: ${e}`; else if (!frames) status.textContent = "מתחבר…"; };
   // over plain HTTP: NetFree and some proxies/tunnels block WebSockets
+  // the connection is gone: no frozen picture, a clear message with "try again" / "exit"
+  let lost = false, fails = 0;
+  const disconnected = why => {
+    if (lost || closed) return;
+    lost = true; closed = true;
+    try { ws.close(); } catch { }
+    api("POST", `remote/${r.remote_id}/stop`).catch(() => { });
+    const ov = h(`<div class="remote-lost"><div><div class="big">🔌 החיבור התנתק</div><div class="muted">${esc(why || "")}</div>
+      <div class="toolbar" style="justify-content:center"><button class="primary" data-retry>ניסיון חוזר</button><button data-exit>יציאה</button></div></div></div>`);
+    img.replaceWith(ov);
+    $(".typebar", dlg)?.classList.add("hidden");
+    status.textContent = "";
+    $("[data-retry]", ov).onclick = () => { finish(); startRemoteView(station, opt); };
+    $("[data-exit]", ov).onclick = () => finish();
+  };
   const poll = async () => {
     polling = true;
     status.textContent = frames ? "" : "מתחבר (בלי WebSocket)…";
     while (!closed) {
       try {
         const res = await fetch(`${API}remote/${r.remote_id}/frame?after=${seq}`, { credentials: "same-origin", cache: "no-store" });
-        if (res.status === 404) { status.textContent = "החיבור נסגר"; return; }
+        if (res.status === 404) { disconnected("השליטה הסתיימה בשרת (פג זמן, העמדה התנתקה או שהחיבור נסגר)"); return; }
+        if (res.status === 401) { disconnected("ההתחברות שלך ללוח פגה — צריך להיכנס מחדש"); return; }
+        fails = 0;
         seq = +res.headers.get("X-Frame-Seq") || seq;
         const er = res.headers.get("X-Remote-Error");
         if (res.status === 200) show(await unscramble(res));
         showErr(er ? decodeURIComponent(er.replace(/\+/g, " ")) : "");
-      } catch { await new Promise(ok => setTimeout(ok, 1000)); }
+      } catch {
+        if (++fails >= 8) { disconnected("אין קשר לשרת"); return; } // ~10 seconds without the server
+        await new Promise(ok => setTimeout(ok, 1000));
+      }
     }
   };
   const flush = async () => {
@@ -579,7 +599,8 @@ async function startRemoteView(station, opt) {
   // closing the tab or the browser ends the control too (the server also ends it after 15 s without a viewer)
   const onLeave = () => { try { fetch(`${API}remote/${r.remote_id}/stop`, { method: "POST", keepalive: true, credentials: "same-origin", headers: { "X-CSRF-Token": csrf } }); } catch { } };
   window.addEventListener("pagehide", onLeave);
-  const close = () => { closed = true; window.removeEventListener("pagehide", onLeave); try { ws.close(); } catch { } api("POST", `remote/${r.remote_id}/stop`).catch(() => { }); if (last) URL.revokeObjectURL(last); dlg.remove(); };
+  const finish = () => { closed = true; window.removeEventListener("pagehide", onLeave); try { ws.close(); } catch { } if (!lost) api("POST", `remote/${r.remote_id}/stop`).catch(() => { }); if (last) URL.revokeObjectURL(last); dlg.remove(); };
+  const close = finish;
   $("[data-close]", dlg).onclick = close;
   dlg.addEventListener("cancel", e => { e.preventDefault(); close(); });
   dlg.showModal();
