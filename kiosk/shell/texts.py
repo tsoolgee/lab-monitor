@@ -122,9 +122,11 @@ def self_print_text(sheets: int, r: dict) -> str:
     return f"חויבו {paid:.2f} ₪ על {sheets} דפים.\nיתרה: {left:.2f} ₪"
 
 
-def input_lock_text(until: int) -> str:
+def input_lock_text(until: int, while_remote: bool = False) -> str:
     """The mouse and keyboard were locked by the administrator."""
     import time
+    if while_remote:
+        return "האחראי עובד על העמדה מרחוק. העכבר והמקלדת נעולים עד שיסיים."
     return f"העכבר והמקלדת נעולים על ידי האחראי עד {time.strftime('%H:%M', time.localtime(until))}."
 
 

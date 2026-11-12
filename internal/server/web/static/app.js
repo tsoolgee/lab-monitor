@@ -463,11 +463,12 @@ function openRemote(station) {
   try { pref = JSON.parse(localStorage.getItem("remote_pref") || "{}"); } catch { }
   dialog(`חיבור למסך ${station}`, [
     { name: "notify", label: "העמדה תראה שהתחברתי", type: "checkbox", value: pref.notify !== false },
+    ...(can("remote_control") ? [{ name: "lockin", label: "לנעול את העכבר והמקלדת בעמדה כל זמן שאני מחובר", type: "checkbox", value: !!pref.lockin }] : []),
     { name: "speed", label: "מהירות", type: "select", value: pref.speed || "normal",
       options: [["fast", "מהיר (תמונה קטנה יותר)"], ["normal", "רגיל"], ["sharp", "חד (לקריאת טקסט קטן)"]] },
     { html: `<p class="muted small">כל חיבור נרשם ביומן, גם בלי הודעה בעמדה.</p>` }],
     async v => {
-      try { localStorage.setItem("remote_pref", JSON.stringify({ notify: v.notify, speed: v.speed })); } catch { }
+      try { localStorage.setItem("remote_pref", JSON.stringify({ notify: v.notify, speed: v.speed, lockin: !!v.lockin })); } catch { }
       startRemoteView(station, v);
     }, "חיבור");
 }
@@ -558,6 +559,10 @@ async function startRemoteView(station, opt) {
   });
   if (lockBtn) lockBtn.onclick = () => lockInputDialog(station, lockCmd);
   if (unlockBtn) unlockBtn.onclick = () => lockCmd(0);
+  if (control && opt.lockin) { // locked for as long as this live view is open (the station frees it when it ends)
+    setTimeout(() => api("POST", "commands", { station_ids: [station], type: "LockInput", params: { while_remote: true } })
+      .then(res => { if (!(res[0] && res[0].error)) toast("העכבר והמקלדת בעמדה נעולים כל זמן שאתה מחובר"); }).catch(() => { }), 1500);
+  }
   const close = () => { closed = true; try { ws.close(); } catch { } api("POST", `remote/${r.remote_id}/stop`).catch(() => { }); if (last) URL.revokeObjectURL(last); dlg.remove(); };
   $("[data-close]", dlg).onclick = close;
   dlg.addEventListener("cancel", e => { e.preventDefault(); close(); });

@@ -119,8 +119,15 @@ func (s *Station) stopRemote(id string) {
 		return
 	}
 	s.remote = nil
+	tied := s.inputLockRemote != "" && s.inputLockRemote == r.id
+	if tied {
+		s.inputLockRemote, s.inputLockUntil = "", 0
+	}
 	s.mu.Unlock()
 	r.cancel()
+	if tied && s.Screen != nil { // "locked while I control": the control ended, so did the lock
+		s.Screen.LockInput(0)
+	}
 	s.changed()
 }
 
@@ -171,19 +178,33 @@ func (s *Station) lockInput(params json.RawMessage) (bool, string) {
 		return false, ErrNotImplemented.Error()
 	}
 	var p struct {
-		Minutes int `json:"minutes"`
+		Minutes     int  `json:"minutes"`
+		WhileRemote bool `json:"while_remote"` // until the live view (remote session) ends
 	}
 	if json.Unmarshal(params, &p) != nil || p.Minutes < 0 || time.Duration(p.Minutes)*time.Minute > MaxInputLock {
 		return false, "bad_params"
+	}
+	remoteID := ""
+	if p.WhileRemote {
+		s.mu.Lock()
+		if s.remote != nil {
+			remoteID = s.remote.id
+		}
+		s.mu.Unlock()
+		if remoteID == "" {
+			return false, "no_remote"
+		}
+		p.Minutes = int(MaxInputLock / time.Minute) // a safety end, in case the session never ends
 	}
 	if err := s.Screen.LockInput(p.Minutes * 60); err != nil {
 		return false, "lock_failed"
 	}
 	s.mu.Lock()
 	if p.Minutes == 0 {
-		s.inputLockUntil = 0
+		s.inputLockUntil, s.inputLockRemote = 0, ""
 	} else {
 		s.inputLockUntil = s.Now().Add(time.Duration(p.Minutes) * time.Minute).Unix()
+		s.inputLockRemote = remoteID
 	}
 	s.mu.Unlock()
 	s.changed()

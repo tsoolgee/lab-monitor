@@ -232,3 +232,7 @@ def test_station_footer():
 
 def test_input_lock_text():
     assert texts.input_lock_text(1794297600).startswith("העכבר והמקלדת נעולים על ידי האחראי עד ")
+
+
+def test_input_lock_while_remote_text():
+    assert "עד שיסיים" in texts.input_lock_text(1, True)

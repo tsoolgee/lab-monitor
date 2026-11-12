@@ -142,3 +142,29 @@ type lockScreen struct{}
 func (lockScreen) Frame(int, int) ([]byte, error) { return nil, nil }
 func (lockScreen) LockInput(int) error            { return nil }
 func (lockScreen) Input(screen.Input) error       { return nil }
+
+// "Locked while I control": ends together with the live view; needs one to be open.
+func TestLockInputWhileRemote(t *testing.T) {
+	st := &Station{Now: time.Now}
+	st.Screen = lockScreen{}
+	if ok, res := st.lockInput([]byte(`{"while_remote":true}`)); ok || res != "no_remote" {
+		t.Fatalf("without a live view: %v %s", ok, res)
+	}
+	st.remote = &remoteSession{id: "r1", level: "control", cancel: func() {}}
+	if ok, _ := st.lockInput([]byte(`{"while_remote":true}`)); !ok {
+		t.Fatal("lock failed")
+	}
+	st.mu.Lock()
+	sn := st.snapshotLocked()
+	st.mu.Unlock()
+	if sn.InputLocked == 0 || !sn.InputLockRemote {
+		t.Fatalf("must be locked for the live view: %+v", sn.InputLocked)
+	}
+	st.stopRemote("r1")
+	st.mu.Lock()
+	sn = st.snapshotLocked()
+	st.mu.Unlock()
+	if sn.InputLocked != 0 {
+		t.Fatal("the live view ended: the lock must end too")
+	}
+}

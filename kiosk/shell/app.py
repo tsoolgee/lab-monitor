@@ -162,7 +162,7 @@ class Shell:
                 self.chat_message(state["message"])
         locked_in = (state or {}).get("input_locked_until") or 0
         if locked_in and locked_in != getattr(self, "input_lock_shown", 0):
-            self.popup(texts.input_lock_text(locked_in))  # closes by itself (the mouse is locked)
+            self.popup(texts.input_lock_text(locked_in, bool((state or {}).get("input_locked_remote"))))  # closes by itself
         self.input_lock_shown = locked_in
         remote = bool(state and state.get("remote_active"))
         if remote and not getattr(self, "remote_shown", False):

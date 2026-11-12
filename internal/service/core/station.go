@@ -113,6 +113,7 @@ type Snapshot struct {
 	Version      string   `json:"version,omitempty"` // this station's software version (shown on the screen)
 	BarMode      string   `json:"bar_mode,omitempty"`
 	InputLocked  int64    `json:"input_locked_until,omitempty"` // mouse and keyboard locked by the administrator until
+	InputLockRemote bool  `json:"input_locked_remote,omitempty"` // ...for as long as the administrator controls the station
 	LoginTitle   string   `json:"login_title,omitempty"`
 	BarPos       *BarPos  `json:"bar_pos,omitempty"`
 	Session      *Session `json:"session,omitempty"`
@@ -167,6 +168,7 @@ type Station struct {
 	notify       chan struct{}
 	remote       *remoteSession
 	inputLockUntil int64 // the station's mouse and keyboard are locked until (unix)
+	inputLockRemote string // locked "while I control": the remote session it ends with
 	// LaunchElevated starts a program with the service's rights in a session (the host sets it)
 	LaunchElevated func(exe, args string, session uint32) error
 	// Screen is set by the Windows host (screenshots + remote control).
@@ -241,6 +243,7 @@ func (s *Station) snapshotLocked() Snapshot {
 	sn.BarPos = s.p.BarPos
 	if s.inputLockUntil > now {
 		sn.InputLocked = s.inputLockUntil
+		sn.InputLockRemote = s.inputLockRemote != ""
 	}
 	sn.CanLogin = s.connected && !s.p.Locked && s.p.Session == nil
 	sv, lc := s.exitLocked()
