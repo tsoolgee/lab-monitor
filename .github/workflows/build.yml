@@ -25,7 +25,7 @@ jobs:
       - name: Tests (new kiosk package)
         working-directory: .
         run: |
-          pip install pytest
+          pip install pytest argon2-cffi
           python -m pytest -q
       - run: python build.py
       - name: Package
