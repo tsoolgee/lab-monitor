@@ -210,7 +210,12 @@ func (a *Admin) remoteFrameHTTP(w http.ResponseWriter, r *http.Request, s *Sessi
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	writeScrambled(w, f)
+	if r.URL.Query().Get("fmt") == "json" { // the NetFree method: no image on the way
+		writeScrambled(w, f)
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg") // the regular method
+	w.Write(f)
 }
 
 // remoteInputHTTP: input events from a viewer without a WebSocket.

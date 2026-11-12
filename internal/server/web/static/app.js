@@ -471,9 +471,11 @@ function openRemote(station) {
       { name: "showname", label: "להציג את השם שלי ליד העכבר בעמדה (שם התצוגה, כשהעמדה רואה שהתחברתי)", type: "checkbox", value: !!pref.showname }] : []),
     { name: "speed", label: "מהירות", type: "select", value: pref.speed || "normal",
       options: [["fast", "מהיר (תמונה קטנה יותר)"], ["normal", "רגיל"], ["sharp", "חד (לקריאת טקסט קטן)"]] },
+    { name: "method", label: "שיטת חיבור", type: "select", value: pref.method || "auto",
+      options: [["auto", "אוטומטי — מנסה את הרגילה, ואם לא מגיעה תמונה עובר לבד לשיטה של נטפרי"], ["direct", "רגילה (מהירה)"], ["netfree", "מותאמת לנטפרי (התמונה עוברת כטקסט מוצפן)"]] },
     { html: `<p class="muted small">כל חיבור נרשם ביומן, גם בלי הודעה בעמדה.</p>` }],
     async v => {
-      try { localStorage.setItem("remote_pref", JSON.stringify({ notify: v.notify, speed: v.speed, lockin: !!v.lockin, showname: !!v.showname })); } catch { }
+      try { localStorage.setItem("remote_pref", JSON.stringify({ notify: v.notify, speed: v.speed, method: v.method, lockin: !!v.lockin, showname: !!v.showname })); } catch { }
       startRemoteView(station, v);
     }, "חיבור");
 }
@@ -506,7 +508,7 @@ async function startRemoteView(station, opt) {
   const disconnected = why => {
     if (lost || closed) return;
     lost = true; closed = true;
-    try { ws.close(); } catch { }
+    try { if (ws) ws.close(); } catch { }
     api("POST", `remote/${r.remote_id}/stop`).catch(() => { });
     const ov = h(`<div class="remote-lost"><div><div class="big">🔌 החיבור התנתק</div><div class="muted">${esc(why || "")}</div>
       <div class="toolbar" style="justify-content:center"><button class="primary" data-retry>ניסיון חוזר</button><button data-exit>יציאה</button></div></div></div>`);
@@ -516,18 +518,20 @@ async function startRemoteView(station, opt) {
     $("[data-retry]", ov).onclick = () => { finish(); startRemoteView(station, opt); };
     $("[data-exit]", ov).onclick = () => finish();
   };
+  const method = opt.method || "auto";
+  const asText = method !== "direct"; // over HTTP: "auto" uses the NetFree way (it works everywhere)
   const poll = async () => {
     polling = true;
-    status.textContent = frames ? "" : "מתחבר (בלי WebSocket)…";
+    status.textContent = frames ? "" : (asText ? "מתחבר בשיטה של נטפרי…" : "מתחבר…");
     while (!closed) {
       try {
-        const res = await fetch(`${API}remote/${r.remote_id}/frame?after=${seq}`, { credentials: "same-origin", cache: "no-store" });
+        const res = await fetch(`${API}remote/${r.remote_id}/frame?after=${seq}${asText ? "&fmt=json" : ""}`, { credentials: "same-origin", cache: "no-store" });
         if (res.status === 404) { disconnected("השליטה הסתיימה בשרת (פג זמן, העמדה התנתקה או שהחיבור נסגר)"); return; }
         if (res.status === 401) { disconnected("ההתחברות שלך ללוח פגה — צריך להיכנס מחדש"); return; }
         fails = 0;
         seq = +res.headers.get("X-Frame-Seq") || seq;
         const er = res.headers.get("X-Remote-Error");
-        if (res.status === 200) show(await unscramble(res));
+        if (res.status === 200) show(asText ? await unscramble(res) : await res.blob());
         showErr(er ? decodeURIComponent(er.replace(/\+/g, " ")) : "");
       } catch {
         if (++fails >= 8) { disconnected("אין קשר לשרת"); return; } // ~10 seconds without the server
@@ -543,17 +547,22 @@ async function startRemoteView(station, opt) {
     flushing = false;
     if (queue.length) flush();
   };
-  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${API}remote/${r.remote_id}/ws`);
-  ws.binaryType = "blob";
-  ws.onmessage = m => {
-    if (typeof m.data === "string") { try { showErr(JSON.parse(m.data).error); } catch { } return; }
-    show(m.data);
-  };
-  ws.onclose = () => { if (!closed && !polling) poll(); }; // blocked or dropped: go on over HTTP
-  setTimeout(() => { if (!frames && !closed && !polling && ws.readyState !== 1) { try { ws.close(); } catch { } } }, 6000);
+  let ws = null;
+  if (method === "netfree") poll();
+  else {
+    ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${API}remote/${r.remote_id}/ws`);
+    ws.binaryType = "blob";
+    ws.onmessage = m => {
+      if (typeof m.data === "string") { try { showErr(JSON.parse(m.data).error); } catch { } return; }
+      show(m.data);
+    };
+    ws.onclose = () => { if (!closed && !polling) poll(); }; // blocked or dropped: go on over HTTP
+    // open but no picture (a filter on the way, like NetFree, holds it): go on over HTTP
+    setTimeout(() => { if (!frames && !closed && !polling) { try { ws.onclose = null; ws.close(); } catch { } poll(); } }, 6000);
+  }
   const send = ev => {
     if (!control) return;
-    if (!polling && ws.readyState === 1) ws.send(JSON.stringify(ev));
+    if (!polling && ws && ws.readyState === 1) ws.send(JSON.stringify(ev));
     else { queue.push(ev); flush(); }
   };
   const pos = e => { const b = img.getBoundingClientRect(); return { x: Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)), y: Math.min(1, Math.max(0, (e.clientY - b.top) / b.height)) }; };
@@ -599,7 +608,7 @@ async function startRemoteView(station, opt) {
   // closing the tab or the browser ends the control too (the server also ends it after 15 s without a viewer)
   const onLeave = () => { try { fetch(`${API}remote/${r.remote_id}/stop`, { method: "POST", keepalive: true, credentials: "same-origin", headers: { "X-CSRF-Token": csrf } }); } catch { } };
   window.addEventListener("pagehide", onLeave);
-  const finish = () => { closed = true; window.removeEventListener("pagehide", onLeave); try { ws.close(); } catch { } if (!lost) api("POST", `remote/${r.remote_id}/stop`).catch(() => { }); if (last) URL.revokeObjectURL(last); dlg.remove(); };
+  const finish = () => { closed = true; window.removeEventListener("pagehide", onLeave); try { if (ws) ws.close(); } catch { } if (!lost) api("POST", `remote/${r.remote_id}/stop`).catch(() => { }); if (last) URL.revokeObjectURL(last); dlg.remove(); };
   const close = finish;
   $("[data-close]", dlg).onclick = close;
   dlg.addEventListener("cancel", e => { e.preventDefault(); close(); });
