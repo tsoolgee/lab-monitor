@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"crypto/rand"
 	"context"
 	"encoding/json"
 	"errors"
@@ -58,6 +59,10 @@ func (a *Admin) screenshotImage(w http.ResponseWriter, r *http.Request, s *Sessi
 	b, err := os.ReadFile(filepath.Join(a.Hub.DataDir, shot.File))
 	if err != nil {
 		fail(w, http.StatusNotFound, "not_found")
+		return
+	}
+	if r.URL.Query().Get("enc") == "1" { // the panel decodes it (filters like NetFree replace real images)
+		writeScrambled(w, b)
 		return
 	}
 	w.Header().Set("Content-Type", "image/jpeg")
@@ -200,8 +205,7 @@ func (a *Admin) remoteFrameHTTP(w http.ResponseWriter, r *http.Request, s *Sessi
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	w.Header().Set("Content-Type", "image/jpeg")
-	w.Write(f)
+	writeScrambled(w, f)
 }
 
 // remoteInputHTTP: input events from a viewer without a WebSocket.
@@ -224,4 +228,21 @@ func (a *Admin) remoteInputHTTP(w http.ResponseWriter, r *http.Request, s *Sessi
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// writeScrambled sends an image as plain data, XORed with a random byte: a
+// filter on the way (NetFree replaces every image with "sent for inspection")
+// sees no image, and the panel turns it back into one in the browser.
+func writeScrambled(w http.ResponseWriter, b []byte) {
+	var k [1]byte
+	rand.Read(k[:])
+	key := k[0] | 1
+	out := make([]byte, len(b))
+	for i, c := range b {
+		out[i] = c ^ key
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Scramble", strconv.Itoa(int(key)))
+	w.Write(out)
 }

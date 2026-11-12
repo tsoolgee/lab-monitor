@@ -423,7 +423,7 @@ async function showStationHistory(station) {
 // ---------- screenshots & remote (T-15) ----------
 async function showShots(station) {
   const list = await run(() => api("GET", `screenshots?station=${encodeURIComponent(station)}`));
-  const imgs = (list || []).slice(0, 12).map(x => `<figure class="shot"><a href="${API}screenshots/${x.ID}/image" target="_blank" rel="noopener"><img loading="lazy" src="${API}screenshots/${x.ID}/image" alt=""></a><figcaption>${fmtTime(x.TS)}</figcaption></figure>`).join("");
+  const imgs = (list || []).slice(0, 12).map(x => `<figure class="shot"><a href="#" data-shotid="${x.ID}"><img data-shotimg="${x.ID}" alt=""></a><figcaption>${fmtTime(x.TS)}</figcaption></figure>`).join("");
   dialog(`צילומי מסך — ${station}`, [{ html: `<div class="shots">${imgs || '<p class="muted">אין צילומים</p>'}</div>` }],
     async () => { await api("POST", "commands", { station_ids: [station], type: "Screenshot" }); toast("התבקש צילום חדש"); setTimeout(() => showShots(station), 2500); }, "צלם עכשיו");
 }
@@ -509,7 +509,7 @@ async function startRemoteView(station, opt) {
         if (res.status === 404) { status.textContent = "החיבור נסגר"; return; }
         seq = +res.headers.get("X-Frame-Seq") || seq;
         const er = res.headers.get("X-Remote-Error");
-        if (res.status === 200) show(await res.blob());
+        if (res.status === 200) show(await unscramble(res));
         showErr(er ? decodeURIComponent(er.replace(/\+/g, " ")) : "");
       } catch { await new Promise(ok => setTimeout(ok, 1000)); }
     }
@@ -1352,3 +1352,25 @@ function lockInputDialog(what, send, again) {
     { html: `<p class="muted small">מי שיושב בעמדה לא יוכל להזיז את העכבר או להקליד, ויראה הודעה על כך. אתה ממשיך לשלוט מ"מסך חי". בסוף הזמן זה משתחרר לבד, ואפשר לשחרר קודם.</p>` }],
     v => send(+v.minutes), again ? "קביעה" : "נעילה");
 }
+
+// images come scrambled (see writeScrambled on the server): back to a JPEG here
+async function unscramble(res) {
+  const key = +res.headers.get("X-Scramble") || 0;
+  const b = new Uint8Array(await res.arrayBuffer());
+  if (key) for (let i = 0; i < b.length; i++) b[i] ^= key;
+  return new Blob([b], { type: "image/jpeg" });
+}
+// screenshots in a dialog: loaded through fetch so a filter on the way can't swap them
+const shotObserver = new MutationObserver(() => {
+  $$("img[data-shotimg]:not([src])").forEach(async img => {
+    img.src = "data:,";
+    try {
+      const res = await fetch(`${API}screenshots/${img.dataset.shotimg}/image?enc=1`, { credentials: "same-origin" });
+      const url = URL.createObjectURL(await unscramble(res));
+      img.src = url;
+      const a = img.closest("a");
+      if (a) a.onclick = e => { e.preventDefault(); window.open(url, "_blank"); };
+    } catch { }
+  });
+});
+shotObserver.observe(document.body, { childList: true, subtree: true });
