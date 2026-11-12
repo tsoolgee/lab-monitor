@@ -24,5 +24,26 @@ bcdedit.exe /set "{current}" recoveryenabled Yes | Out-Null
 bcdedit.exe /deletevalue "{current}" bootstatuspolicy | Out-Null
 bcdedit.exe /deletevalue "{globalsettings}" advancedoptions | Out-Null
 bcdedit.exe /deletevalue "{globalsettings}" optionsedit | Out-Null
+# the kiosk user's own settings that the service kept: proxy, locked proxy page,
+# browser rules, Windows' prevention layer, Office macros off
+try {
+  $sid = (New-Object Security.Principal.NTAccount($KioskUser)).Translate([Security.Principal.SecurityIdentifier]).Value
+  $loadedHere = $false
+  if (-not (Test-Path "Registry::HKEY_USERS\$sid")) {
+    $prof = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid" -ErrorAction SilentlyContinue).ProfileImagePath
+    if ($prof -and (Test-Path "$prof\NTUSER.DAT")) { reg.exe load "HKU\$sid" "$prof\NTUSER.DAT" | Out-Null; $loadedHere = $true }
+  }
+  $u = "Registry::HKEY_USERS\$sid\Software"
+  if (Test-Path $u) {
+    foreach ($k in "Policies\Microsoft\Windows\Safer", "Policies\Microsoft\Office", "Policies\Microsoft\Internet Explorer\Control Panel",
+                   "Policies\Google\Chrome", "Policies\Microsoft\Edge", "Policies\Mozilla\Firefox") {
+      Remove-Item "$u\$k" -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    $is = "$u\Microsoft\Windows\CurrentVersion\Internet Settings"
+    Set-ItemProperty -Path $is -Name ProxyEnable -Value 0 -ErrorAction SilentlyContinue
+    Remove-ItemProperty -Path $is -Name ProxyServer, ProxyOverride -ErrorAction SilentlyContinue
+  }
+  if ($loadedHere) { [gc]::Collect(); reg.exe unload "HKU\$sid" | Out-Null }
+} catch {}
 # the kiosk account itself is disabled, not deleted (its files may matter)
 Disable-LocalUser -Name $KioskUser -ErrorAction SilentlyContinue
