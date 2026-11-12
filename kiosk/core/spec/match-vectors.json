@@ -487,6 +487,82 @@
       },
       "expect": "allowed",
       "why": "the folder rule still covers Windows' own files"
+    },
+    {
+      "name": "approved by hash runs from Downloads",
+      "profile": {
+        "enforce_block": true,
+        "apps": [
+          {
+            "kind": "hash",
+            "value": "AB12CD34"
+          }
+        ]
+      },
+      "proc": {
+        "path": "C:\\Users\\kiosk\\Downloads\\tool.exe",
+        "fileName": "tool.exe",
+        "sha256": "ab12cd34"
+      },
+      "expect": "allowed",
+      "why": "the content is exactly the approved program, wherever it is"
+    },
+    {
+      "name": "approved by hash runs from a writable folder inside System32",
+      "profile": {
+        "enforce_block": true,
+        "apps": [
+          {
+            "kind": "hash",
+            "value": "AB12CD34"
+          }
+        ]
+      },
+      "proc": {
+        "path": "C:\\Windows\\System32\\spool\\drivers\\color\\tool.exe",
+        "fileName": "tool.exe",
+        "sha256": "ab12cd34"
+      },
+      "expect": "allowed",
+      "why": "same: an approved program"
+    },
+    {
+      "name": "path-only approval inside a writable folder stays blocked",
+      "profile": {
+        "enforce_block": true,
+        "apps": [
+          {
+            "kind": "path",
+            "value": "C:\\Users\\Public\\app.exe"
+          }
+        ]
+      },
+      "proc": {
+        "path": "C:\\Users\\Public\\app.exe",
+        "fileName": "app.exe"
+      },
+      "expect": "blocked",
+      "why": "anyone could put any file at that path; approve it by hash instead"
+    },
+    {
+      "name": "path + pinned hash inside a writable folder runs",
+      "profile": {
+        "enforce_block": true,
+        "apps": [
+          {
+            "kind": "path",
+            "value": "C:\\Users\\Public\\app.exe",
+            "sha256": "ab12cd34"
+          }
+        ]
+      },
+      "proc": {
+        "path": "C:\\Users\\Public\\app.exe",
+        "fileName": "app.exe",
+        "sha256": "ab12cd34"
+      },
+      "expect": "allowed",
+      "why": "the content is checked"
     }
   ]
 }

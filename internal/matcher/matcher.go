@@ -6,10 +6,13 @@
 //
 // Decision order (default-deny allow-list):
 //  1. always_block (by file name)        -> blocked, overrides everything
-//  2. path under a user-writable prefix  -> blocked, overrides allow rules
-//  3. a profile allow entry matches      -> allowed
-//  4. EnforceBlock is false              -> allowed (audit only); still reported
-//  5. otherwise                          -> blocked
+//  2. approved by content (hash rule, or path + pinned hash) -> allowed,
+//     wherever the file is: it is exactly the approved program
+//  3. path under a user-writable prefix  -> blocked, overrides path-only rules
+//     (anyone could put any file at that path)
+//  4. a profile allow entry matches      -> allowed
+//  5. EnforceBlock is false              -> allowed (audit only); still reported
+//  6. otherwise                          -> blocked
 package matcher
 
 import "strings"
@@ -100,6 +103,31 @@ func eqCI(a, b string) bool {
 	return strings.ToLower(strings.TrimSpace(a)) == strings.ToLower(strings.TrimSpace(b))
 }
 
+// verified: an approval that checks the file's content (the hash), so it holds
+// in any folder. "" = none.
+func verified(proc ProcInfo, np string, profile AppProfile) string {
+	if proc.SHA256 == "" {
+		return ""
+	}
+	for _, e := range profile.Apps {
+		switch {
+		case e.Kind == KindHash && eqCI(proc.SHA256, e.Value):
+			return "hash"
+		case e.Kind == KindPath && e.SHA256 != "" && eqCI(proc.SHA256, e.SHA256):
+			nv := NormalizePath(e.Value)
+			if (strings.HasSuffix(nv, `\`) && strings.HasPrefix(np, nv)) || np == nv {
+				return "path_pinned"
+			}
+		}
+	}
+	return ""
+}
+
+// Verified reports whether the program is approved by its content (hash).
+func Verified(proc ProcInfo, profile AppProfile) bool {
+	return verified(proc, NormalizePath(proc.Path), profile) != ""
+}
+
 // Decide returns (decision, reason). nil alwaysBlock / blockedPrefixes mean the defaults.
 func Decide(proc ProcInfo, profile AppProfile, alwaysBlock, blockedPrefixes []string) (string, string) {
 	if alwaysBlock == nil {
@@ -116,6 +144,9 @@ func Decide(proc ProcInfo, profile AppProfile, alwaysBlock, blockedPrefixes []st
 	}
 
 	np := NormalizePath(proc.Path)
+	if why := verified(proc, np, profile); why != "" {
+		return Allowed, why
+	}
 	for _, pref := range blockedPrefixes {
 		if strings.HasPrefix(np, NormalizePath(pref)) {
 			return Blocked, "blocked_location"

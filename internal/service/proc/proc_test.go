@@ -138,3 +138,23 @@ func TestScanUserOwnedFile(t *testing.T) {
 		t.Fatal("unknown owner: the path rules decide (allowed here)")
 	}
 }
+
+// The user's own copy of a program approved by hash runs; any other file of theirs does not.
+func TestScanUserFileApprovedByHash(t *testing.T) {
+	kiosk := "S-1-5-21-1-2-3-1001"
+	in := ScanInput{KioskSID: kiosk, Profile: matcher.AppProfile{EnforceBlock: true, Apps: []matcher.AppRule{
+		{Kind: matcher.KindHash, Value: "ab12"}}}, Procs: []Proc{
+		{PID: 1, UserSID: kiosk, Path: `C:\Windows\System32\spool\drivers\color\ok.exe`, Owner: kiosk, SHA256: "AB12"},
+		{PID: 2, UserSID: kiosk, Path: `C:\Windows\System32\spool\drivers\color\bad.exe`, Owner: kiosk, SHA256: "ffff"},
+	}}
+	got := map[uint32]string{}
+	for _, v := range Scan(in) {
+		got[v.Proc.PID] = v.Reason
+	}
+	if _, bad := got[1]; bad {
+		t.Fatalf("approved by hash was blocked: %v", got)
+	}
+	if got[2] != "user_file" {
+		t.Fatalf("not approved: %v", got)
+	}
+}

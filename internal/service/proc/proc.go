@@ -111,7 +111,8 @@ func Scan(in ScanInput) []Verdict {
 		if p.UserSID != in.KioskSID || p.Path == "" {
 			continue
 		}
-		if p.Owner != "" && p.Owner == in.KioskSID {
+		if p.Owner != "" && p.Owner == in.KioskSID &&
+			!matcher.Verified(matcher.ProcInfo{Path: p.Path, SHA256: p.SHA256}, in.Profile) {
 			// the kiosk user made this file (copied, downloaded, saved): never a
 			// program of the catalog, wherever it is - also inside a folder that is
 			// allowed as a whole (a writable folder in System32, C:\anything)

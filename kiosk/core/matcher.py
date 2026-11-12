@@ -93,6 +93,15 @@ def decide(proc: ProcInfo, profile: AppProfile, always_block=None, blocked_prefi
         return ("blocked", "always_block")
 
     np = normalize_path(proc.path)
+    # approved by content (hash): exactly the approved program, in any folder
+    if proc.sha256:
+        for e in profile.apps:
+            if e.kind == "hash" and _eq_ci(proc.sha256, e.value):
+                return ("allowed", "hash")
+            if e.kind == "path" and e.sha256 and _eq_ci(proc.sha256, e.sha256):
+                nv = normalize_path(e.value)
+                if (nv.endswith("\\") and np.startswith(nv)) or np == nv:
+                    return ("allowed", "path_pinned")
     for pref in prefixes:
         if np.startswith(normalize_path(pref)):
             return ("blocked", "blocked_location")
