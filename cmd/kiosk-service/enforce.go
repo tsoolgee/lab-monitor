@@ -21,14 +21,8 @@ func startEnforcement(ctx context.Context, st *core.Station, cfg core.Config, en
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	px := &netguard.Proxy{Log: st.Log,
 		Rules: func() netguard.Rules {
-			sn := st.Snapshot()
-			if sn.Maintenance {
+			if st.Snapshot().Maintenance {
 				// out of the kiosk (F8 / maintenance): the web is open until the lock is back
-				return netguard.Rules{Enabled: true, Allow: []string{"*"}, AllowInternal: true}
-			}
-			if sn.Session != nil && sn.Session.KioskAdmin {
-				// a kiosk admin (marked on the server) is logged in: no site list for them,
-				// including the local network; it closes again when they log out
 				return netguard.Rules{Enabled: true, Allow: []string{"*"}, AllowInternal: true}
 			}
 			p := st.Policy()
@@ -62,19 +56,6 @@ func startEnforcement(ctx context.Context, st *core.Station, cfg core.Config, en
 			// someone changed our proxy settings or firewall rules: critical, and already restored
 			OnTamper: func(kind, detail string) {
 				st.ReportEvent("security", "critical", map[string]any{"kind": kind, "changed": detail, "restored": true})
-			},
-			// a kiosk admin (marked on the server) is logged in: straight to the
-			// network, no proxy and no firewall block, until they log out
-			Open: func() bool {
-				sn := st.Snapshot()
-				return sn.Session != nil && sn.Session.KioskAdmin
-			},
-			OnOpen: func(open bool) {
-				if open {
-					st.ReportEvent("security", "info", map[string]any{"kind": "admin_network_open"})
-				} else {
-					st.ReportEvent("security", "info", map[string]any{"kind": "admin_network_closed"})
-				}
 			}}
 		go guard.Run(ctx, time.Minute)
 	}

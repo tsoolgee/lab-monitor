@@ -213,29 +213,3 @@ func TestProxyRegistryBypassAndFirefox(t *testing.T) {
 		}
 	}
 }
-
-// A kiosk admin: the proxy off, everything else (no DoH / QUIC) unchanged; the
-// firewall rules disabled, not removed.
-func TestAdminOpen(t *testing.T) {
-	reg := ProxyRegistry("127.0.0.1:3128")
-	off := ProxyOff(reg)
-	if len(off) != len(reg) {
-		t.Fatal("keys changed")
-	}
-	for k, v := range off {
-		if strings.HasSuffix(k, "|ProxyEnable") {
-			if v != uint32(0) {
-				t.Fatalf("%s = %v", k, v)
-			}
-		} else if v != reg[k] {
-			t.Fatalf("%s changed", k)
-		}
-	}
-	if reg[`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings|ProxyEnable`] != uint32(1) {
-		t.Fatal("the original must not change")
-	}
-	s := OpenScript()
-	if !strings.Contains(s, "Disable-NetFirewallRule") || strings.Contains(s, "Remove-NetFirewallRule") || !strings.Contains(s, RuleGroup) {
-		t.Fatal(s)
-	}
-}

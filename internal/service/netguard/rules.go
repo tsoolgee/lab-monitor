@@ -75,14 +75,6 @@ func quoteList(csv string) []string {
 	return out
 }
 
-// OpenScript turns our block rules off (they stay in place, disabled): a kiosk
-// admin is logged in and goes out directly, not through the proxy. ApplyScript
-// brings them back on.
-func OpenScript() string {
-	return "$ProgressPreference='SilentlyContinue'\n" +
-		"Get-NetFirewallRule -Group " + psQuote(RuleGroup) + " -ErrorAction SilentlyContinue | Disable-NetFirewallRule\n'ok'\n"
-}
-
 // VerifyScript prints "ok" only if every profile is on and all our rules exist, enabled, with the right user.
 func VerifyScript(rules []RuleSpec) string {
 	var b strings.Builder
@@ -113,19 +105,6 @@ func UserProxyRegistry(sid, proxyAddr string) map[string]any {
 // dot) used to go direct, straight into the firewall block: the browser showed
 // "no connection" instead of the kiosk's block page, and nothing was reported.
 const LocalBypass = "localhost;127.0.0.1"
-
-// ProxyOff is the same registry values with the proxy turned off (a kiosk
-// admin is logged in); everything else (no DoH / QUIC...) stays.
-func ProxyOff(reg map[string]any) map[string]any {
-	out := make(map[string]any, len(reg))
-	for k, v := range reg {
-		if strings.HasSuffix(k, "|ProxyEnable") {
-			v = uint32(0)
-		}
-		out[k] = v
-	}
-	return out
-}
 
 // ProxyRegistry is the machine-wide proxy policy for the kiosk session
 // (WinINet/Edge/Chrome honour it). ProxySettingsPerUser=0 stops the user from
