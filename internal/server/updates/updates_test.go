@@ -205,3 +205,27 @@ func TestSeparateStationVersion(t *testing.T) {
 		t.Fatal("the server file of the release")
 	}
 }
+
+// A folder named like a station version may hold another station package:
+// the files come from the release whose package is that version.
+func TestFilePathByPackageVersion(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	mk := func(release, station, content string) {
+		d := filepath.Join(s.Dir, release)
+		os.MkdirAll(d, 0o700)
+		os.WriteFile(filepath.Join(d, "kiosk-service.exe"), []byte(content), 0o600)
+		os.WriteFile(filepath.Join(d, "manifest.json"), []byte(`{"version":"`+station+`","files":{"kiosk-service.exe":"x"}}`), 0o600)
+	}
+	mk("0.0.25", "0.0.24", "old") // a server-only release
+	mk("0.0.27", "0.0.25", "new")
+	p, err := s.FilePath("0.0.25", "kiosk-service.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(p); string(b) != "new" {
+		t.Fatalf("served %s: %q", p, b)
+	}
+	if _, err := s.FilePath("0.0.26", "kiosk-service.exe"); err == nil {
+		t.Fatal("no package with that version")
+	}
+}

@@ -72,7 +72,6 @@ document.addEventListener("click", async e => {
   } else if (act === "live") {
     const on = (state.stations || []).filter(x => x.connected).map(x => x.StationID);
     if (!on.length) { toast("אין עמדה מחוברת", true); return; }
-    if (on.length === 1) { openRemote(on[0]); return; }
     dialog("מסך חי — איזו עמדה?", [{ name: "st", label: "עמדה", type: "select", options: on.map(x => [x, x]) }],
       async v => { setTimeout(() => openRemote(v.st), 50); }, "המשך");
   } else if (act === "stations") {

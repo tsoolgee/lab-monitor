@@ -325,15 +325,16 @@ func (s Store) Versions() []string {
 
 // FilePath returns the path of a station file of a downloaded version, verified against the manifest.
 func (s Store) FilePath(version, name string) (string, error) {
-	dir := version
-	m, err := s.Manifest(version)
-	if err != nil { // a station asks by its own version number: find the release that carries it
-		if dir = s.ReleaseForStation(version); dir == "" {
-			return "", err
-		}
-		if m, err = s.Manifest(dir); err != nil {
-			return "", err
-		}
+	// a station asks by its own version number: the release whose package IS
+	// that version (a folder may carry another one: "0.0.25" can be a server
+	// release whose station package is 0.0.24)
+	dir := s.ReleaseForStation(version)
+	if dir == "" {
+		return "", errors.New("no package for this station version")
+	}
+	m, err := s.Manifest(dir)
+	if err != nil {
+		return "", err
 	}
 	if _, ok := m.Files[name]; !ok || !ValidFile(name) {
 		return "", errors.New("not in manifest")
