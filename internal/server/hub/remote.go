@@ -173,6 +173,7 @@ var ErrStationOffline = errors.New("station_offline")
 type RemoteOpts struct {
 	FPS, MaxW, Quality int
 	Silent             bool
+	Label              string // the admin's display name next to the station's mouse ("" = none)
 }
 
 // RemotePreset maps the panel's choice to frame settings.
@@ -215,7 +216,7 @@ func (h *Hub) StartRemoteX(ctx context.Context, stationID string, adminID int64,
 	rs.mu.Lock()
 	rs.m[r.ID] = r
 	rs.mu.Unlock()
-	if _, err := h.Enqueue(ctx, stationID, protocol.CmdStartRemote, protocol.RemoteParams{RemoteID: r.ID, Level: level, FPS: o.FPS, MaxW: o.MaxW, Quality: o.Quality, Silent: o.Silent}, time.Minute, fmt.Sprintf("admin:%d", adminID)); err != nil {
+	if _, err := h.Enqueue(ctx, stationID, protocol.CmdStartRemote, protocol.RemoteParams{RemoteID: r.ID, Level: level, FPS: o.FPS, MaxW: o.MaxW, Quality: o.Quality, Silent: o.Silent, Label: o.Label}, time.Minute, fmt.Sprintf("admin:%d", adminID)); err != nil {
 		h.StopRemote(context.Background(), r.ID, ip)
 		return nil, err
 	}

@@ -214,6 +214,7 @@ type RemoteParams struct {
 	MaxW     int    `json:"max_w,omitempty"`
 	Quality  int    `json:"quality,omitempty"` // JPEG quality (0 = the station's default)
 	Silent   bool   `json:"silent,omitempty"`  // the user is not told that someone is watching (the audit log still records it)
+	Label    string `json:"label,omitempty"`   // shown next to the station's mouse while controlling (the admin's display name)
 }
 
 // WelcomeBody is the first message after the station connects.

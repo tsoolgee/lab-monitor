@@ -169,6 +169,7 @@ class Shell:
         if locked_in and locked_in != getattr(self, "input_lock_shown", 0):
             self.popup(texts.input_lock_text(locked_in, bool((state or {}).get("input_locked_remote"))))  # closes by itself
         self.input_lock_shown = locked_in
+        self.cursor_label((state or {}).get("remote_label") or "")
         remote = bool(state and state.get("remote_active"))
         if remote and not getattr(self, "remote_shown", False):
             self.popup("האחראי מתחבר למסך הזה" + (" ושולט בו" if state.get("remote_level") == "control" else ""))
@@ -548,6 +549,39 @@ class Shell:
         top.after(20000, lambda: top.winfo_exists() and top.destroy())
 
     # ---------- chat with the administrator ----------
+    def cursor_label(self, text: str) -> None:
+        """The administrator's name next to the mouse while they control the station (like AnyDesk)."""
+        top = getattr(self, "label_top", None)
+        if not text:
+            if top is not None:
+                try:
+                    top.destroy()
+                except Exception:
+                    pass
+                self.label_top = None
+            return
+        if top is None:
+            top = tk.Toplevel(self.root)
+            top.overrideredirect(True)
+            top.attributes("-topmost", True)
+            try:
+                top.attributes("-alpha", 0.9)
+            except Exception:
+                pass
+            self.label_var = tk.StringVar()
+            tk.Label(top, textvariable=self.label_var, bg="#E67814", fg="white", font=(FONT, 10, "bold"), padx=6, pady=1).pack()
+            self.label_top = top
+
+            def follow():
+                if self.label_top is None or not self.label_top.winfo_exists():
+                    return
+                x, y = self.root.winfo_pointerxy()
+                self.label_top.geometry(f"+{x + 16}+{y + 18}")
+                self.label_top.lift()
+                self.label_top.after(40, follow)
+            follow()
+        self.label_var.set(f"🖱 {text}")
+
     def contact_admin(self) -> None:
         """The user writes to the administrator (in the panel: "requests", per user),
         with the conversation so far (also answers that came while they were away)."""

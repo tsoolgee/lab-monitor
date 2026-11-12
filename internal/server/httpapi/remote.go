@@ -77,6 +77,7 @@ func (a *Admin) startRemote(w http.ResponseWriter, r *http.Request, s *Session) 
 		Level     string `json:"level"`
 		Speed     string `json:"speed"`  // fast | normal | sharp
 		Silent    bool   `json:"silent"` // the user is not shown that someone connected
+		ShowName  bool   `json:"show_name"` // my display name next to the station's mouse
 	}
 	if !readJSON(w, r, 1<<10, &req) {
 		return
@@ -93,6 +94,9 @@ func (a *Admin) startRemote(w http.ResponseWriter, r *http.Request, s *Session) 
 	}
 	o := hub.RemotePreset(req.Speed)
 	o.Silent = req.Silent
+	if req.ShowName && !req.Silent && req.Level == "control" {
+		o.Label = s.Admin.ShownName()
+	}
 	rm, err := a.Hub.StartRemoteX(r.Context(), req.StationID, s.Admin.ID, req.Level, s.IP, o)
 	if errors.Is(err, hub.ErrStationOffline) {
 		fail(w, http.StatusConflict, "station_offline")

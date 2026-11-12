@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"database/sql"
 	"errors"
 	"strings"
@@ -32,17 +33,26 @@ type Admin struct {
 	Disabled      bool
 	TOTPOff       bool // two-step login turned off by the admin for their own account
 	CreatedAt     int64
+	DisplayName   string // what station users see ("" = "מנהל <id>")
+}
+
+// ShownName is the admin's name for station users (never the username).
+func (a Admin) ShownName() string {
+	if strings.TrimSpace(a.DisplayName) != "" {
+		return a.DisplayName
+	}
+	return fmt.Sprintf("מנהל %d", a.ID)
 }
 
 const adminCols = `id, username, password_hash, totp_secret, totp_confirmed, totp_last_step, role, allowed_ips,
- failed_logins, locked_until, last_login, disabled, totp_off, created_at`
+ failed_logins, locked_until, last_login, disabled, totp_off, created_at, display_name`
 
 func scanAdmin(r interface{ Scan(...any) error }) (Admin, error) {
 	var a Admin
 	var conf, dis, off int64
 	var lu, ll sql.NullInt64
 	err := r.Scan(&a.ID, &a.Username, &a.PasswordHash, &a.TOTPSecret, &conf, &a.TOTPLastStep, &a.Role, &a.AllowedIPs,
-		&a.FailedLogins, &lu, &ll, &dis, &off, &a.CreatedAt)
+		&a.FailedLogins, &lu, &ll, &dis, &off, &a.CreatedAt, &a.DisplayName)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrNotFound
 	}
@@ -224,4 +234,14 @@ func (t *Tx) DeleteAdminSessions(adminID int64) error {
 func (t *Tx) PruneAdminSessions() error {
 	_, err := t.exec(`DELETE FROM admin_sessions WHERE expires_at < ?`, t.now)
 	return err
+}
+
+// SetAdminDisplayName sets the name station users see.
+func (t *Tx) SetAdminDisplayName(id int64, name string) error {
+	name = strings.TrimSpace(name)
+	if len([]rune(name)) > 40 {
+		name = string([]rune(name)[:40])
+	}
+	res, err := t.exec(`UPDATE admins SET display_name=? WHERE id=?`, name, id)
+	return mustAffect(res, err)
 }

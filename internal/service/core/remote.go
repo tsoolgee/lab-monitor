@@ -23,6 +23,7 @@ type remoteSession struct {
 	id     string
 	level  string
 	silent bool // the Shell does not show "someone is watching"
+	label  string // shown next to the mouse while controlling
 	cancel context.CancelFunc
 }
 
@@ -69,7 +70,7 @@ func (s *Station) startRemote(p protocol.RemoteParams) (bool, string) {
 	s.stopRemote("")
 	ctx, cancel := context.WithTimeout(context.Background(), MaxRemote)
 	s.mu.Lock()
-	s.remote = &remoteSession{id: p.RemoteID, level: p.Level, silent: p.Silent, cancel: cancel}
+	s.remote = &remoteSession{id: p.RemoteID, level: p.Level, silent: p.Silent, label: p.Label, cancel: cancel}
 	s.mu.Unlock()
 	s.changed() // the Shell shows "someone is viewing this screen"
 	go func() {

@@ -125,6 +125,7 @@ type Snapshot struct {
 	// RemoteActive: an administrator is viewing (or controlling) this screen
 	RemoteActive bool   `json:"remote_active"`
 	RemoteLevel  string `json:"remote_level,omitempty"`
+	RemoteLabel  string `json:"remote_label,omitempty"` // the administrator's name next to the mouse
 	// Desktop: start the Windows desktop behind the kiosk screens (explorer is a
 	// system program). FileExplorer: File Explorer windows are allowed.
 	Desktop      bool `json:"desktop"`
@@ -252,7 +253,7 @@ func (s *Station) snapshotLocked() Snapshot {
 	sv, lc := s.exitLocked()
 	sn.ExitEnabled = sv != nil || lc != nil
 	if s.remote != nil && !s.remote.silent {
-		sn.RemoteActive, sn.RemoteLevel = true, s.remote.level
+		sn.RemoteActive, sn.RemoteLevel, sn.RemoteLabel = true, s.remote.level, s.remote.label
 	}
 	if s.cfg.Server != "" {
 		sn.PanelLocal = "https://" + s.cfg.Server + "/"

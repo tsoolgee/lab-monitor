@@ -467,12 +467,13 @@ function openRemote(station) {
   try { pref = JSON.parse(localStorage.getItem("remote_pref") || "{}"); } catch { }
   dialog(`חיבור למסך ${station}`, [
     { name: "notify", label: "העמדה תראה שהתחברתי", type: "checkbox", value: pref.notify !== false },
-    ...(can("remote_control") ? [{ name: "lockin", label: "לנעול את העכבר והמקלדת בעמדה כל זמן שאני מחובר", type: "checkbox", value: !!pref.lockin }] : []),
+    ...(can("remote_control") ? [{ name: "lockin", label: "לנעול את העכבר והמקלדת בעמדה כל זמן שאני מחובר", type: "checkbox", value: !!pref.lockin },
+      { name: "showname", label: "להציג את השם שלי ליד העכבר בעמדה (שם התצוגה, כשהעמדה רואה שהתחברתי)", type: "checkbox", value: !!pref.showname }] : []),
     { name: "speed", label: "מהירות", type: "select", value: pref.speed || "normal",
       options: [["fast", "מהיר (תמונה קטנה יותר)"], ["normal", "רגיל"], ["sharp", "חד (לקריאת טקסט קטן)"]] },
     { html: `<p class="muted small">כל חיבור נרשם ביומן, גם בלי הודעה בעמדה.</p>` }],
     async v => {
-      try { localStorage.setItem("remote_pref", JSON.stringify({ notify: v.notify, speed: v.speed, lockin: !!v.lockin })); } catch { }
+      try { localStorage.setItem("remote_pref", JSON.stringify({ notify: v.notify, speed: v.speed, lockin: !!v.lockin, showname: !!v.showname })); } catch { }
       startRemoteView(station, v);
     }, "חיבור");
 }
@@ -480,7 +481,7 @@ function openRemote(station) {
 async function startRemoteView(station, opt) {
   const control = can("remote_control");
   let r;
-  try { r = await api("POST", "remote", { station_id: station, level: control ? "control" : "view", speed: opt.speed, silent: !opt.notify }); }
+  try { r = await api("POST", "remote", { station_id: station, level: control ? "control" : "view", speed: opt.speed, silent: !opt.notify, show_name: !!opt.showname }); }
   catch (e) { toast(e.code === "station_offline" ? "העמדה לא מחוברת" : e.code === "remote_disabled" ? "שליטה מרחוק כבויה בהגדרות" : e.message, true); return; }
   const dlg = h(`<dialog class="remote"><div class="toolbar"><b>${esc(station)}</b><span class="muted">${control ? "שליטה" : "צפייה בלבד"} · ${opt.notify ? "העמדה רואה שהתחברת" : "בלי הודעה בעמדה"} · נרשם ביומן</span><span class="spacer"></span><button data-close>סגירה</button></div>
     <img alt="" tabindex="0" draggable="false"><p class="muted small" data-status>מתחבר…</p>
@@ -1061,12 +1062,13 @@ $("#btn-verify").onclick = () => run(async () => {
 // ---------- admins ----------
 loaders.admins = async () => {
   const as = await api("GET", "admins");
-  $("#admin-table").innerHTML = table([["שם", a => `<b>${esc(a.username)}</b>${a.disabled ? ' <span class="pill">מושבת</span>' : ""}`], ["תפקיד", a => ROLE[a.role] || esc(a.role)],
+  $("#admin-table").innerHTML = table([["שם", a => `<b>${esc(a.username)}</b>${a.disabled ? ' <span class="pill">מושבת</span>' : ""}`], ["שם תצוגה (מה שהמשתמשים רואים)", a => esc(a.display_name)], ["תפקיד", a => ROLE[a.role] || esc(a.role)],
     ["אימות דו-שלבי", a => a.two_fa_off ? '<span class="pill warning">כובה על ידו</span>' : a.two_fa ? "✔" : "—"], ["IP מורשים", a => `<span class="ltr">${esc(a.allowed_ips || "הכל")}</span>`], ["כניסה אחרונה", a => fmtTime(a.last_login)],
     ["", a => `<button class="link" data-aedit="${a.id}">עריכה</button><button class="link" data-a2fa="${a.id}">איפוס אימות</button>`]], as);
   $$("[data-aedit]").forEach(b => b.onclick = () => {
     const a = as.find(x => x.id === +b.dataset.aedit);
     dialog(`עריכה — ${a.username}`, [
+      { name: "display_name", label: "שם תצוגה — מה שהמשתמשים בעמדות רואים (למשל מנהל 1). את השם האמיתי רואים רק בלוח", value: a.display_name },
       { name: "role", label: "תפקיד", type: "select", value: a.role, options: Object.entries(ROLE) },
       { name: "allowed_ips", label: "כתובות מורשות (ריק = הכל)", value: a.allowed_ips, ltr: true, placeholder: "192.168.1.0/24, 10.0.0.5" },
       { name: "disabled", label: "מושבת", type: "checkbox", value: a.disabled }],

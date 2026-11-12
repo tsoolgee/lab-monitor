@@ -568,7 +568,7 @@ func (a *Admin) sendCommands(w http.ResponseWriter, r *http.Request, s *Session)
 					if open, err := t.OpenSessionsForStation(x.StationID); err == nil && len(open) > 0 {
 						uid = open[0].UserID
 					}
-					t.AddChatU(x.StationID, uid, true, s.Admin.Username, mp.Text)
+					t.AddChatU(x.StationID, uid, true, s.Admin.ShownName(), mp.Text)
 				}
 			}
 			return nil
@@ -1191,10 +1191,11 @@ func (a *Admin) listAdmins(w http.ResponseWriter, r *http.Request, s *Session) {
 			TwoFAOff   bool   `json:"two_fa_off"`
 			Disabled   bool   `json:"disabled"`
 			LastLogin  *int64 `json:"last_login"`
+			Display    string `json:"display_name"`
 		}
 		out := []v{}
 		for _, x := range as {
-			out = append(out, v{x.ID, x.Username, x.Role, x.AllowedIPs, x.TOTPConfirmed, x.TOTPOff, x.Disabled, x.LastLogin})
+			out = append(out, v{x.ID, x.Username, x.Role, x.AllowedIPs, x.TOTPConfirmed, x.TOTPOff, x.Disabled, x.LastLogin, x.ShownName()})
 		}
 		return out, err
 	})
@@ -1235,9 +1236,10 @@ func (a *Admin) updateAdmin(w http.ResponseWriter, r *http.Request, s *Session) 
 		return
 	}
 	var req struct {
-		Role       string `json:"role"`
-		AllowedIPs string `json:"allowed_ips"`
-		Disabled   bool   `json:"disabled"`
+		Role        string  `json:"role"`
+		AllowedIPs  string  `json:"allowed_ips"`
+		Disabled    bool    `json:"disabled"`
+		DisplayName *string `json:"display_name"`
 	}
 	if !readJSON(w, r, 2<<10, &req) {
 		return
@@ -1245,6 +1247,11 @@ func (a *Admin) updateAdmin(w http.ResponseWriter, r *http.Request, s *Session) 
 	a.tx(w, r, func(t *store.Tx) (any, error) {
 		if err := t.UpdateAdmin(id, req.Role, req.AllowedIPs, req.Disabled); err != nil {
 			return nil, err
+		}
+		if req.DisplayName != nil {
+			if err := t.SetAdminDisplayName(id, *req.DisplayName); err != nil {
+				return nil, err
+			}
 		}
 		if n, err := t.CountActiveSuperAdmins(); err != nil || n == 0 {
 			if err == nil {
@@ -1402,7 +1409,7 @@ func (a *Admin) chatToUser(w http.ResponseWriter, r *http.Request, s *Session) {
 		if len(open) > 0 {
 			station = open[len(open)-1].StationID
 		}
-		if _, err := t.AddChatU(station, id, true, s.Admin.Username, req.Text); err != nil {
+		if _, err := t.AddChatU(station, id, true, s.Admin.ShownName(), req.Text); err != nil {
 			return err
 		}
 		return s.audit(t, "chat.to_user", "user:"+strconvI(id), map[string]string{"station": station})
