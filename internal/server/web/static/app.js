@@ -1064,7 +1064,11 @@ loaders.admins = async () => {
   const as = await api("GET", "admins");
   $("#admin-table").innerHTML = table([["שם", a => `<b>${esc(a.username)}</b>${a.disabled ? ' <span class="pill">מושבת</span>' : ""}`], ["שם תצוגה (מה שהמשתמשים רואים)", a => esc(a.display_name)], ["תפקיד", a => ROLE[a.role] || esc(a.role)],
     ["אימות דו-שלבי", a => a.two_fa_off ? '<span class="pill warning">כובה על ידו</span>' : a.two_fa ? "✔" : "—"], ["IP מורשים", a => `<span class="ltr">${esc(a.allowed_ips || "הכל")}</span>`], ["כניסה אחרונה", a => fmtTime(a.last_login)],
-    ["", a => `<button class="link" data-aedit="${a.id}">עריכה</button><button class="link" data-a2fa="${a.id}">איפוס אימות</button>`]], as);
+    ["", a => `<button class="link" data-aedit="${a.id}">עריכה</button><button class="link" data-a2fa="${a.id}">איפוס אימות</button>` +
+      (me && me.role === "SuperAdmin" && a.id !== me.id ? (a.two_fa_off ? `<button class="link" data-a2fon="${a.id}">החזרת אימות דו-שלבי</button>` : `<button class="link danger" data-a2foff="${a.id}">ביטול אימות דו-שלבי</button>`) : "")]], as);
+  $$("[data-a2foff]").forEach(b => b.onclick = () => dialog("ביטול אימות דו-שלבי", [{ html: "<p>המנהל ייכנס מעכשיו רק בשם משתמש וסיסמה, בלי קוד מהאפליקציה. אפשר להחזיר בכל רגע. נרשם ביומן.</p>" }],
+    async () => { await api("POST", `admins/${b.dataset.a2foff}/2fa-off`, { off: true }); toast("האימות הדו-שלבי בוטל למנהל"); loaders.admins(); }, "ביטול האימות"));
+  $$("[data-a2fon]").forEach(b => b.onclick = () => run(() => api("POST", `admins/${b.dataset.a2fon}/2fa-off`, { off: false }), "בכניסה הבאה המנהל יגדיר שוב את האפליקציה").then(loaders.admins));
   $$("[data-aedit]").forEach(b => b.onclick = () => {
     const a = as.find(x => x.id === +b.dataset.aedit);
     dialog(`עריכה — ${a.username}`, [

@@ -123,6 +123,7 @@ func (a *Admin) AdminRoutes(mux *http.ServeMux) {
 	a.SiteRoutes(mux)
 	a.RemoteRoutes(mux)
 	a.UpdateRoutes(mux)
+	a.ProfileRoutes(mux)
 	mux.HandleFunc("POST "+p+"browse", a.authed(PermSettings, a.browseStation))
 }
 

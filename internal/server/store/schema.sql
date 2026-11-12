@@ -231,7 +231,8 @@ CREATE TABLE IF NOT EXISTS admins (
   disabled       INTEGER NOT NULL DEFAULT 0,
   totp_off       INTEGER NOT NULL DEFAULT 0, -- the admin turned two-step login off for their own account
   created_at     INTEGER NOT NULL,
-  display_name   TEXT NOT NULL DEFAULT ''    -- what station users see (e.g. "מנהל 1"); the username stays in the panel
+  display_name   TEXT NOT NULL DEFAULT '',   -- what station users see (e.g. "מנהל 1"); the username stays in the panel
+  profile_json   TEXT NOT NULL DEFAULT '{}'  -- the admin's details and who may see each one
 );
 
 CREATE TABLE IF NOT EXISTS admin_sessions (

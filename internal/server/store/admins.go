@@ -34,6 +34,7 @@ type Admin struct {
 	TOTPOff       bool // two-step login turned off by the admin for their own account
 	CreatedAt     int64
 	DisplayName   string // what station users see ("" = "מנהל <id>")
+	ProfileJSON   string // details + visibility (see httpapi/profile.go)
 }
 
 // ShownName is the admin's name for station users (never the username).
@@ -45,14 +46,14 @@ func (a Admin) ShownName() string {
 }
 
 const adminCols = `id, username, password_hash, totp_secret, totp_confirmed, totp_last_step, role, allowed_ips,
- failed_logins, locked_until, last_login, disabled, totp_off, created_at, display_name`
+ failed_logins, locked_until, last_login, disabled, totp_off, created_at, display_name, profile_json`
 
 func scanAdmin(r interface{ Scan(...any) error }) (Admin, error) {
 	var a Admin
 	var conf, dis, off int64
 	var lu, ll sql.NullInt64
 	err := r.Scan(&a.ID, &a.Username, &a.PasswordHash, &a.TOTPSecret, &conf, &a.TOTPLastStep, &a.Role, &a.AllowedIPs,
-		&a.FailedLogins, &lu, &ll, &dis, &off, &a.CreatedAt, &a.DisplayName)
+		&a.FailedLogins, &lu, &ll, &dis, &off, &a.CreatedAt, &a.DisplayName, &a.ProfileJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrNotFound
 	}
@@ -243,5 +244,11 @@ func (t *Tx) SetAdminDisplayName(id int64, name string) error {
 		name = string([]rune(name)[:40])
 	}
 	res, err := t.exec(`UPDATE admins SET display_name=? WHERE id=?`, name, id)
+	return mustAffect(res, err)
+}
+
+// SetAdminProfile stores an admin's own profile (JSON, validated by the caller).
+func (t *Tx) SetAdminProfile(id int64, profileJSON string) error {
+	res, err := t.exec(`UPDATE admins SET profile_json=? WHERE id=?`, profileJSON, id)
 	return mustAffect(res, err)
 }

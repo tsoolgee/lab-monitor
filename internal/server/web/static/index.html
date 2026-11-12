@@ -12,6 +12,7 @@
 <script src="alerts.js" defer></script>
 <script src="requests.js" defer></script>
 <script src="logs.js" defer></script>
+<script src="profile.js" defer></script>
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -41,6 +42,7 @@
     <span class="spacer"></span>
     <button id="btn-theme" class="themebtn" title="מצב תצוגה">🌓 אוטומטי</button>
     <span class="who"><span id="who"></span> <span id="live" class="dot" title="עדכון חי"></span>
+      <button id="btn-myprofile" class="link">הפרופיל שלי</button>
       <button id="btn-mypw" class="link">החלפת סיסמה</button>
       <button id="btn-my2fa" class="link">אימות דו-שלבי</button>
       <button id="btn-logout" class="link">יציאה</button></span>
@@ -65,6 +67,7 @@
     <div class="navgroup">מערכת</div>
     <button data-tab="reports" class="tab"><span class="ico">📊</span>דוחות</button>
     <button data-tab="audit" class="tab adv" data-perm="audit"><span class="ico">🧾</span>יומן פעולות</button>
+    <button data-tab="team" class="tab"><span class="ico">🤝</span>צוות</button>
     <button data-tab="admins" class="tab adv" data-perm="admins"><span class="ico">🛡️</span>מנהלים</button>
     <button data-tab="server" class="tab adv"><span class="ico">💾</span>שרת, גיבוי והתראות</button>
     <button data-tab="logs" class="tab adv"><span class="ico">📄</span>לוגים</button>
@@ -321,6 +324,11 @@
         <div class="toolbar"><button id="btn-verify">בדיקת שלמות היומן והיתרות</button><span id="verify-result"></span><span class="spacer"></span><button id="btn-audit-more">טען עוד</button></div>
         <div id="audit-table"></div>
       </div>
+    </section>
+
+    <section id="tab-team" class="tabpane hidden">
+      <div class="pagehead"><h2>צוות</h2><p>כל המנהלים והפרטים שלהם. כל מנהל קובע לכל פרט בפרופיל שלו מאיזו רמת הרשאה רואים אותו, ולכן כל אחד רואה כאן רק מה שמותר לו. "הפרופיל שלי" למעלה.</p></div>
+      <div id="team-grid" class="cols"></div>
     </section>
 
     <section id="tab-admins" class="tabpane hidden">

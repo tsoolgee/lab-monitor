@@ -256,3 +256,6 @@ label.check > select { width: auto; display: inline-block; margin: 0 4px; }
 .lockline { margin-top: 4px; font-size: 13px; color: var(--warn); }
 .lockline .link { font-size: 13px; }
 .lockstate { font-size: 13px; color: var(--warn); }
+
+.profrow { display: grid; grid-template-columns: 1fr 190px; gap: 10px; align-items: end; }
+.member > div { margin: 3px 0; }
