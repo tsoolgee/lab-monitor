@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"encoding/json"
+
+	"lab-monitor/internal/server/passwd"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -45,6 +47,7 @@ func (a *Admin) ProfileRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT "+p+"me/profile", a.authed("", a.saveMyProfile))
 	mux.HandleFunc("GET "+p+"team", a.authed(PermView, a.team))
 	mux.HandleFunc("POST "+p+"admins/{id}/2fa-off", a.authed(PermAdmins, a.setOther2FA))
+	mux.HandleFunc("POST "+p+"admins/{id}/password", a.authed(PermAdmins, a.setOtherPassword))
 }
 
 func (a *Admin) myProfile(w http.ResponseWriter, r *http.Request, s *Session) {
@@ -150,5 +153,45 @@ func (a *Admin) setOther2FA(w http.ResponseWriter, r *http.Request, s *Session) 
 			return nil, err
 		}
 		return map[string]bool{"ok": true}, s.audit(t, "admin.2fa_other", "admin:"+strconvI(id), map[string]bool{"off": req.Off})
+	})
+}
+
+// setOtherPassword: a SuperAdmin sets a new password for another admin (the
+// old one is never shown: only its hash is kept). That admin's open logins end.
+func (a *Admin) setOtherPassword(w http.ResponseWriter, r *http.Request, s *Session) {
+	if s.Admin.Role != store.RoleSuperAdmin {
+		fail(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	id, err := pathID(r)
+	if err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	var req struct {
+		Password string `json:"password"`
+	}
+	if !readJSON(w, r, 2<<10, &req) {
+		return
+	}
+	if utf8.RuneCountInString(req.Password) < 10 {
+		fail(w, http.StatusBadRequest, "password_too_short")
+		return
+	}
+	h, err := passwd.Hash(req.Password, passwd.Default)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "internal")
+		return
+	}
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		if err := t.SetAdminPassword(id, h); err != nil {
+			return nil, err
+		}
+		if id != s.Admin.ID {
+			if err := t.DeleteAdminSessions(id); err != nil {
+				return nil, err
+			}
+		}
+		return map[string]bool{"ok": true}, s.audit(t, "admin.password_by_super", "admin:"+strconvI(id), nil)
 	})
 }
