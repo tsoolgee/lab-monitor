@@ -148,7 +148,9 @@
           <select id="al-sev" title="חומרה"><option value="">כל החומרות</option><option value="critical">חמור</option><option value="warning">אזהרה</option><option value="info">מידע</option></select>
           <select id="al-station" title="עמדה"><option value="">כל העמדות</option></select>
           <select id="al-kind" title="סוג"><option value="">כל הסוגים</option></select>
-          <select id="al-period" title="תקופה"><option value="0">כל הזמן</option><option value="1">היום</option><option value="7">שבוע</option><option value="30">חודש</option></select>
+          <select id="al-period" title="תקופה"><option value="0">כל הזמן</option><option value="1">היום</option><option value="7">שבוע</option><option value="30">חודש</option><option value="-1">טווח תאריכים ושעות…</option></select>
+          <span id="al-range" class="hidden"><label class="check">מ- <input type="datetime-local" id="al-from"></label>
+            <label class="check">עד <input type="datetime-local" id="al-to"></label></span>
           <input id="al-q" type="search" placeholder="חיפוש בהתראות…">
         </div>
         <div class="toolbar">

@@ -37,3 +37,16 @@ func TestRolloutOneAtATime(t *testing.T) {
 		t.Fatalf("same version: %q", got)
 	}
 }
+
+// A station whose automatic update is off is skipped.
+func TestRolloutSkipsAutoOff(t *testing.T) {
+	var r Rollout
+	now := time.Unix(1_800_000_000, 0)
+	sts := []RolloutStation{
+		{ID: "PC-01", Version: "0.0.23", Online: true, AutoOff: true},
+		{ID: "PC-02", Version: "0.0.23", Online: true},
+	}
+	if got := r.Next("0.0.24", sts, now); got != "PC-02" {
+		t.Fatalf("got %q, PC-01 is off", got)
+	}
+}

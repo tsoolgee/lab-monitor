@@ -38,6 +38,10 @@ type Policy struct {
 	LoginTitle string `json:"login_title,omitempty"`
 	// Explorer: settings of the kiosk file browser (its config.json), from the panel
 	Explorer json.RawMessage `json:"explorer,omitempty"`
+	// AutoUpdate: this station updates by itself; AutoUpdateMode: its own
+	// switch ("" = like all the stations | on | off), kept on the server
+	AutoUpdate     bool   `json:"auto_update,omitempty"`
+	AutoUpdateMode string `json:"auto_update_mode,omitempty"`
 }
 
 // ExitPassword is the argon2id hash of the kiosk exit password and when it was set.

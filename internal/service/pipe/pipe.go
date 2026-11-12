@@ -67,6 +67,7 @@ type Backend interface {
 	VerifyPassword(pw string) error // the management (exit) password, for the file browser's local settings
 	SetBarPos(x, y int) error       // where the session bar was left
 	AdminExit() error               // the logged-in kiosk admin leaves the kiosk
+	SetAutoUpdate(mode string) error // the logged-in kiosk admin: this station's automatic update (stored on the server)
 	SelfPrint(sheets int64, color bool) (any, error) // the user charges pages printed elsewhere
 	AdminTool(name string, c ClientInfo) error      // a management tool, opened by the service (maintenance)
 	Log(text string) error                          // the kiosk screen's log lines (shell.log)
@@ -75,7 +76,7 @@ type Backend interface {
 var errForbidden = errors.New("forbidden")
 
 // shellOnly methods drive the kiosk session; only the installed Shell may call them.
-var shellOnly = map[string]bool{"login": true, "enter": true, "personal": true, "logout": true, "launch": true, "exit_kiosk": true, "reply": true, "relock": true, "restart_service": true, "bar_pos": true, "admin_exit": true, "self_print": true, "admin_tool": true, "log": true}
+var shellOnly = map[string]bool{"login": true, "enter": true, "personal": true, "logout": true, "launch": true, "exit_kiosk": true, "reply": true, "relock": true, "restart_service": true, "bar_pos": true, "admin_exit": true, "auto_update": true, "self_print": true, "admin_tool": true, "log": true}
 
 // adminOnly methods belong to the local admin tool (T-14).
 var adminOnly = map[string]bool{"change_exit_password": true, "verify_password": true}
@@ -148,6 +149,7 @@ func dispatch(ctx context.Context, b Backend, c ClientInfo, pol Policy, req Requ
 		Color      bool   `json:"color"`
 		X          int    `json:"x"`
 		Y          int    `json:"y"`
+		Mode       string `json:"mode"`
 	}
 	if len(req.Params) > 0 {
 		if err := json.Unmarshal(req.Params, &p); err != nil {
@@ -195,6 +197,8 @@ func dispatch(ctx context.Context, b Backend, c ClientInfo, pol Policy, req Requ
 		return b.SelfPrint(p.Sheets, p.Color)
 	case "admin_exit":
 		return nil, b.AdminExit()
+	case "auto_update":
+		return nil, b.SetAutoUpdate(p.Mode)
 	case "bar_pos":
 		return nil, b.SetBarPos(p.X, p.Y)
 	case "restart_service":

@@ -1141,7 +1141,10 @@ func (a *Admin) clearExitPassword(w http.ResponseWriter, r *http.Request, s *Ses
 // ---- alerts & audit ----
 
 func (a *Admin) listAlerts(w http.ResponseWriter, r *http.Request, s *Session) {
-	a.tx(w, r, func(t *store.Tx) (any, error) { return t.RecentSecurityEvents(r.URL.Query().Get("all") == "", 1000) })
+	q := r.URL.Query()
+	from, _ := strconv.ParseInt(q.Get("from"), 10, 64) // a date/time range (unix seconds)
+	to, _ := strconv.ParseInt(q.Get("to"), 10, 64)
+	a.tx(w, r, func(t *store.Tx) (any, error) { return t.SecurityEventsBetween(q.Get("all") == "", from, to, 1000) })
 }
 
 func (a *Admin) ackAlert(w http.ResponseWriter, r *http.Request, s *Session) {

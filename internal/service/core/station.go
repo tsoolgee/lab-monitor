@@ -116,6 +116,10 @@ type Snapshot struct {
 	Updating     bool     `json:"updating,omitempty"`           // the station is updating: the screen says so
 	InputLockRemote bool  `json:"input_locked_remote,omitempty"` // ...for as long as the administrator controls the station
 	LoginTitle   string   `json:"login_title,omitempty"`
+	// AutoUpdate: this station updates by itself; AutoUpdateMode: its own switch
+	// on the server ("" = like all the stations | on | off). For a kiosk admin.
+	AutoUpdate     bool   `json:"auto_update"`
+	AutoUpdateMode string `json:"auto_update_mode,omitempty"`
 	BarPos       *BarPos  `json:"bar_pos,omitempty"`
 	Session      *Session `json:"session,omitempty"`
 	Remaining    int64    `json:"remaining_sec"`
@@ -242,6 +246,7 @@ func (s *Station) snapshotLocked() Snapshot {
 		sn.PanelPublic = s.policy.PanelURL
 		sn.BarMode = s.policy.BarMode
 		sn.LoginTitle = s.policy.LoginTitle
+		sn.AutoUpdate, sn.AutoUpdateMode = s.policy.AutoUpdate, s.policy.AutoUpdateMode
 	}
 	sn.BarPos = s.p.BarPos
 	if s.inputLockUntil > now {
@@ -385,6 +390,36 @@ func (s *Station) AdminExit() error {
 	s.endSession("kiosk_exit")
 	s.changed()
 	return s.Actions.ExitKiosk()
+}
+
+// SetAutoUpdate: the logged-in kiosk admin turns this station's automatic
+// update on/off ("" = like all the stations). It is stored on the server, per
+// station (the server checks the user again), so the panel sees it and can
+// set it back; the new policy brings it back here.
+func (s *Station) SetAutoUpdate(mode string) error {
+	s.mu.Lock()
+	sess, l := s.p.Session, s.link
+	s.mu.Unlock()
+	if sess == nil || !sess.KioskAdmin {
+		return ErrNotKioskAdmin
+	}
+	if mode != "" && mode != "on" && mode != "off" {
+		return errors.New("bad_request")
+	}
+	if l == nil {
+		return ErrOffline
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if _, err := l.request(ctx, protocol.MsgAutoUpdate, protocol.AutoUpdateBody{Mode: mode}); err != nil {
+		var re *RemoteError
+		if errors.As(err, &re) {
+			return errors.New(re.Code)
+		}
+		return err
+	}
+	s.event("security", "info", map[string]any{"kind": "auto_update_set", "mode": mode, "by_user": sess.UserID, "name": sess.DisplayName})
+	return nil
 }
 
 // Relock ends a maintenance (F8 exit or from the panel) right away: the kiosk

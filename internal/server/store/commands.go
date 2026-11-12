@@ -143,11 +143,25 @@ type SecurityEvent struct {
 
 // RecentSecurityEvents returns the newest alerts.
 func (t *Tx) RecentSecurityEvents(onlyUnacked bool, limit int) ([]SecurityEvent, error) {
-	q := `SELECT id, station_id, ts, kind, severity, details, acked FROM security_events`
+	return t.SecurityEventsBetween(onlyUnacked, 0, 0, limit)
+}
+
+// SecurityEventsBetween: alerts from..to (unix seconds, inclusive; 0 = no limit), newest first.
+func (t *Tx) SecurityEventsBetween(onlyUnacked bool, from, to int64, limit int) ([]SecurityEvent, error) {
+	q := `SELECT id, station_id, ts, kind, severity, details, acked FROM security_events WHERE 1=1`
+	args := []any{}
 	if onlyUnacked {
-		q += ` WHERE acked=0`
+		q += ` AND acked=0`
 	}
-	rows, err := t.query(q+` ORDER BY id DESC LIMIT ?`, limit)
+	if from > 0 {
+		q += ` AND ts>=?`
+		args = append(args, from)
+	}
+	if to > 0 {
+		q += ` AND ts<=?`
+		args = append(args, to)
+	}
+	rows, err := t.query(q+` ORDER BY id DESC LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}

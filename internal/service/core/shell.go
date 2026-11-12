@@ -202,6 +202,9 @@ func (b PipeBackend) SelfPrint(sheets int64, color bool) (any, error) {
 	return r, nil
 }
 
+// SetAutoUpdate: the logged-in kiosk admin sets this station's automatic update (kept on the server).
+func (b PipeBackend) SetAutoUpdate(mode string) error { return b.S.SetAutoUpdate(mode) }
+
 // AdminExit: the logged-in kiosk admin leaves the kiosk.
 func (b PipeBackend) AdminExit() error { return b.S.AdminExit() }
 

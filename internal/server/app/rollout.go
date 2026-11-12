@@ -30,6 +30,7 @@ type RolloutStation struct {
 	Online      bool // connected now
 	InUse       bool // someone is logged in (lobby or session)
 	Maintenance bool // an administrator opened it: not now
+	AutoOff     bool // automatic update is off for this station (its own switch, or all stations)
 }
 
 // Rollout keeps the one station being updated now and the ones to leave for a while.
@@ -64,7 +65,7 @@ func (r *Rollout) Next(target string, sts []RolloutStation, now time.Time) strin
 		}
 	}
 	for _, s := range sts {
-		if !s.Online || s.InUse || s.Maintenance || s.Version == "" {
+		if !s.Online || s.InUse || s.Maintenance || s.AutoOff || s.Version == "" {
 			continue
 		}
 		if c, ok := updates.CompareVersions(target, s.Version); !ok || c <= 0 {
@@ -96,11 +97,15 @@ func rolloutLoop(ctx context.Context, st *store.Store, h *hub.Hub, us updates.St
 			return
 		case <-t.C:
 		}
-		var on bool
+		on := false // at least one station updates automatically
 		var sts []RolloutStation
 		st.WithTx(ctx, func(tx *store.Tx) error {
-			var err error
-			if on, err = tx.Feature(store.FeatAutoUpdate); err != nil || !on {
+			allOn, err := tx.Feature(store.FeatAutoUpdate)
+			if err != nil {
+				return err
+			}
+			modes, err := tx.StationAutoUpdateModes()
+			if err != nil {
 				return err
 			}
 			all, err := tx.ListStations()
@@ -109,9 +114,11 @@ func rolloutLoop(ctx context.Context, st *store.Store, h *hub.Hub, us updates.St
 			}
 			conn := h.Connected()
 			for _, s := range all {
+				auto := store.EffectiveAutoUpdate(modes[s.StationID], allOn)
+				on = on || auto
 				open, _ := tx.OpenSessionsForStation(s.StationID)
 				sts = append(sts, RolloutStation{ID: s.StationID, Version: s.ServiceVersion, Online: conn[s.StationID],
-					InUse: len(open) > 0, Maintenance: s.Status == "Maintenance"})
+					InUse: len(open) > 0, Maintenance: s.Status == "Maintenance", AutoOff: !auto})
 			}
 			return nil
 		})

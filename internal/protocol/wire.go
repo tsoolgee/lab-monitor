@@ -26,6 +26,7 @@ const (
 	MsgRemoteFrame  = "remote_frame"  // one frame of a remote-control session
 	MsgLogUpload    = "log_upload"    // the end of a station log (answer to GetLogs)
 	MsgPrint        = "print"         // a held print job: charge it (reply) or the station deletes it
+	MsgAutoUpdate   = "auto_update"   // a kiosk admin at the station set its automatic update (stored on the server)
 )
 
 // Server -> station.
@@ -244,6 +245,12 @@ type ErrorBody struct {
 	// already_logged_in: where, and whether the user may disconnect it
 	Station     string `json:"station,omitempty"`
 	CanTakeover bool   `json:"can_takeover,omitempty"`
+}
+
+// AutoUpdateBody: the station's own automatic update switch, set at the
+// station by the logged-in kiosk admin ("" = like all the stations | on | off).
+type AutoUpdateBody struct {
+	Mode string `json:"mode"`
 }
 
 // ExitPasswordBody reports a local change of the exit password. Only the hash

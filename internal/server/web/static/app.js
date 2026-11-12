@@ -273,7 +273,8 @@ const FEATURE = {
   auto_lock_on_tamper: ["נעילה אוטומטית בחשד לחבלה", "כבוי = העמדה ננעלת רק כשנועלים אותה. דלוק = כשבדיקת שלמות מתחילה להיכשל העמדה ננעלת (פעם אחת, לא בכל חיבור מחדש)"],
   alerts: ["התראות במייל / Webhook", "הכתובות מוגדרות למטה"],
   remote_scripts: ["הרצת פקודות PowerShell", "מנהל-על יכול להריץ סקריפטים כ-SYSTEM בעמדות. כל סקריפט נשמר ביומן"],
-  auto_update: ["עדכון אוטומטי", "השרת בודק ב-GitHub כל 6 שעות ומוריד גרסה חדשה. כל עמדה מתעדכנת כשהיא עולה מחדש. השרת מתקין את הגרסה החדשה על עצמו כשאין אף משתמש מחובר (או בלילה, 03:00-05:00). צריך טוקן בלשונית עדכונים"],
+  auto_update: ["עדכון אוטומטי לכל העמדות", "השרת בודק ב-GitHub כל חצי שעה ומוריד גרסה חדשה, ומעדכן עמדות פנויות אחת אחרי השנייה. אפשר לקבוע אחרת לכל עמדה בטבלה למטה. צריך טוקן"],
+  server_auto_update: ["עדכון אוטומטי לשרת", "השרת מתקין גרסה חדשה על עצמו כשאין אף משתמש מחובר (או בלילה, 03:00-05:00). כבוי = רק בלחיצה על \"עדכון השרת\""],
 };
 const TEXT_SETTINGS = new Set(["timezone", "backup_dir", "backup_offsite_dir", "alert_email_to", "smtp_host", "smtp_user", "smtp_from", "alert_webhook", "panel_public_url", "login_title"]);
 // Where each switch and setting appears (the page of its topic); the rest: "advanced".
@@ -281,7 +282,7 @@ const FEAT_PAGE = {
   time_billing: "limits", credit_billing: "limits", quotas: "limits", lobby: "limits", lobby_counts_time: "limits", user_login_lockout: "limits",
   app_control: "programs", proxy: "sites",
   screenshots: "kiosk", remote_control: "kiosk", offline_grace: "kiosk", station_id_on_lock: "kiosk", auto_lock_on_tamper: "kiosk", remote_scripts: "kiosk",
-  admin_2fa: "admins", alerts: "server", auto_update: "updates",
+  admin_2fa: "admins", alerts: "server", auto_update: "updates", server_auto_update: "updates",
 };
 const SET_PAGE = {
   price_per_minute_agorot: "limits", concurrent_policy: "limits", lobby_max_sec: "limits", user_max_fails: "limits", user_lock_sec: "limits", week_starts_on: "limits",
@@ -1167,7 +1168,7 @@ loaders.updates = async () => {
   if (u.server_ready) {
     srv += `<br>✔ גרסה <b class="ltr">${esc(u.server_ready)}</b> הורדה ומוכנה להתקנה על השרת` +
       (can("settings") ? ` <button class="link" data-srvupd="${esc(u.server_ready)}">עדכון השרת עכשיו</button>` : "") +
-      (u.auto_update ? `<br><span class="muted small">העדכון האוטומטי יתקין אותה לבד כשאין משתמשים מחוברים (או בלילה)</span>` : "");
+      (u.server_auto_update ? `<br><span class="muted small">העדכון האוטומטי יתקין אותה לבד כשאין משתמשים מחוברים (או בלילה)</span>` : "");
   } else if (u.remote_newer) {
     srv += `<br>⬆ יש גרסה חדשה ב-GitHub: <b class="ltr">${esc(u.remote_newer)}</b>` +
       (can("settings") ? ` <button class="primary" data-dlinstall="${esc(u.remote_newer)}">הורדה והתקנה על השרת</button> <button class="link" data-dl="${esc(u.remote_newer)}">רק הורדה</button>` : "");
@@ -1175,7 +1176,7 @@ loaders.updates = async () => {
     srv += `<br><span class="muted small">השרת מעודכן (נבדק ב-${new Date(u.remote_checked * 1000).toLocaleString("he-IL")})</span>`;
   }
   if (u.station_latest) srv += `<br>גרסת העמדות האחרונה: <b class="ltr">${esc(u.station_latest)}</b> <span class="muted small">(מספר נפרד: מתעדכן רק כשתוכנת העמדה משתנה)</span>`;
-  srv += `<br><span class="muted small">עדכון אוטומטי: ${u.auto_update ? "פעיל — השרת בודק כל חצי שעה, ומעדכן עמדות פנויות אחת אחרי השנייה" : "כבוי (מתג \"עדכון אוטומטי\" בעמוד העדכונים)"}</span>`;
+  srv += `<br><span class="muted small">עדכון אוטומטי לשרת: ${u.server_auto_update ? "פעיל" : "כבוי"} · לכל העמדות: ${u.auto_update ? "פעיל — עמדות פנויות מתעדכנות אחת אחרי השנייה" : "כבוי"}${(u.stations || []).some(x => x.auto_mode) ? " · יש עמדות עם הגדרה משלהן" : ""}</span>`;
   $("#upd-server").innerHTML = srv;
   $("#upd-token-state").textContent = u.token_set ? "✔ טוקן שמור" : "אין טוקן";
   state.updDownloaded = u.downloaded || []; state.updServer = u.server_version;
@@ -1188,7 +1189,12 @@ loaders.updates = async () => {
       (can("settings") && rel(v) === "older" ? `<button class="link danger" data-updrm="${esc(v)}">מחיקה</button>` : "")]], (u.downloaded || []).slice().reverse(), "עוד לא הורדו גרסאות");
   $$("[data-updrm]").forEach(b => b.onclick = () => dialog(`מחיקת גרסה ${b.dataset.updrm} מהשרת`, [{ html: "<p>הקבצים של הגרסה הישנה יימחקו מהשרת. השרת והעמדות ממשיכים לעבוד כרגיל.</p>" }],
     async () => { await api("DELETE", `updates/downloaded/${encodeURIComponent(b.dataset.updrm)}`); toast("נמחקה"); loaders.updates(); }, "מחיקה"));
-  $("#upd-stations").innerHTML = table([["עמדה", x => esc(x.station_id)], ["גרסה", x => `<span class="ltr">${esc(x.version || "—")}</span>`], ["מצב", x => STATUS[x.status] || esc(x.status)]], u.stations, "אין עמדות");
+  const AUTO_MODE = { "": `כמו כל העמדות (${u.auto_update ? "פעיל" : "כבוי"})`, on: "פעיל לעמדה הזו", off: "כבוי לעמדה הזו" };
+  $("#upd-stations").innerHTML = table([["עמדה", x => stationTag(x.station_id)], ["גרסה", x => `<span class="ltr">${esc(x.version || "—")}</span>`], ["מצב", x => STATUS[x.status] || esc(x.status)],
+    ["עדכון אוטומטי", x => can("settings")
+      ? `<select data-automode="${esc(x.station_id)}" aria-label="עדכון אוטומטי לעמדה ${esc(x.station_id)}">${Object.entries(AUTO_MODE).map(([k, t]) => `<option value="${k}"${k === (x.auto_mode || "") ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>`
+      : esc(AUTO_MODE[x.auto_mode || ""])]], u.stations, "אין עמדות");
+  $$("[data-automode]").forEach(sel => sel.onchange = () => run(() => api("PUT", `updates/stations/${encodeURIComponent(sel.dataset.automode)}/auto`, { mode: sel.value }), "נשמר").then(() => loaders.updates()));
   $$("[data-deploy]").forEach(b => b.onclick = () => dialog(`עדכון העמדות לגרסה ${b.dataset.deploy}`,
     [{ html: "<p>כל עמדה תוריד את הקבצים מהשרת, תבדוק אותם ותתעדכן.</p>" },
      { name: "now", label: "מיד (מפעיל מחדש גם עמדות שיש עליהן משתמש)", type: "checkbox", value: false },

@@ -468,6 +468,7 @@ class Shell:
         tk.Button(row, text="יציאה", font=(FONT, 15), width=10, command=self.do_logout).pack(side="right", padx=6)
         if ((self.state or {}).get("session") or {}).get("kiosk_admin"):
             tk.Button(row, text="יציאה מהקיוסק", font=(FONT, 15), command=self.admin_exit).pack(side="right", padx=6)
+            self.auto_update_row(wrap)
         more = tk.Frame(wrap, bg=BG)
         more.pack(pady=(14, 0))
         tk.Button(more, text="✉ פנייה לאחראי", font=(FONT, 13), command=self.contact_admin).pack(side="right", padx=6)
@@ -554,6 +555,31 @@ class Shell:
             self._dragged = False
             x, y = self.bar_x, self.bar_y
             self.background(lambda: self.client.call("bar_pos", x=x, y=y), lambda _r, _err: None)
+
+    def auto_update_row(self, parent) -> None:
+        """Kiosk admins: this station's automatic update. Saved on the server (the panel can set it back)."""
+        st = self.state or {}
+        mode = st.get("auto_update_mode") or ""
+        on = bool(st.get("auto_update"))
+        box = tk.Frame(parent, bg=BG)
+        box.pack(pady=(16, 0))
+        how = {"": " (כמו כל העמדות)", "on": " (נקבע לעמדה הזו)", "off": " (נקבע לעמדה הזו)"}.get(mode, "")
+        tk.Label(box, text="עדכון אוטומטי לעמדה הזו: " + ("פעיל" if on else "כבוי") + how,
+                 font=(FONT, 12), fg=SUB, bg=BG).pack(side="right", padx=6)
+
+        def setm(m):
+            def done(_r, err):
+                if err:
+                    self.on_result(None, err)
+                else:
+                    self.popup("נשמר בשרת. אפשר לשנות את זה גם מלוח הניהול.")
+            self.background(lambda: self.client.call("auto_update", mode=m), done)
+        if on:
+            tk.Button(box, text="כיבוי", font=(FONT, 12), command=lambda: setm("off")).pack(side="right", padx=3)
+        else:
+            tk.Button(box, text="הפעלה", font=(FONT, 12), command=lambda: setm("on")).pack(side="right", padx=3)
+        if mode:
+            tk.Button(box, text="כמו כל העמדות", font=(FONT, 12), command=lambda: setm("")).pack(side="right", padx=3)
 
     def admin_exit(self) -> None:
         """A kiosk admin leaves the kiosk: the station opens for maintenance (like F8 + password)."""

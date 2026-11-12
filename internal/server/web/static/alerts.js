@@ -10,16 +10,21 @@ function alKindName(k) { return (typeof ALERT !== "undefined" && ALERT[k]) || k;
 function alFilters() {
   return {
     state: $("#al-state").value, sev: $("#al-sev").value, station: $("#al-station").value, kind: $("#al-kind").value,
-    period: +$("#al-period").value, q: $("#al-q").value.trim().toLowerCase(), sort: $("#al-sort").value, group: $("#al-group").checked,
+    period: +$("#al-period").value, from: alTime("#al-from"), to: alTime("#al-to"), q: $("#al-q").value.trim().toLowerCase(), sort: $("#al-sort").value, group: $("#al-group").checked,
   };
 }
+
+// a datetime-local field as unix seconds (0 = empty)
+function alTime(sel) { const v = $(sel).value; const t = v ? new Date(v).getTime() : NaN; return isNaN(t) ? 0 : Math.floor(t / 1000); }
+function alLocal(d) { const p = n => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; }
 
 function alMatch(a, f, now) {
   return (f.state === "all" || !a.Acked) &&
     (!f.sev || a.Severity === f.sev) &&
     (!f.station || a.StationID === f.station) &&
     (!f.kind || a.Kind === f.kind) &&
-    (!f.period || a.TS >= now - f.period * 86400) &&
+    (f.period <= 0 || a.TS >= now - f.period * 86400) &&
+    (f.period !== -1 || ((!f.from || a.TS >= f.from) && (!f.to || a.TS <= f.to))) &&
     (!f.q || `${a.StationID} ${alKindName(a.Kind)} ${a.Kind} ${a.Details}`.toLowerCase().includes(f.q));
 }
 
@@ -80,7 +85,13 @@ async function alAck(ids) {
 
 loaders.alerts = async () => {
   const all = $("#al-state").value === "all";
-  alData = await api("GET", "alerts" + (all ? "?all=1" : "")) || [];
+  const f = alFilters();
+  $("#al-range").classList.toggle("hidden", f.period !== -1);
+  // a range is asked from the server: older alerts too, not only the latest 1000
+  const qs = new URLSearchParams();
+  if (all) qs.set("all", "1");
+  if (f.period === -1) { if (f.from) qs.set("from", f.from); if (f.to) qs.set("to", f.to); }
+  alData = await api("GET", "alerts" + (qs.toString() ? "?" + qs : "")) || [];
   alFillSelect($("#al-station"), [...new Set(alData.map(a => a.StationID))].sort((a, b) => a.localeCompare(b, "he", { numeric: true })), v => v, "כל העמדות");
   alFillSelect($("#al-kind"), [...new Set(alData.map(a => a.Kind))].sort((a, b) => alKindName(a).localeCompare(alKindName(b), "he")), alKindName, "כל הסוגים");
   alRender();
@@ -94,10 +105,17 @@ for (const k of ["sev", "station", "kind", "period", "sort", "group"]) {
     if (["sort", "group", "period"].includes(k)) {
       try { localStorage.setItem("al-" + k, el.type === "checkbox" ? (el.checked ? "1" : "0") : el.value); } catch { }
     }
+    if (k === "period") {
+      if (el.value === "-1" && !$("#al-from").value) { // a start: today from midnight until now
+        const d = new Date(); $("#al-to").value = alLocal(d); d.setHours(0, 0, 0, 0); $("#al-from").value = alLocal(d);
+      }
+      loaders.alerts(); return;
+    }
     alRender();
   };
 }
 $("#al-q").oninput = () => alRender();
+for (const id of ["#al-from", "#al-to"]) $(id).onchange = () => loaders.alerts();
 $("#al-ackall").onclick = () => {
   const f = alFilters(), now = Date.now() / 1000;
   const ids = alData.filter(a => !a.Acked && alMatch(a, f, now)).map(a => a.ID);

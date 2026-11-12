@@ -427,6 +427,23 @@ func (h *Hub) handle(c *conn, m protocol.Msg) error {
 		}
 		c.reply(m.ID, protocol.MsgReply, e)
 		return nil
+	case protocol.MsgAutoUpdate:
+		var b protocol.AutoUpdateBody
+		if decode(m, &b) != nil || !store.ValidAutoUpdateMode(b.Mode) {
+			c.fail(m.ID, "bad_request")
+			return nil
+		}
+		code, err := h.stationAutoUpdate(c, b.Mode)
+		if err != nil {
+			return err
+		}
+		if code != "" {
+			c.fail(m.ID, code)
+			return nil
+		}
+		c.reply(m.ID, protocol.MsgReply, map[string]bool{"ok": true})
+		h.publish(Event{Kind: "station", StationID: c.stationID, Detail: "auto_update"})
+		return h.sendPolicy(c)
 	case protocol.MsgExitPassword:
 		var b protocol.ExitPasswordBody
 		if decode(m, &b) != nil {

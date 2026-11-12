@@ -69,7 +69,8 @@ CREATE TABLE IF NOT EXISTS stations (
   metrics_json       TEXT NOT NULL DEFAULT '{}',
   maintenance_until  INTEGER,
   enrolled_at        INTEGER,
-  notes              TEXT NOT NULL DEFAULT ''
+  notes              TEXT NOT NULL DEFAULT '',
+  auto_update        TEXT NOT NULL DEFAULT ''  -- '' = like all the stations | on | off
 );
 
 CREATE TABLE IF NOT EXISTS sessions (

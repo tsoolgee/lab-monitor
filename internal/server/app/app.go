@@ -134,7 +134,7 @@ func Run(ctx context.Context, cfg Config) error {
 	h.Updates = &us
 	// automatic update of the server itself happens here, at start
 	autoOn := false
-	st.WithTx(ctx, func(t *store.Tx) error { var err error; autoOn, err = t.Feature(store.FeatAutoUpdate); return err })
+	st.WithTx(ctx, func(t *store.Tx) error { var err error; autoOn, err = t.Feature(store.FeatServerAutoUpdate); return err })
 	if v, exe := us.SelfUpdateDue(Version); autoOn && v != "" {
 		us.MarkSelfUpdateTried(v)
 		st.WithTx(ctx, func(t *store.Tx) error {
@@ -325,7 +325,7 @@ func autoServerUpdate(ctx context.Context, st *store.Store, us updates.Store, lg
 		on, open := false, 0
 		st.WithTx(ctx, func(t *store.Tx) error {
 			var err error
-			if on, err = t.Feature(store.FeatAutoUpdate); err != nil {
+			if on, err = t.Feature(store.FeatServerAutoUpdate); err != nil {
 				return err
 			}
 			ss, err := t.OpenSessions()
@@ -347,6 +347,23 @@ func autoServerUpdate(ctx context.Context, st *store.Store, us updates.Store, lg
 	}
 }
 
+// anyAutoUpdate: the server, all the stations, or at least one station
+// updates by itself, so new versions are downloaded.
+func anyAutoUpdate(t *store.Tx) (bool, error) {
+	for _, f := range []string{store.FeatServerAutoUpdate, store.FeatAutoUpdate} {
+		if on, err := t.Feature(f); err != nil || on {
+			return on, err
+		}
+	}
+	modes, err := t.StationAutoUpdateModes()
+	for _, m := range modes {
+		if m == store.AutoUpdateOn {
+			return true, err
+		}
+	}
+	return false, err
+}
+
 // autoDownload checks GitHub a minute after start and then every 6 hours, and
 // downloads a newer release (feature auto_update, GitHub token set in the panel).
 // Stations take it at their next restart; the server at its own next restart.
@@ -363,7 +380,7 @@ func autoDownload(ctx context.Context, st *store.Store, us updates.Store, lg *lo
 		var tok string
 		st.WithTx(ctx, func(t *store.Tx) error {
 			var err error
-			if on, err = t.Feature(store.FeatAutoUpdate); err != nil {
+			if on, err = anyAutoUpdate(t); err != nil {
 				return err
 			}
 			tok, _, err = t.Secret("github_token")

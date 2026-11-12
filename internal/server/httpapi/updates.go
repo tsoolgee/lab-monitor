@@ -57,6 +57,7 @@ func (a *Admin) UpdateRoutes(mux *http.ServeMux) {
 		writeJSON(w, http.StatusOK, updates.CurrentProgress())
 	}))
 	mux.HandleFunc("POST "+p+"/deploy", a.authed(PermPower, a.deployUpdate))
+	mux.HandleFunc("PUT "+p+"/stations/{id}/auto", a.authed(PermSettings, a.setStationAutoUpdate))
 	mux.HandleFunc("POST "+p+"/server", a.authed(PermSettings, a.updateServer))
 }
 
@@ -81,12 +82,17 @@ func (a *Admin) updatesInfo(w http.ResponseWriter, r *http.Request, s *Session) 
 			StationID string `json:"station_id"`
 			Version   string `json:"version"`
 			Status    string `json:"status"`
-		}
-		list := []sv{}
-		for _, x := range sts {
-			list = append(list, sv{x.StationID, x.ServiceVersion, x.Status})
+			AutoMode  string `json:"auto_mode"` // the station's own switch: "" = like all | on | off
+			Auto      bool   `json:"auto"`      // it updates automatically
 		}
 		auto, _ := t.Feature(store.FeatAutoUpdate)
+		serverAuto, _ := t.Feature(store.FeatServerAutoUpdate)
+		modes, _ := t.StationAutoUpdateModes()
+		list := []sv{}
+		for _, x := range sts {
+			m := modes[x.StationID]
+			list = append(list, sv{x.StationID, x.ServiceVersion, x.Status, m, store.EffectiveAutoUpdate(m, auto)})
+		}
 		stationLatest, _ := a.Updates.StationLatest()
 		stationOf := map[string]string{} // release -> the station version inside it
 		for _, v := range a.Updates.Versions() {
@@ -106,7 +112,7 @@ func (a *Admin) updatesInfo(w http.ResponseWriter, r *http.Request, s *Session) 
 			newer = remote
 		}
 		return map[string]any{"server_version": a.ServerVersion, "token_set": tok != "",
-			"downloaded": a.Updates.Versions(), "stations": list, "auto_update": auto,
+			"downloaded": a.Updates.Versions(), "stations": list, "auto_update": auto, "server_auto_update": serverAuto,
 			"remote_latest": remote, "remote_checked": checked, "remote_newer": newer, "server_ready": ready,
 			"station_latest": stationLatest, "station_of": stationOf}, err
 	})
@@ -202,6 +208,29 @@ func (a *Admin) downloadRelease(w http.ResponseWriter, r *http.Request, s *Sessi
 		}
 	}()
 	writeJSON(w, http.StatusAccepted, updates.CurrentProgress())
+}
+
+// setStationAutoUpdate: one station's own automatic update switch ("" = like
+// all the stations). Also what a kiosk admin set at the station is changed here.
+func (a *Admin) setStationAutoUpdate(w http.ResponseWriter, r *http.Request, s *Session) {
+	var req struct {
+		Mode string `json:"mode"`
+	}
+	if !readJSON(w, r, 1<<10, &req) {
+		return
+	}
+	if !store.ValidAutoUpdateMode(req.Mode) {
+		fail(w, http.StatusBadRequest, "bad_request")
+		return
+	}
+	id := r.PathValue("id")
+	a.tx(w, r, func(t *store.Tx) (any, error) {
+		if err := t.SetStationAutoUpdate(id, req.Mode); err != nil {
+			return nil, err
+		}
+		return nil, s.audit(t, "updates.station_auto", "station:"+id, map[string]string{"mode": req.Mode})
+	})
+	a.Hub.RefreshPolicy(id) // the station shows its switch to a kiosk admin (harmless if nothing changed)
 }
 
 func (a *Admin) deployUpdate(w http.ResponseWriter, r *http.Request, s *Session) {

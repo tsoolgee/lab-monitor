@@ -32,7 +32,8 @@ const (
 	FeatAutoLockOnTamper = "auto_lock_on_tamper" // a failed integrity check locks the station (FR-T4)
 	FeatRemoteScripts    = "remote_scripts"      // admins may run PowerShell on stations (off by default)
 	FeatAlerts           = "alerts"              // send alerts by e-mail / webhook
-	FeatAutoUpdate       = "auto_update"         // server pulls new releases; everyone updates at their next restart
+	FeatAutoUpdate       = "auto_update"         // server pulls new releases; the stations update by themselves (each may differ, see autoupdate.go)
+	FeatServerAutoUpdate = "server_auto_update"  // the server installs a downloaded version on itself when quiet
 )
 
 // DefaultFeatures are the values used until an admin changes them.
@@ -52,6 +53,7 @@ var DefaultFeatures = map[string]bool{
 	FeatUserLoginLockout: true,
 	FeatAutoLockOnTamper: false, // the station locks only when the admin locks it; failed checks still alert
 	FeatAutoUpdate:       true,
+	FeatServerAutoUpdate: true,
 	FeatRemoteScripts:    false,
 	FeatAlerts:           true,
 }
