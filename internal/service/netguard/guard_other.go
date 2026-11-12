@@ -16,6 +16,8 @@ type Guard struct {
 	Log       *log.Logger
 	Debug     bool
 	OnTamper  func(kind, detail string)
+	Open      func() bool
+	OnOpen    func(open bool)
 }
 
 func LookupUserSID(string) (string, error)                { return "", errors.New("windows only") }

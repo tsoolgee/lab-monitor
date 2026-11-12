@@ -62,6 +62,19 @@ func startEnforcement(ctx context.Context, st *core.Station, cfg core.Config, en
 			// someone changed our proxy settings or firewall rules: critical, and already restored
 			OnTamper: func(kind, detail string) {
 				st.ReportEvent("security", "critical", map[string]any{"kind": kind, "changed": detail, "restored": true})
+			},
+			// a kiosk admin (marked on the server) is logged in: straight to the
+			// network, no proxy and no firewall block, until they log out
+			Open: func() bool {
+				sn := st.Snapshot()
+				return sn.Session != nil && sn.Session.KioskAdmin
+			},
+			OnOpen: func(open bool) {
+				if open {
+					st.ReportEvent("security", "info", map[string]any{"kind": "admin_network_open"})
+				} else {
+					st.ReportEvent("security", "info", map[string]any{"kind": "admin_network_closed"})
+				}
 			}}
 		go guard.Run(ctx, time.Minute)
 	}

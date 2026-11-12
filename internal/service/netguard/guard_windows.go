@@ -28,6 +28,14 @@ type Guard struct {
 	Debug bool
 	// OnTamper: our firewall rules or proxy settings were found changed (then restored)
 	OnTamper func(kind, detail string)
+	// Open: a kiosk admin is logged in: no proxy and no firewall block for the
+	// kiosk user until it returns false (checked every second)
+	Open func() bool
+	// OnOpen: the network was opened (true) or closed again (false)
+	OnOpen func(open bool)
+
+	fwOpen, pxOpen bool // the state last applied (only Run's goroutine)
+	fwSet, pxSet   bool
 
 	mu         sync.Mutex
 	firewallOK bool
@@ -143,6 +151,8 @@ func (g *Guard) tampered(kind, detail string) {
 	g.OnTamper(kind, detail)
 }
 
+func (g *Guard) isOpen() bool { return g.Open != nil && g.Open() }
+
 func (g *Guard) ensureFirewall(ctx context.Context) bool {
 	rules, err := KioskRules(g.SID)
 	if err != nil {
@@ -151,6 +161,30 @@ func (g *Guard) ensureFirewall(ctx context.Context) bool {
 	}
 	vctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
+	open := g.isOpen()
+	switched := !g.fwSet || open != g.fwOpen
+	if open {
+		// a kiosk admin: the block rules off (again every check, in case the
+		// lock came back by itself); nothing to watch for until they log out
+		if out, err := powershell(vctx, OpenScript()); err != nil || !strings.HasSuffix(out, "ok") {
+			g.Log.Printf("netguard: opening the firewall failed: %q %v", out, err)
+		} else if switched {
+			g.Log.Printf("netguard: kiosk admin logged in - firewall block off")
+		}
+		g.fwOpen, g.fwSet = true, true
+		g.mu.Lock()
+		g.firewallOK = true
+		g.mu.Unlock()
+		return true
+	}
+	if switched && g.fwSet { // the admin left: the block back on at once (not tampering)
+		if out, err := powershell(vctx, ApplyScript(rules)); err != nil || !strings.HasSuffix(out, "ok") {
+			g.Log.Printf("netguard: closing the firewall failed: %q %v", out, err)
+		} else {
+			g.Log.Printf("netguard: kiosk admin left - firewall block on")
+		}
+	}
+	g.fwOpen, g.fwSet = false, true
 	res, err := powershell(vctx, VerifyScript(rules))
 	ok := err == nil && res == "ok"
 	if !ok {
@@ -182,6 +216,12 @@ func (g *Guard) ensureProxy() bool {
 		}
 		k.Close()
 	}
+	open := g.isOpen()
+	switched := g.pxSet && open != g.pxOpen
+	g.pxOpen, g.pxSet = open, true
+	if open {
+		reg = ProxyOff(reg) // a kiosk admin: straight out, not through the proxy
+	}
 	ok := true
 	changed := ""
 	for k, v := range reg {
@@ -193,7 +233,9 @@ func (g *Guard) ensureProxy() bool {
 		}
 	}
 	if !ok {
-		g.tampered("proxy_tampered", changed)
+		if !open && !switched { // with an admin, or right after one left, a difference is ours
+			g.tampered("proxy_tampered", changed)
+		}
 		if err := setRegistry(reg); err != nil {
 			g.Log.Printf("netguard: proxy settings: %v", err)
 		} else if checkRegistry(reg) {
@@ -229,10 +271,20 @@ func (g *Guard) Run(ctx context.Context, every time.Duration) {
 	defer fw.Stop()
 	px := time.NewTicker(5 * time.Second)
 	defer px.Stop()
+	op := time.NewTicker(time.Second)
+	defer op.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-op.C:
+			// a kiosk admin logged in or out: proxy and firewall follow at once
+			if open := g.isOpen(); open != g.pxOpen || open != g.fwOpen {
+				g.Ensure(ctx)
+				if g.OnOpen != nil {
+					g.OnOpen(open)
+				}
+			}
 		case <-px.C:
 			g.ensureProxy()
 		case <-fw.C:
