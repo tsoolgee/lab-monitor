@@ -24,7 +24,7 @@ type Guard struct {
 	SID       string
 	ProxyAddr string
 	Log       *log.Logger
-	// Debug: proxy settings only in the kiosk user's hive (see UserProxyRegistry)
+	// Debug: a development station (the proxy is per kiosk user anyway)
 	Debug bool
 	// OnTamper: our firewall rules or proxy settings were found changed (then restored)
 	OnTamper func(kind, detail string)
@@ -92,6 +92,25 @@ func setRegistry(values map[string]any) error {
 		}
 	}
 	return nil
+}
+
+// cleanLegacy removes, once, what older versions set for the whole computer
+// (only values that still hold exactly what we set).
+func (g *Guard) cleanLegacy() {
+	for k, v := range LegacyMachineRegistry(g.ProxyAddr) {
+		if !checkRegistry(map[string]any{k: v}) {
+			continue
+		}
+		path, name, _ := strings.Cut(k, "|")
+		root, path := regRoot(path)
+		for _, view := range views(root) {
+			if key, err := registry.OpenKey(root, path, registry.SET_VALUE|view); err == nil {
+				key.DeleteValue(name)
+				key.Close()
+			}
+		}
+		g.Log.Printf("netguard: removed the old computer-wide setting %s", name)
+	}
 }
 
 func checkRegistry(values map[string]any) bool {
@@ -169,19 +188,17 @@ func (g *Guard) ensureFirewall(ctx context.Context) bool {
 }
 
 func (g *Guard) ensureProxy() bool {
-	reg := ProxyRegistry(g.ProxyAddr)
-	if g.Debug {
-		reg = UserProxyRegistry(g.SID, g.ProxyAddr)
-		// the kiosk user's hive exists only while that user is logged on
-		k, err := registry.OpenKey(registry.USERS, g.SID, registry.QUERY_VALUE)
-		if err != nil {
-			g.mu.Lock()
-			g.proxyOK = true
-			g.mu.Unlock()
-			return true
-		}
-		k.Close()
+	reg := ProxyRegistry(g.SID, g.ProxyAddr)
+	// the kiosk user's hive exists only while that user is logged on (the values
+	// stay in it, so they are already there at the next logon)
+	k, err := registry.OpenKey(registry.USERS, g.SID, registry.QUERY_VALUE)
+	if err != nil {
+		g.mu.Lock()
+		g.proxyOK = true
+		g.mu.Unlock()
+		return true
 	}
+	k.Close()
 	ok := true
 	changed := ""
 	for k, v := range reg {
@@ -224,6 +241,7 @@ func (g *Guard) Status() (firewallOK, proxyOK bool) {
 // Run checks until ctx ends: the proxy settings (cheap, registry) every 5
 // seconds, the firewall (PowerShell) every interval.
 func (g *Guard) Run(ctx context.Context, every time.Duration) {
+	g.cleanLegacy()
 	g.Ensure(ctx)
 	fw := time.NewTicker(every)
 	defer fw.Stop()

@@ -190,26 +190,36 @@ func TestFirewallRules(t *testing.T) {
 	if !strings.Contains(v, "profile_off") || !strings.Contains(v, "LocalUser -ne 'O:LSD") {
 		t.Error("verify script")
 	}
-	reg := ProxyRegistry("127.0.0.1:3128")
-	if reg[`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings|ProxyServer`] != "127.0.0.1:3128" {
+	reg := ProxyRegistry("S-1-5-21-1-2-3-1001", "127.0.0.1:3128")
+	if reg[`HKU\S-1-5-21-1-2-3-1001\Software\Microsoft\Windows\CurrentVersion\Internet Settings|ProxyServer`] != "127.0.0.1:3128" {
 		t.Error("proxy registry")
 	}
 }
 
-// Only this computer skips the proxy (internal names go through it and are
-// reported, instead of hitting the firewall), and Firefox is held to the system proxy.
-func TestProxyRegistryBypassAndFirefox(t *testing.T) {
-	r := ProxyRegistry("127.0.0.1:3128")
-	if v := r[`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings|ProxyOverride`]; v != "localhost;127.0.0.1" {
+// Only the kiosk user: nothing for the whole computer (another Windows user
+// browses normally); only this computer skips the proxy; Firefox is held to the
+// system proxy; the proxy page is locked for the kiosk user.
+func TestProxyRegistryKioskUserOnly(t *testing.T) {
+	sid := "S-1-5-21-1-2-3-1001"
+	r := ProxyRegistry(sid, "127.0.0.1:3128")
+	for k := range r {
+		if !strings.HasPrefix(k, `HKU\`+sid+`\`) {
+			t.Fatalf("not only the kiosk user: %s", k)
+		}
+	}
+	p := `HKU\` + sid + `\Software\`
+	if v := r[p+`Microsoft\Windows\CurrentVersion\Internet Settings|ProxyOverride`]; v != "localhost;127.0.0.1" {
 		t.Fatalf("bypass: %v", v)
 	}
-	if r[`HKLM\SOFTWARE\Policies\Mozilla\Firefox\Proxy|Mode`] != "system" || r[`HKLM\SOFTWARE\Policies\Mozilla\Firefox\Proxy|Locked`] != uint32(1) {
+	if r[p+`Policies\Mozilla\Firefox\Proxy|Mode`] != "system" || r[p+`Policies\Mozilla\Firefox\Proxy|Locked`] != uint32(1) {
 		t.Fatal("Firefox must be locked to the system proxy")
 	}
-	u := UserProxyRegistry("S-1-5-21-1-2-3-1001", "127.0.0.1:3128")
-	for k, v := range u {
-		if strings.HasSuffix(k, "|ProxyOverride") && v != "localhost;127.0.0.1" {
-			t.Fatalf("debug bypass: %v", v)
-		}
+	if r[p+`Policies\Microsoft\Internet Explorer\Control Panel|Proxy`] != uint32(1) {
+		t.Fatal("the proxy page must be locked")
+	}
+	// the old computer-wide values are what gets cleaned up
+	l := LegacyMachineRegistry("127.0.0.1:3128")
+	if l[`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings|ProxyServer`] != "127.0.0.1:3128" || len(l) < 4 {
+		t.Fatal("legacy")
 	}
 }

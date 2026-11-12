@@ -89,43 +89,63 @@ func VerifyScript(rules []RuleSpec) string {
 	return b.String()
 }
 
-// UserProxyRegistry is the debug-station variant: the proxy only for the kiosk
-// user (HKU\<SID>), so the developer's own account on the same PC browses normally.
-// The firewall still allows the kiosk user out only through the proxy.
-func UserProxyRegistry(sid, proxyAddr string) map[string]any {
-	p := `HKU\` + sid + `\Software\Microsoft\Windows\CurrentVersion\Internet Settings|`
-	return map[string]any{
-		p + "ProxyEnable":   uint32(1),
-		p + "ProxyServer":   proxyAddr,
-		p + "ProxyOverride": LocalBypass,
-	}
-}
-
 // LocalBypass: only this computer skips the proxy. "<local>" (names without a
 // dot) used to go direct, straight into the firewall block: the browser showed
 // "no connection" instead of the kiosk's block page, and nothing was reported.
 const LocalBypass = "localhost;127.0.0.1"
 
-// ProxyRegistry is the machine-wide proxy policy for the kiosk session
-// (WinINet/Edge/Chrome honour it). ProxySettingsPerUser=0 stops the user from
-// overriding it; the firewall makes the proxy the only way out anyway.
-func ProxyRegistry(proxyAddr string) map[string]any {
+// ProxyRegistry: the proxy and the browser rules, all in the kiosk user's own
+// registry (HKU\<SID>). Only the kiosk user goes through the proxy - kiosk
+// admins too, they are the same Windows user. Any other Windows user on the
+// computer (the technician's account) is not touched at all.
+// The kiosk user cannot open the proxy settings (Control Panel policy); if a
+// program changes them anyway, the guard restores them within seconds and
+// alerts, and the firewall lets that user out only to the proxy regardless.
+func ProxyRegistry(sid, proxyAddr string) map[string]any {
+	u := `HKU\` + sid + `\Software\`
+	is := u + `Microsoft\Windows\CurrentVersion\Internet Settings|`
+	return map[string]any{
+		is + "ProxyEnable":   uint32(1),
+		is + "ProxyServer":   proxyAddr,
+		is + "ProxyOverride": LocalBypass,
+		is + "AutoDetect":    uint32(0), // no automatic proxy script instead of ours
+		// the proxy page in Windows / Internet Options is locked for this user
+		u + `Policies\Microsoft\Internet Explorer\Control Panel|Proxy`:      uint32(1),
+		u + `Policies\Microsoft\Internet Explorer\Control Panel|Autoconfig`: uint32(1),
+		// browsers: no DoH, no QUIC (both would bypass name filtering)
+		u + `Policies\Google\Chrome|DnsOverHttpsMode`:             "off",
+		u + `Policies\Google\Chrome|QuicAllowed`:                  uint32(0),
+		u + `Policies\Google\Chrome|EncryptedClientHelloEnabled`:  uint32(0),
+		u + `Policies\Microsoft\Edge|DnsOverHttpsMode`:            "off",
+		u + `Policies\Microsoft\Edge|QuicAllowed`:                 uint32(0),
+		u + `Policies\Microsoft\Edge|EncryptedClientHelloEnabled`: uint32(0),
+		u + `Policies\Mozilla\Firefox\DNSOverHTTPS|Enabled`:       uint32(0),
+		u + `Policies\Mozilla\Firefox\DNSOverHTTPS|Locked`:        uint32(1),
+		// Firefox may otherwise be set to its own / no proxy (the firewall would still block it)
+		u + `Policies\Mozilla\Firefox\Proxy|Mode`:   "system",
+		u + `Policies\Mozilla\Firefox\Proxy|Locked`: uint32(1),
+	}
+}
+
+// LegacyMachineRegistry: what older versions set for the whole computer
+// (HKLM). It sent every Windows user through the kiosk proxy - also the
+// technician's account. Each value is removed once, only if it still holds
+// exactly what we put there (ProxyServer: our address).
+func LegacyMachineRegistry(proxyAddr string) map[string]any {
 	return map[string]any{
 		`HKLM\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings|ProxySettingsPerUser`: uint32(0),
 		`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings|ProxyEnable`:                   uint32(1),
 		`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings|ProxyServer`:                   proxyAddr,
 		`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings|ProxyOverride`:                 LocalBypass,
-		// browsers: no DoH, no QUIC (both would bypass name filtering)
-		`HKLM\SOFTWARE\Policies\Google\Chrome|DnsOverHttpsMode`:             "off",
-		`HKLM\SOFTWARE\Policies\Google\Chrome|QuicAllowed`:                  uint32(0),
-		`HKLM\SOFTWARE\Policies\Google\Chrome|EncryptedClientHelloEnabled`:  uint32(0),
-		`HKLM\SOFTWARE\Policies\Microsoft\Edge|DnsOverHttpsMode`:            "off",
-		`HKLM\SOFTWARE\Policies\Microsoft\Edge|QuicAllowed`:                 uint32(0),
-		`HKLM\SOFTWARE\Policies\Microsoft\Edge|EncryptedClientHelloEnabled`: uint32(0),
-		`HKLM\SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS|Enabled`:       uint32(0),
-		`HKLM\SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS|Locked`:        uint32(1),
-		// Firefox may otherwise be set to its own / no proxy (the firewall would still block it)
-		`HKLM\SOFTWARE\Policies\Mozilla\Firefox\Proxy|Mode`:   "system",
-		`HKLM\SOFTWARE\Policies\Mozilla\Firefox\Proxy|Locked`: uint32(1),
+		`HKLM\SOFTWARE\Policies\Google\Chrome|DnsOverHttpsMode`:                                          "off",
+		`HKLM\SOFTWARE\Policies\Google\Chrome|QuicAllowed`:                                               uint32(0),
+		`HKLM\SOFTWARE\Policies\Google\Chrome|EncryptedClientHelloEnabled`:                               uint32(0),
+		`HKLM\SOFTWARE\Policies\Microsoft\Edge|DnsOverHttpsMode`:                                         "off",
+		`HKLM\SOFTWARE\Policies\Microsoft\Edge|QuicAllowed`:                                              uint32(0),
+		`HKLM\SOFTWARE\Policies\Microsoft\Edge|EncryptedClientHelloEnabled`:                              uint32(0),
+		`HKLM\SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS|Enabled`:                                    uint32(0),
+		`HKLM\SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS|Locked`:                                     uint32(1),
+		`HKLM\SOFTWARE\Policies\Mozilla\Firefox\Proxy|Mode`:                                              "system",
+		`HKLM\SOFTWARE\Policies\Mozilla\Firefox\Proxy|Locked`:                                            uint32(1),
 	}
 }

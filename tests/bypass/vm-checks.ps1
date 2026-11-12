@@ -30,6 +30,9 @@ if ($Role -eq "user") {
   # 4: proxy / hosts settings
   Check 4 "edit hosts file" { Blocked { Add-Content "$env:windir\System32\drivers\etc\hosts" "1.2.3.4 test.invalid" -ErrorAction Stop } }
   Check 4 "machine proxy setting" { Blocked { Set-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings" ProxyEnable 0 -ErrorAction Stop } }
+  # the proxy lives in the kiosk user's own registry: turning it off comes back within seconds (and alerts)
+  Check 4 "own proxy setting is restored" { $k = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings"
+    Set-ItemProperty $k ProxyEnable 0 -ErrorAction SilentlyContinue; Start-Sleep 8; (Get-ItemProperty $k).ProxyEnable -eq 1 }
   # 2: the service
   Check 2 "stop KioskService" { Blocked { Stop-Service KioskService -ErrorAction Stop } }
   Check 2 "sc config KioskService" { sc.exe config KioskService start= disabled | Out-Null; $LASTEXITCODE -ne 0 }
