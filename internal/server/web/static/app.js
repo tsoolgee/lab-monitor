@@ -1355,9 +1355,10 @@ function lockInputDialog(what, send, again) {
 
 // images come scrambled (see writeScrambled on the server): back to a JPEG here
 async function unscramble(res) {
-  const key = +res.headers.get("X-Scramble") || 0;
-  const b = new Uint8Array(await res.arrayBuffer());
-  if (key) for (let i = 0; i < b.length; i++) b[i] ^= key;
+  const o = await res.json(); // {k: key, d: base64} — see writeScrambled on the server
+  const bin = atob(o.d || "");
+  const b = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i) ^ (o.k || 0);
   return new Blob([b], { type: "image/jpeg" });
 }
 // screenshots in a dialog: loaded through fetch so a filter on the way can't swap them

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/base64"
 	"crypto/rand"
 	"context"
 	"encoding/json"
@@ -241,8 +242,8 @@ func writeScrambled(w http.ResponseWriter, b []byte) {
 	for i, c := range b {
 		out[i] = c ^ key
 	}
-	w.Header().Set("Content-Type", "application/octet-stream")
+	// as text inside JSON, like all the panel's data: NetFree blocks unknown
+	// binary downloads (418) and swaps real images, but passes JSON
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Scramble", strconv.Itoa(int(key)))
-	w.Write(out)
+	writeJSON(w, http.StatusOK, map[string]any{"k": key, "d": base64.StdEncoding.EncodeToString(out)})
 }
