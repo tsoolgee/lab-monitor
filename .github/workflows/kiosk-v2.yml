@@ -27,6 +27,11 @@ jobs:
           $v = "${{ github.ref_name }}"
           if ($v -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { $v = "v0.0.0-dev.${{ github.run_number }}" }
           "VERSION=$($v.TrimStart('v'))" >> $env:GITHUB_ENV
+          # the station software has its own number: it changes only when the station's code changes
+          $sv = (Get-Content installer/STATION_VERSION -Raw).Trim()
+          if ($sv -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw "bad installer/STATION_VERSION: $sv" }
+          if ($v -like 'v0.0.0-dev*') { $sv = "0.0.0-dev.${{ github.run_number }}" }
+          "STATION_VERSION=$sv" >> $env:GITHUB_ENV
       - name: Go tests
         run: go test ./...
       - name: Python tests
@@ -41,10 +46,10 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force installer/dist | Out-Null
           go build -trimpath -ldflags "-s -w -X lab-monitor/internal/server/app.Version=$env:VERSION" -o installer/dist/kiosk-server.exe ./cmd/kiosk-server
-          go build -trimpath -ldflags "-s -w -X main.Version=$env:VERSION" -o installer/dist/kiosk-service.exe ./cmd/kiosk-service
+          go build -trimpath -ldflags "-s -w -X main.Version=$env:STATION_VERSION" -o installer/dist/kiosk-service.exe ./cmd/kiosk-service
           # 64-bit Windows gets a 64-bit service (Setup and the update pick it)
           $env:GOARCH = "amd64"
-          go build -trimpath -ldflags "-s -w -X main.Version=$env:VERSION" -o installer/dist/kiosk-service-x64.exe ./cmd/kiosk-service
+          go build -trimpath -ldflags "-s -w -X main.Version=$env:STATION_VERSION" -o installer/dist/kiosk-service-x64.exe ./cmd/kiosk-service
           $env:GOARCH = "386"
           go build -trimpath -ldflags "-s -w" -o installer/dist/kiosk-import.exe ./cmd/kiosk-import
       - name: Build Shell + local admin (PyInstaller)
@@ -67,7 +72,7 @@ jobs:
             choco install innosetup -y --no-progress | Out-Null
             $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           } else { $iscc = $iscc.Source }
-          & $iscc /Qp "/DAppVersion=$env:VERSION" station.iss
+          & $iscc /Qp "/DAppVersion=$env:STATION_VERSION" station.iss
           if ($LASTEXITCODE) { exit 1 }
           & $iscc /Qp "/DAppVersion=$env:VERSION" server.iss
           if ($LASTEXITCODE) { exit 1 }
@@ -79,8 +84,8 @@ jobs:
             Copy-Item "dist/$n" "upd/$n"
             $files[$n] = (Get-FileHash "upd/$n" -Algorithm SHA256).Hash.ToLower()
           }
-          @{ version = $env:VERSION; files = $files } | ConvertTo-Json | Set-Content -Encoding ascii upd/manifest.json
-          Compress-Archive -Path upd/* -DestinationPath "out/kiosk-station-update-$env:VERSION.zip" -Force
+          @{ version = $env:STATION_VERSION; files = $files } | ConvertTo-Json | Set-Content -Encoding ascii upd/manifest.json
+          Compress-Archive -Path upd/* -DestinationPath "out/kiosk-station-update-$env:STATION_VERSION.zip" -Force
           Copy-Item dist/kiosk-server.exe out/kiosk-server.exe
           # server-only package (separate release): server + import + instructions
           New-Item -ItemType Directory -Force srv | Out-Null

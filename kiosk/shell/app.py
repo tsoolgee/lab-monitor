@@ -174,6 +174,13 @@ class Shell:
             self.popup("האחראי מתחבר למסך הזה" + (" ושולט בו" if state.get("remote_level") == "control" else ""))
         self.remote_shown = remote
         screen = texts.screen_for(state)
+        if screen == "updating":
+            self.updating_since = getattr(self, "updating_since", 0) or time.time()
+            self.updating_station = (state or {}).get("station_id", "")
+        elif state is None and time.time() - (getattr(self, "updating_since", 0) or 0) < 30 * 60:
+            screen = "updating"  # the service restarts into the new version: still updating
+        elif state is not None:
+            self.updating_since = 0
         if state is not None:
             self.local_open = False  # the service is back: it decides again
         elif self.local_open:
@@ -236,6 +243,16 @@ class Shell:
     def station_label(self, parent):
         if self.state and self.state.get("show_station_id", True):
             tk.Label(parent, text=f"עמדה {self.state.get('station_id', '')}", font=(FONT, 14), fg=SUB, bg=BG).pack(pady=(0, 20))
+
+    def show_updating(self) -> None:
+        self.fullscreen(True)
+        self.clear()
+        wrap = tk.Frame(self.body, bg=BG)
+        wrap.place(relx=0.5, rely=0.45, anchor="center")
+        self.title(wrap, "⏳ העמדה בעדכון").pack(pady=8)
+        sid = (self.state or {}).get("station_id") or getattr(self, "updating_station", "")
+        tk.Label(wrap, text=texts.updating_text(sid), font=(FONT, 16), fg=FG, bg=BG, justify="center").pack(pady=10)
+        self.footer()
 
     def show_unavailable(self) -> None:
         self.fullscreen(True)

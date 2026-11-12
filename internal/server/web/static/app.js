@@ -306,7 +306,7 @@ const TARGET = { global: "כל העמדות", station_group: "קבוצת עמד�
 // ---------- overview ----------
 loaders.overview = async () => {
   const [o, cmds, users] = await Promise.all([api("GET", "overview"), api("GET", "commands"), api("GET", "users")]);
-  if (!state.serverVersion) { try { state.serverVersion = (await api("GET", "updates")).server_version; } catch { } }
+  if (!state.stationLatest) { try { const u = await api("GET", "updates"); state.serverVersion = u.server_version; state.stationLatest = u.station_latest; } catch { } }
   state.stations = o.stations; state.sessions = o.sessions || []; state.users = users;
   const userName = id => (users.find(u => u.id === id) || {}).display_name || `#${id}`;
   const sessByStation = {};
@@ -320,7 +320,7 @@ loaders.overview = async () => {
       <input type="checkbox" ${state.selected.has(st.StationID) ? "checked" : ""} aria-label="בחירה">
       <div class="id"><button class="link st-name" data-act title="פעילות העמדה">${esc(st.StationID)}</button></div>
       <div class="meta">${esc(st.DisplayName && st.DisplayName !== st.StationID ? st.DisplayName : "")} ${st.GroupName ? "· " + esc(st.GroupName) : ""}</div>
-      <div class="meta ver">${st.ServiceVersion ? `גרסה <span class="ltr">${esc(st.ServiceVersion)}</span>${state.serverVersion && cmpVer(st.ServiceVersion, state.serverVersion) < 0 ? ' <span class="pill warning">צריכה עדכון</span>' : ""}` : "גרסה לא ידועה"}</div>
+      <div class="meta ver">${st.ServiceVersion ? `גרסה <span class="ltr">${esc(st.ServiceVersion)}</span>${state.stationLatest && cmpVer(st.ServiceVersion, state.stationLatest) < 0 ? ' <span class="pill warning">צריכה עדכון</span>' : ""}` : "גרסה לא ידועה"}</div>
       <div><span class="pill ${esc(st.Status)}">${STATUS[st.Status] || esc(st.Status)}</span> <span class="meta" data-hb="${st.LastHeartbeat || 0}">${ago(st.LastHeartbeat)}</span></div>
       <div class="user">${s ? `${userTag(s.UserID, userName(s.UserID))} <span class="meta">${s.State === "lobby" ? "באזור האישי" : fmtDur(s.SecondsUsed)}</span>` : `<span class="meta">פנויה</span>`}</div>
       <div class="st-actions"><button class="link" data-hist>פעילות</button><button class="link" data-shots>צילומים</button><button class="link" data-chat>צ'אט</button>${can("remote_view") && st.connected ? `<button class="link" data-remote>מסך חי</button>` : ""}</div>
@@ -1080,12 +1080,14 @@ loaders.updates = async () => {
   } else if (u.remote_checked) {
     srv += `<br><span class="muted small">השרת מעודכן (נבדק ב-${new Date(u.remote_checked * 1000).toLocaleString("he-IL")})</span>`;
   }
-  srv += `<br><span class="muted small">עדכון אוטומטי: ${u.auto_update ? "פעיל" : "כבוי (מתג \"עדכון אוטומטי\" בהגדרות)"}</span>`;
+  if (u.station_latest) srv += `<br>גרסת העמדות האחרונה: <b class="ltr">${esc(u.station_latest)}</b> <span class="muted small">(מספר נפרד: מתעדכן רק כשתוכנת העמדה משתנה)</span>`;
+  srv += `<br><span class="muted small">עדכון אוטומטי: ${u.auto_update ? "פעיל — השרת בודק כל חצי שעה, ומעדכן עמדות פנויות אחת אחרי השנייה" : "כבוי (מתג \"עדכון אוטומטי\" בעמוד העדכונים)"}</span>`;
   $("#upd-server").innerHTML = srv;
   $("#upd-token-state").textContent = u.token_set ? "✔ טוקן שמור" : "אין טוקן";
   state.updDownloaded = u.downloaded || []; state.updServer = u.server_version;
   const rel = v => { const c = cmpVer(v, u.server_version); return c === 0 ? "current" : c > 0 ? "newer" : c < 0 ? "older" : ""; };
-  $("#upd-downloaded").innerHTML = table([["גרסה", v => `<b class="ltr">${esc(v)}</b>`],
+  state.stationLatest = u.station_latest;
+  $("#upd-downloaded").innerHTML = table([["גרסה", v => `<b class="ltr">${esc(v)}</b>` + (u.station_of && u.station_of[v] && u.station_of[v] !== v ? `<div class="muted small">עמדות: <span class="ltr">${esc(u.station_of[v])}</span></div>` : "")],
     ["שרת", v => ({ current: '<span class="pill success">רצה עכשיו בשרת</span>', newer: '<span class="pill warning">חדשה יותר מהשרת</span>', older: '<span class="muted small">ישנה יותר</span>' })[rel(v)] || ""],
     ["", v => (can("settings") && rel(v) !== "current" ? `<button class="${rel(v) === "newer" ? "primary" : "link"}" data-srvupd="${esc(v)}">התקנה על השרת</button> ` : "") +
       (can("power") ? `<button class="link" data-deploy="${esc(v)}">עדכון כל העמדות</button>` : "") +

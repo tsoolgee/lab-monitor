@@ -87,6 +87,13 @@ func (a *Admin) updatesInfo(w http.ResponseWriter, r *http.Request, s *Session) 
 			list = append(list, sv{x.StationID, x.ServiceVersion, x.Status})
 		}
 		auto, _ := t.Feature(store.FeatAutoUpdate)
+		stationLatest, _ := a.Updates.StationLatest()
+		stationOf := map[string]string{} // release -> the station version inside it
+		for _, v := range a.Updates.Versions() {
+			if m, err := a.Updates.Manifest(v); err == nil {
+				stationOf[v] = m.Version
+			}
+		}
 		remote, checked := updates.RemoteLatest()
 		ready := "" // a downloaded version newer than the running server, with its exe
 		if v := a.Updates.Latest(); v != "" && a.Updates.ServerExe(v) != "" {
@@ -100,7 +107,8 @@ func (a *Admin) updatesInfo(w http.ResponseWriter, r *http.Request, s *Session) 
 		}
 		return map[string]any{"server_version": a.ServerVersion, "token_set": tok != "",
 			"downloaded": a.Updates.Versions(), "stations": list, "auto_update": auto,
-			"remote_latest": remote, "remote_checked": checked, "remote_newer": newer, "server_ready": ready}, err
+			"remote_latest": remote, "remote_checked": checked, "remote_newer": newer, "server_ready": ready,
+			"station_latest": stationLatest, "station_of": stationOf}, err
 	})
 }
 

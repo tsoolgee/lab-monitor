@@ -147,6 +147,8 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 	}
 	go autoServerUpdate(ctx, st, us, lg)
+	rollout := &Rollout{}
+	go rolloutLoop(ctx, st, h, us, rollout, lg) // new station versions go out by themselves, one station at a time
 	adm.Updates, adm.ServerVersion, adm.SelfUpdate = us, Version, SelfUpdate
 	adm.DataDir, adm.Started = cfg.DataDir, time.Now()
 	adm.Notifier = &httpapi.Notifier{St: st, Log: lg}
@@ -356,7 +358,7 @@ func autoDownload(ctx context.Context, st *store.Store, us updates.Store, lg *lo
 			return
 		case <-time.After(wait):
 		}
-		wait = 6 * time.Hour
+		wait = 30 * time.Minute // checks GitHub by itself all the time
 		var on bool
 		var tok string
 		st.WithTx(ctx, func(t *store.Tx) error {

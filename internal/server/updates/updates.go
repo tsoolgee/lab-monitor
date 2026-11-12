@@ -60,7 +60,10 @@ type Release struct {
 	Version   string `json:"version"`
 	Published string `json:"published"`
 	HasServer bool   `json:"has_server"`
-	stationID int64
+	// StationVersion: the station software in this release (its own number:
+	// a release that changes only the server keeps it, and stations don't update)
+	StationVersion string `json:"station_version"`
+	stationID      int64
 	serverID  int64
 	size      int64 // both files, for the download's progress
 }
@@ -133,6 +136,7 @@ func (c *Client) Releases(ctx context.Context) ([]Release, error) {
 			switch {
 			case strings.HasPrefix(a.Name, StationPrefix) && strings.HasSuffix(a.Name, ".zip"):
 				rel.stationID = a.ID
+				rel.StationVersion = strings.TrimSuffix(strings.TrimPrefix(a.Name, StationPrefix), ".zip")
 				rel.size += a.Size
 			case a.Name == ServerAsset:
 				rel.serverID, rel.HasServer = a.ID, true
@@ -193,8 +197,12 @@ func (s Store) Download(ctx context.Context, c *Client, version string) (Manifes
 	if err != nil {
 		return Manifest{}, err
 	}
-	if m.Version != version {
-		return Manifest{}, fmt.Errorf("package says version %s", m.Version)
+	want := rel.StationVersion
+	if !ValidVersion(want) {
+		want = version // older releases: one number for both
+	}
+	if m.Version != want {
+		return Manifest{}, fmt.Errorf("package says version %s, release says %s", m.Version, want)
 	}
 	if rel.HasServer {
 		setProgress(func(p *Progress) {
@@ -317,14 +325,47 @@ func (s Store) Versions() []string {
 
 // FilePath returns the path of a station file of a downloaded version, verified against the manifest.
 func (s Store) FilePath(version, name string) (string, error) {
+	dir := version
 	m, err := s.Manifest(version)
-	if err != nil {
-		return "", err
+	if err != nil { // a station asks by its own version number: find the release that carries it
+		if dir = s.ReleaseForStation(version); dir == "" {
+			return "", err
+		}
+		if m, err = s.Manifest(dir); err != nil {
+			return "", err
+		}
 	}
 	if _, ok := m.Files[name]; !ok || !ValidFile(name) {
 		return "", errors.New("not in manifest")
 	}
-	return filepath.Join(s.Dir, version, name), nil
+	return filepath.Join(s.Dir, dir, name), nil
+}
+
+// ReleaseForStation: the newest downloaded release whose station package is
+// stationVersion ("" if none).
+func (s Store) ReleaseForStation(stationVersion string) string {
+	best := ""
+	for _, v := range s.Versions() {
+		if m, err := s.Manifest(v); err == nil && m.Version == stationVersion {
+			best = v // Versions() is oldest first: the last match is the newest
+		}
+	}
+	return best
+}
+
+// StationLatest: the newest station software among the downloaded releases
+// (its version and the release that carries it).
+func (s Store) StationLatest() (stationVersion, release string) {
+	for _, v := range s.Versions() {
+		m, err := s.Manifest(v)
+		if err != nil {
+			continue
+		}
+		if c, ok := CompareVersions(m.Version, stationVersion); stationVersion == "" || (ok && c >= 0) {
+			stationVersion, release = m.Version, v
+		}
+	}
+	return stationVersion, release
 }
 
 // ServerExe returns the downloaded server executable of a version ("" if none).

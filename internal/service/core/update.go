@@ -78,6 +78,14 @@ func (s *Station) applyUpdate(p protocol.UpdateParams) (bool, string) {
 			return false, "bad_params"
 		}
 	}
+	// from here the station shows "updating" (no login); a failure gives it back
+	s.setUpdating(true)
+	restarting := false
+	defer func() {
+		if !restarting {
+			s.setUpdating(false)
+		}
+	}()
 	cl, err := s.dialer()
 	if err != nil {
 		return false, "no_identity"
@@ -148,6 +156,7 @@ func (s *Station) applyUpdate(p protocol.UpdateParams) (bool, string) {
 		undo()
 		return false, "state_failed"
 	}
+	restarting = true // the "updating" screen stays until the new version runs
 	go func() {
 		time.Sleep(3 * time.Second) // let the ACK reach the server
 		s.Restart()
@@ -259,4 +268,12 @@ func (s *Station) confirmUpdate() {
 
 func httpNewRequest(ctx context.Context, url string) (*http.Request, error) {
 	return http.NewRequestWithContext(ctx, "GET", url, nil)
+}
+
+// setUpdating shows (or ends) the "updating" screen on the station.
+func (s *Station) setUpdating(on bool) {
+	s.mu.Lock()
+	s.updating = on
+	s.mu.Unlock()
+	s.changed()
 }

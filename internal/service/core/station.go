@@ -113,6 +113,7 @@ type Snapshot struct {
 	Version      string   `json:"version,omitempty"` // this station's software version (shown on the screen)
 	BarMode      string   `json:"bar_mode,omitempty"`
 	InputLocked  int64    `json:"input_locked_until,omitempty"` // mouse and keyboard locked by the administrator until
+	Updating     bool     `json:"updating,omitempty"`           // the station is updating: the screen says so
 	InputLockRemote bool  `json:"input_locked_remote,omitempty"` // ...for as long as the administrator controls the station
 	LoginTitle   string   `json:"login_title,omitempty"`
 	BarPos       *BarPos  `json:"bar_pos,omitempty"`
@@ -169,6 +170,7 @@ type Station struct {
 	remote       *remoteSession
 	inputLockUntil int64 // the station's mouse and keyboard are locked until (unix)
 	inputLockRemote string // locked "while I control": the remote session it ends with
+	updating        bool   // an update is being downloaded / installed: the station is not usable
 	// LaunchElevated starts a program with the service's rights in a session (the host sets it)
 	LaunchElevated func(exe, args string, session uint32) error
 	// Screen is set by the Windows host (screenshots + remote control).
@@ -245,7 +247,8 @@ func (s *Station) snapshotLocked() Snapshot {
 		sn.InputLocked = s.inputLockUntil
 		sn.InputLockRemote = s.inputLockRemote != ""
 	}
-	sn.CanLogin = s.connected && !s.p.Locked && s.p.Session == nil
+	sn.CanLogin = s.connected && !s.p.Locked && s.p.Session == nil && !s.updating
+	sn.Updating = s.updating
 	sv, lc := s.exitLocked()
 	sn.ExitEnabled = sv != nil || lc != nil
 	if s.remote != nil && !s.remote.silent {
@@ -486,6 +489,9 @@ type LoginResult struct {
 	Quotas      json.RawMessage `json:"quotas,omitempty"`
 }
 
+// ErrUpdating: no login while the station installs an update.
+var ErrUpdating = errors.New("updating")
+
 // Login sends the credentials to the server; only the server decides (FR-K3).
 func (s *Station) Login(ctx context.Context, nationalID, password string, force bool) (LoginResult, error) {
 	s.mu.Lock()
@@ -497,6 +503,9 @@ func (s *Station) Login(ctx context.Context, nationalID, password string, force 
 	case s.p.Locked || s.p.MaintUntil > s.Now().Unix():
 		s.mu.Unlock()
 		return LoginResult{}, ErrLocked
+	case s.updating:
+		s.mu.Unlock()
+		return LoginResult{}, ErrUpdating
 	case s.p.Session != nil:
 		s.mu.Unlock()
 		return LoginResult{}, ErrBusy

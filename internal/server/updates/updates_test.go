@@ -166,3 +166,42 @@ func TestRemoveVersion(t *testing.T) {
 		t.Fatal("bad or missing version must be refused")
 	}
 }
+
+// A release whose station software has its own (older) number: downloaded,
+// served to stations by that number, and it is the newest station version.
+func TestSeparateStationVersion(t *testing.T) {
+	files := map[string][]byte{"kiosk-service.exe": []byte("MZsvc")}
+	station := pkg(t, "0.0.5", files, false)
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/o/r/releases":
+			fmt.Fprint(w, `[{"tag_name":"v0.0.9","published_at":"x","assets":[{"id":7,"name":"kiosk-station-update-0.0.5.zip"},{"id":8,"name":"kiosk-server.exe"}]}]`)
+		case "/repos/o/r/releases/assets/7":
+			w.Write(station)
+		case "/repos/o/r/releases/assets/8":
+			w.Write([]byte("MZserver"))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer gh.Close()
+	c := &Client{Repo: "o/r", Token: "tok", BaseURL: gh.URL}
+	rels, err := c.Releases(context.Background())
+	if err != nil || len(rels) != 1 || rels[0].Version != "0.0.9" || rels[0].StationVersion != "0.0.5" {
+		t.Fatalf("releases: %+v %v", rels, err)
+	}
+	s := Store{Dir: t.TempDir()}
+	m, err := s.Download(context.Background(), c, "0.0.9")
+	if err != nil || m.Version != "0.0.5" {
+		t.Fatalf("download: %+v %v", m, err)
+	}
+	if p, err := s.FilePath("0.0.5", "kiosk-service.exe"); err != nil || filepath.Base(filepath.Dir(p)) != "0.0.9" {
+		t.Fatalf("a station asks by its own number: %q %v", p, err)
+	}
+	if sv, rel := s.StationLatest(); sv != "0.0.5" || rel != "0.0.9" {
+		t.Fatalf("latest station: %s in %s", sv, rel)
+	}
+	if s.ServerExe("0.0.9") == "" {
+		t.Fatal("the server file of the release")
+	}
+}

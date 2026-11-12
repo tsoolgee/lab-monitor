@@ -256,3 +256,10 @@ def test_shell_log_handler_sends_lines():
             break
         time.sleep(0.02)
     assert got == [("log", "WARNING hello world")]
+
+
+def test_updating_screen():
+    assert texts.screen_for({"updating": True, "session": None}) == "updating"
+    s = texts.updating_text("PC-07")
+    assert "בעדכון" in s and "10 דקות" in s and "PC-07" in s
+    assert texts.error_text("updating")

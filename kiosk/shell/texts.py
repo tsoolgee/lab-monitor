@@ -27,6 +27,7 @@ ERRORS = {
     "no_session": "אין סשן פעיל",
     "forbidden": "הפעולה אינה מורשית",
     "bad_sheets": "מספר דפים בין 1 ל-500",
+    "updating": "העמדה בעדכון כרגע — נסו שוב בעוד כמה דקות",
     "not_installed": "התוכנה לא מותקנת בעמדה",
     "not_in_maintenance": "אפשר רק כשהעמדה פתוחה לתחזוקה",
     "print_failed": "החיוב נכשל. נסו שוב או פנו לאחראי",
@@ -90,6 +91,8 @@ def screen_for(state: dict | None) -> str:
     """Which screen the Shell shows for a service snapshot."""
     if state is None:
         return "unavailable"
+    if state.get("updating"):
+        return "updating"
     if state.get("maintenance"):
         return "hidden"  # F8 exit or admin maintenance: the desktop is available
     if state.get("locked"):
@@ -128,6 +131,16 @@ def input_lock_text(until: int, while_remote: bool = False) -> str:
     if while_remote:
         return "האחראי עובד על העמדה מרחוק. העכבר והמקלדת נעולים עד שיסיים."
     return f"העכבר והמקלדת נעולים על ידי האחראי עד {time.strftime('%H:%M', time.localtime(until))}."
+
+
+UPDATE_MAX_MINUTES = 10  # longer than any update should take
+
+
+def updating_text(station_id: str) -> str:
+    """The screen while the station installs an update."""
+    who = f" ומסרו את מספר העמדה: {station_id}" if station_id else ""
+    return (f"העמדה בעדכון ולכן אינה פעילה כרגע.\n\n"
+            f"אם המסך הזה נשאר יותר מ-{UPDATE_MAX_MINUTES} דקות, פנו למנהלים{who}.")
 
 
 def station_footer(state: dict | None) -> str:
