@@ -33,6 +33,7 @@ Source: "dist\kiosk-service.exe"; DestDir: "{app}"; Flags: ignoreversion; Check:
 Source: "dist\kiosk-shell.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dist\kiosk-local-admin.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "station-setup.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "station-harden.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "station-uninstall.ps1"; DestDir: "{app}"; Flags: ignoreversion
 ; the file browser for kiosk users (tsoolgee/kosher-explorer); the server allows it for everyone by default
 Source: "dist\KosherExplorer.exe"; DestDir: "{commonpf}\TSOOL GEE\Kosher Explorer"; Flags: ignoreversion
@@ -42,7 +43,9 @@ Name: "{commonprograms}\ניהול עמדה"; Filename: "{app}\kiosk-local-admin
 
 [Code]
 var
-  NumberPage, ServerPage, SecretPage: TInputQueryWizardPage;
+  NumberPage, ServerPage, SecretPage, HoursPage: TInputQueryWizardPage;
+  InfoPage: TOutputMsgWizardPage;
+  HardenPage, BiosPage: TInputOptionWizardPage;
   ConfigPath: string;
 
 function SetEnvironmentVariable(lpName, lpValue: string): Boolean;
@@ -83,7 +86,16 @@ end;
 procedure InitializeWizard;
 begin
   HasConfig;
-  NumberPage := CreateInputQueryPage(wpWelcome, 'מספר העמדה',
+  InfoPage := CreateOutputMsgPage(wpWelcome, 'מה ההתקנה תעשה',
+    'התקנת עמדה בחדר המחשבים, צעד אחרי צעד.',
+    '1. חיבור העמדה לשרת הניהול (מספר העמדה, או פרטי שרת).' + #13#10 +
+    '2. סיסמה מקומית ליציאה מהקיוסק (F8).' + #13#10 +
+    '3. הגדרות אבטחה וחשמל: חסימת סביבת השחזור, בלי שינה, הדלקה דרך הרשת ושעות לעדכוני Windows.' + #13#10 +
+    '4. רשימת בדיקה למסך ההגדרות של המחשב (BIOS) — דברים שאפשר לעשות רק ידנית.' + #13#10 +
+    '5. התקנה, בדיקה של כל שלב, וסיכום.' + #13#10#13#10 +
+    'בסוף המחשב יופעל מחדש ויעלה ישר לקיוסק.' + #13#10 +
+    'כדאי להתקין קודם את התוכנות שיהיו מותרות (Office, דפדפן) ואת המדפסת, אם יש הדפסה בתשלום.');
+  NumberPage := CreateInputQueryPage(InfoPage.ID, 'מספר העמדה',
     'הקלידו את מספר העמדה הזו (1, 2, 3...).',
     'השרת, הרישום, משתמש הקיוסק והכתובת ברשת (IP קבוע לפי המספר, אם הוגדר בקובץ) נקבעים אוטומטית מקובץ ההגדרות.');
   NumberPage.Add('מספר עמדה:', False);
@@ -103,6 +115,35 @@ begin
     'סיסמת השרת (מלוח הניהול) תעבוד במקביל. אפשר לשנות את הסיסמה המקומית בכלי הניהול בעמדה או בלוח הניהול.');
   SecretPage.Add('סיסמה מקומית (6 תווים לפחות):', True);
   SecretPage.Add('שוב:', True);
+
+  HardenPage := CreateInputOptionPage(SecretPage.ID, 'הגדרות אבטחה וחשמל',
+    'מה להגדיר במחשב הזה. מומלץ להשאיר הכל מסומן.',
+    'כל סעיף נבדק אחרי שהוא מבוצע, והתוצאה מופיעה בסיכום.', False, False);
+  HardenPage.Add('חסימת סביבת השחזור של Windows וביטול השחזור האוטומטי באתחול (אבטחה: אי אפשר לעקוף את הקיוסק דרכם)');
+  HardenPage.Add('בלי שינה ובלי תרדמה, וכיבוי "הפעלה מהירה" (שכל הפעלה תהיה נקייה)');
+  HardenPage.Add('הדלקה דרך הרשת (כרטיס הרשת יוכל להעיר את המחשב)');
+  HardenPage.Add('שעות פעילות לעדכוני Windows (בלי הפעלה מחדש בשעות האלה)');
+  HardenPage.Values[0] := True;
+  HardenPage.Values[1] := True;
+  HardenPage.Values[2] := True;
+  HardenPage.Values[3] := True;
+
+  HoursPage := CreateInputQueryPage(HardenPage.ID, 'שעות פעילות לעדכוני Windows',
+    'בשעות האלה Windows לא יפעיל את המחשב מחדש בגלל עדכונים.',
+    'שעות שלמות 0 עד 23 (למשל 8 עד 23). עד 18 שעות בין ההתחלה לסוף.');
+  HoursPage.Add('שעת התחלה:', False);
+  HoursPage.Add('שעת סיום:', False);
+  HoursPage.Values[0] := '8';
+  HoursPage.Values[1] := '23';
+
+  BiosPage := CreateInputOptionPage(HoursPage.ID, 'בדיקה במסך ההגדרות של המחשב (BIOS)',
+    'את אלה אי אפשר לשנות מתוך Windows. נכנסים למסך ההגדרות בהדלקת המחשב (בדרך כלל F2, F10, Del או Esc).',
+    'סמנו את מה שכבר עשיתם. אפשר להמשיך גם בלי, ולעשות את זה אחר כך.', False, False);
+  BiosPage.Add('סיסמה למסך ההגדרות (BIOS)');
+  BiosPage.Add('אתחול רק מהדיסק הפנימי — בלי דיסק-און-קי, תקליטור או רשת');
+  BiosPage.Add('אתחול מאובטח (Secure Boot) פעיל');
+  BiosPage.Add('הדלקה אוטומטית אחרי הפסקת חשמל');
+  BiosPage.Add('הדלקה דרך הרשת (Wake on LAN)');
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -110,6 +151,7 @@ begin
   Result := False;
   if (PageID = NumberPage.ID) and not HasConfig then Result := True;
   if (PageID = ServerPage.ID) and HasConfig then Result := True;
+  if (PageID = HoursPage.ID) and not HardenPage.Values[3] then Result := True;
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -126,6 +168,19 @@ begin
       if Trim(ServerPage.Values[i]) = '' then begin
         MsgBox('יש למלא את כל השדות.', mbError, MB_OK); Result := False; Exit;
       end;
+  if CurPageID = HoursPage.ID then begin
+    i := StrToIntDef(Trim(HoursPage.Values[0]), -1);
+    n := StrToIntDef(Trim(HoursPage.Values[1]), -1);
+    if (i < 0) or (i > 23) or (n < 0) or (n > 23) or (i = n) then begin
+      MsgBox('שעות בין 0 ל-23, וההתחלה שונה מהסוף.', mbError, MB_OK); Result := False; Exit; end;
+  end;
+  if CurPageID = BiosPage.ID then
+    for i := 0 to 4 do
+      if not BiosPage.Values[i] then begin
+        Result := MsgBox('חלק מהסעיפים לא סומנו. בלי סיסמה למסך ההגדרות ובלי אתחול רק מהדיסק אפשר לעקוף את הקיוסק.' + #13#10#13#10 +
+          'להמשיך בכל זאת? (אפשר להשלים אחר כך)', mbConfirmation, MB_YESNO) = IDYES;
+        Exit;
+      end;
   if CurPageID = SecretPage.ID then begin
     if Length(SecretPage.Values[0]) < 6 then begin
       MsgBox('הסיסמה קצרה מדי.', mbError, MB_OK); Result := False; Exit; end;
@@ -140,6 +195,44 @@ var rc: Integer;
 begin
   if StoppedService and not Installed then
     Exec('sc.exe', 'start KioskService', '', SW_HIDE, ewWaitUntilTerminated, rc);
+end;
+
+// the security / power steps chosen in the wizard, each one checked; a Hebrew summary
+function HardenLine(lines: TArrayOfString; key, title: string): string;
+var i: Integer; v: string;
+begin
+  v := 'skip';
+  for i := 0 to GetArrayLength(lines) - 1 do
+    if Pos(key + '=', lines[i]) = 1 then v := Copy(lines[i], Length(key) + 2, 20);
+  if v = 'ok' then Result := '✓ ' + title
+  else if v = 'fail' then Result := '✗ ' + title + ' — לא הצליח, כדאי לבדוק ידנית'
+  else if v = 'unknown' then Result := '? ' + title + ' — לא ידוע (מחשב ישן?)'
+  else Result := '';
+  if Result <> '' then Result := Result + #13#10;
+end;
+
+function HardenSummary: string;
+var rc: Integer; params: string; lines: TArrayOfString;
+begin
+  params := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\station-harden.ps1') + '"';
+  if HardenPage.Values[0] then params := params + ' -Recovery';
+  if HardenPage.Values[1] then params := params + ' -Power';
+  if HardenPage.Values[2] then params := params + ' -WakeOnLan';
+  if HardenPage.Values[3] then
+    params := params + ' -ActiveStart ' + IntToStr(StrToIntDef(Trim(HoursPage.Values[0]), 8)) +
+      ' -ActiveEnd ' + IntToStr(StrToIntDef(Trim(HoursPage.Values[1]), 23));
+  Exec(PowerShellExe, params, '', SW_HIDE, ewWaitUntilTerminated, rc);
+  Result := 'הגדרות האבטחה והחשמל:' + #13#10;
+  if LoadStringsFromFile(ExpandConstant('{%TEMP}\kiosk-harden-result.txt'), lines) then begin
+    Result := Result +
+      HardenLine(lines, 'winre', 'סביבת השחזור של Windows כבויה') +
+      HardenLine(lines, 'bootrecovery', 'השחזור האוטומטי באתחול כבוי') +
+      HardenLine(lines, 'power', 'בלי שינה, תרדמה והפעלה מהירה') +
+      HardenLine(lines, 'wol', 'הדלקה דרך הרשת בכרטיס הרשת') +
+      HardenLine(lines, 'updatehours', 'שעות פעילות לעדכוני Windows') +
+      HardenLine(lines, 'secureboot', 'אתחול מאובטח (Secure Boot) פעיל');
+  end else
+    Result := Result + 'לא התקבלה תוצאה (הפרטים ב-kiosk-station-setup.log בתיקיית TEMP)' + #13#10;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -163,8 +256,11 @@ begin
   if not Exec(PowerShellExe, params, '', SW_HIDE, ewWaitUntilTerminated, rc) or (rc <> 0) then
     MsgBox('ההגדרה נכשלה. הפרטים בקובץ kiosk-station-setup.log שבתיקיית TEMP.' + #13#10 +
       'סיבות נפוצות: השרת לא זמין, מפתח ההתקנה פג או נוצל, או שה-IP כבר תפוס.', mbError, MB_OK)
-  else if LoadStringFromFile(ExpandConstant('{%TEMP}\kiosk-station-result.txt'), summary) then
-    MsgBox('העמדה מוכנה.' + #13#10 + String(summary) + #13#10 + 'המחשב יופעל מחדש ויעלה ישר לקיוסק.', mbInformation, MB_OK);
+  else begin
+    if not LoadStringFromFile(ExpandConstant('{%TEMP}\kiosk-station-result.txt'), summary) then summary := '';
+    MsgBox('העמדה מוכנה ומחוברת לשרת.' + #13#10 + String(summary) + #13#10#13#10 + HardenSummary +
+      #13#10 + 'המחשב יופעל מחדש ויעלה ישר לקיוסק.', mbInformation, MB_OK);
+  end;
   SetEnvironmentVariable('KIOSK_EXIT_PASSWORD', '');
 end;
 
