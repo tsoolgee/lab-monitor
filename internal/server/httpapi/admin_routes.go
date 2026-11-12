@@ -591,7 +591,23 @@ func knownCommand(t string) bool {
 
 func (a *Admin) listCommands(w http.ResponseWriter, r *http.Request, s *Session) {
 	a.tx(w, r, func(t *store.Tx) (any, error) {
-		return t.RecentCommands(r.URL.Query().Get("station"), 200)
+		cmds, err := t.RecentCommands(r.URL.Query().Get("station"), 200)
+		if err != nil {
+			return nil, err
+		}
+		// "admin:1" -> the admin's name; "system:rollout" -> plain words
+		names := map[string]string{"system:rollout": "עדכון אוטומטי"}
+		if as, err := t.ListAdmins(); err == nil {
+			for _, ad := range as {
+				names["admin:"+strconvI(ad.ID)] = ad.Username
+			}
+		}
+		for i := range cmds {
+			if n, ok := names[cmds[i].IssuedBy]; ok {
+				cmds[i].IssuedBy = n
+			}
+		}
+		return cmds, nil
 	})
 }
 
