@@ -21,8 +21,14 @@ func startEnforcement(ctx context.Context, st *core.Station, cfg core.Config, en
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	px := &netguard.Proxy{Log: st.Log,
 		Rules: func() netguard.Rules {
-			if st.Snapshot().Maintenance {
+			sn := st.Snapshot()
+			if sn.Maintenance {
 				// out of the kiosk (F8 / maintenance): the web is open until the lock is back
+				return netguard.Rules{Enabled: true, Allow: []string{"*"}, AllowInternal: true}
+			}
+			if sn.Session != nil && sn.Session.KioskAdmin {
+				// a kiosk admin (marked on the server) is logged in: no site list for them,
+				// including the local network; it closes again when they log out
 				return netguard.Rules{Enabled: true, Allow: []string{"*"}, AllowInternal: true}
 			}
 			p := st.Policy()
