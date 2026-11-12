@@ -40,9 +40,10 @@ loaders.home = async () => {
     <button class="stat" data-go="overview"><b>${inside}</b><span>אנשים בפנים עכשיו</span></button>
     <button class="stat ${open ? "attn" : ""}" data-go="alerts"><b>${open}</b><span>התראות שלא טופלו</span></button>`;
   $("#home-inside").innerHTML = inside ? state.sessions.map(s =>
-    `<div class="who-row"><span>${userTag(s.UserID, name(s.UserID))}</span><span class="muted">${stationTag(s.StationID)} · ${s.State === "lobby" ? "באזור האישי" : fmtDur(s.SecondsUsed)}</span></div>`).join("")
+    `<div class="who-row"><span>${userTag(s.UserID, name(s.UserID))}</span><span class="muted">${stationTag(s.StationID)} · ${s.State === "lobby" ? "באזור האישי" : fmtDur(s.SecondsUsed)}</span>${can("remote_view") ? ` <button class="link" data-live="${esc(s.StationID)}">📺 מסך חי</button>` : ""}</div>`).join("")
     : `<p class="muted">אף אחד לא משתמש בעמדות כרגע.</p>`;
   $$("#tab-home [data-go]").forEach(b => b.onclick = () => showTab(b.dataset.go));
+  $$("#tab-home [data-live]").forEach(b => b.onclick = () => openRemote(b.dataset.live));
 };
 
 document.addEventListener("click", async e => {
@@ -68,6 +69,12 @@ document.addEventListener("click", async e => {
   } else if (act === "find") {
     showTab("users");
     setTimeout(() => $("#user-search").focus(), 300);
+  } else if (act === "live") {
+    const on = (state.stations || []).filter(x => x.connected).map(x => x.StationID);
+    if (!on.length) { toast("אין עמדה מחוברת", true); return; }
+    if (on.length === 1) { openRemote(on[0]); return; }
+    dialog("מסך חי — איזו עמדה?", [{ name: "st", label: "עמדה", type: "select", options: on.map(x => [x, x]) }],
+      async v => { setTimeout(() => openRemote(v.st), 50); }, "המשך");
   } else if (act === "stations") {
     showTab("overview");
   }
