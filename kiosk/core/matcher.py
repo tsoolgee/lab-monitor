@@ -30,6 +30,23 @@ DEFAULT_BLOCKED_PREFIXES = [
     "c:\\users\\",
     "c:\\windows\\temp\\",
     "c:\\programdata\\",
+    # inside Windows, writable (and runnable) by a standard user
+    "c:\\windows\\tasks\\",
+    "c:\\windows\\tracing\\",
+    "c:\\windows\\debug\\",
+    "c:\\windows\\registration\\crmlog\\",
+    "c:\\windows\\system32\\tasks\\",
+    "c:\\windows\\system32\\tasks_migrated\\",
+    "c:\\windows\\system32\\spool\\drivers\\color\\",
+    "c:\\windows\\system32\\spool\\printers\\",
+    "c:\\windows\\system32\\spool\\servers\\",
+    "c:\\windows\\system32\\com\\dmp\\",
+    "c:\\windows\\system32\\fxstmp\\",
+    "c:\\windows\\system32\\microsoft\\crypto\\rsa\\machinekeys\\",
+    "c:\\windows\\syswow64\\tasks\\",
+    "c:\\windows\\syswow64\\com\\dmp\\",
+    "c:\\windows\\syswow64\\fxstmp\\",
+    "c:\\$recycle.bin\\",
 ]
 
 

@@ -18,6 +18,9 @@ type Proc struct {
 	UserSID   string
 	Path      string
 	SHA256    string // filled only when the policy has hash rules
+	// Owner: the SID that owns the program's file ("" = unknown, e.g. a USB
+	// stick without permissions). Every file the kiosk user creates is theirs.
+	Owner string
 }
 
 // SystemAllow are OS locations a user session needs (taskhostw, RuntimeBroker,
@@ -106,6 +109,13 @@ func Scan(in ScanInput) []Verdict {
 	var out []Verdict
 	for _, p := range in.Procs {
 		if p.UserSID != in.KioskSID || p.Path == "" {
+			continue
+		}
+		if p.Owner != "" && p.Owner == in.KioskSID {
+			// the kiosk user made this file (copied, downloaded, saved): never a
+			// program of the catalog, wherever it is - also inside a folder that is
+			// allowed as a whole (a writable folder in System32, C:\anything)
+			out = append(out, Verdict{Proc: p, Reason: "user_file"})
 			continue
 		}
 		info := matcher.ProcInfo{Path: p.Path, FileName: filepath.Base(p.Path), SHA256: p.SHA256}

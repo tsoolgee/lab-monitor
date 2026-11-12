@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"lab-monitor/internal/service/winsys"
 	"os"
@@ -49,8 +50,9 @@ func ownerSID(pid uint32) string {
 	return u.User.Sid.String()
 }
 
-// List returns all processes with session, owner and image path.
-// wantHash computes SHA-256 of each executable (cached by path).
+// List returns all processes with session, owner and image path, and who
+// owns the program's file. wantHash computes SHA-256 of each executable.
+// Both are cached by path + size + time, so the 1-second scan stays cheap.
 func List(wantHash bool) ([]Proc, error) {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
@@ -69,25 +71,72 @@ func List(wantHash bool) ([]Proc, error) {
 		windows.ProcessIdToSessionId(pid, &p.SessionID)
 		p.UserSID = ownerSID(pid)
 		p.Path, _ = ImagePath(pid)
-		if wantHash && p.Path != "" {
-			p.SHA256 = fileHash(p.Path)
+		if p.Path != "" {
+			p.Path = longPath(p.Path) // C:\PROGRA~3 -> C:\ProgramData: the same rules for both spellings
+			fi := fileFacts(p.Path, wantHash)
+			p.SHA256, p.Owner = fi.hash, fi.owner
 		}
 		out = append(out, p)
 	}
 	return out, nil
 }
 
-var hashCache sync.Map // path|size|mtime -> hash
+// longPath expands 8.3 short names (a program started as C:\PROGRA~3\x.exe
+// must meet the same rules as C:\ProgramData\x.exe).
+func longPath(p string) string {
+	if !strings.Contains(p, "~") {
+		return p
+	}
+	in, err := windows.UTF16PtrFromString(p)
+	if err != nil {
+		return p
+	}
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n, err := windows.GetLongPathName(in, &buf[0], uint32(len(buf)))
+	if err != nil || n == 0 || int(n) > len(buf) {
+		return p
+	}
+	return windows.UTF16ToString(buf[:n])
+}
 
-func fileHash(path string) string {
+type facts struct{ hash, owner string }
+
+var factCache sync.Map // path|size|mtime -> facts
+
+// fileFacts: the file's owner (always) and SHA-256 (when asked), cached until
+// the file changes.
+func fileFacts(path string, wantHash bool) facts {
 	fi, err := os.Stat(path)
 	if err != nil {
+		return facts{}
+	}
+	key := fmt.Sprintf("%s|%d|%d", path, fi.Size(), fi.ModTime().UnixNano())
+	var f facts
+	if v, ok := factCache.Load(key); ok {
+		f = v.(facts)
+	} else {
+		f.owner = fileOwner(path)
+	}
+	if wantHash && f.hash == "" {
+		f.hash = fileHash(path)
+	}
+	factCache.Store(key, f)
+	return f
+}
+
+func fileOwner(path string) string {
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return "" // no permissions on this disk (FAT USB stick): unknown, the path rules decide
+	}
+	o, _, err := sd.Owner()
+	if err != nil || o == nil {
 		return ""
 	}
-	key := path + "|" + fi.ModTime().String() + "|" + string(rune(fi.Size()))
-	if v, ok := hashCache.Load(key); ok {
-		return v.(string)
-	}
+	return o.String()
+}
+
+func fileHash(path string) string {
 	f, err := os.Open(path)
 	if err != nil {
 		return ""
@@ -95,9 +144,7 @@ func fileHash(path string) string {
 	defer f.Close()
 	h := sha256.New()
 	io.Copy(h, f)
-	s := hex.EncodeToString(h.Sum(nil))
-	hashCache.Store(key, s)
-	return s
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // Kill terminates a process.

@@ -35,7 +35,23 @@
   "blocked_path_prefixes": [
     "c:\\users\\",
     "c:\\windows\\temp\\",
-    "c:\\programdata\\"
+    "c:\\programdata\\",
+    "c:\\windows\\tasks\\",
+    "c:\\windows\\tracing\\",
+    "c:\\windows\\debug\\",
+    "c:\\windows\\registration\\crmlog\\",
+    "c:\\windows\\system32\\tasks\\",
+    "c:\\windows\\system32\\tasks_migrated\\",
+    "c:\\windows\\system32\\spool\\drivers\\color\\",
+    "c:\\windows\\system32\\spool\\printers\\",
+    "c:\\windows\\system32\\spool\\servers\\",
+    "c:\\windows\\system32\\com\\dmp\\",
+    "c:\\windows\\system32\\fxstmp\\",
+    "c:\\windows\\system32\\microsoft\\crypto\\rsa\\machinekeys\\",
+    "c:\\windows\\syswow64\\tasks\\",
+    "c:\\windows\\syswow64\\com\\dmp\\",
+    "c:\\windows\\syswow64\\fxstmp\\",
+    "c:\\$recycle.bin\\"
   ],
   "cases": [
     {
@@ -435,6 +451,42 @@
       },
       "expect": "blocked",
       "why": "names mean nothing; only the full path"
+    },
+    {
+      "name": "copied into a writable folder inside System32",
+      "profile": {
+        "enforce_block": true,
+        "apps": [
+          {
+            "kind": "path",
+            "value": "C:\\Windows\\System32\\"
+          }
+        ]
+      },
+      "proc": {
+        "path": "C:\\Windows\\System32\\spool\\drivers\\color\\x.exe",
+        "fileName": "x.exe"
+      },
+      "expect": "blocked",
+      "why": "a standard user can write and run there; the System32 rule must not cover it"
+    },
+    {
+      "name": "System32 itself stays allowed",
+      "profile": {
+        "enforce_block": true,
+        "apps": [
+          {
+            "kind": "path",
+            "value": "C:\\Windows\\System32\\"
+          }
+        ]
+      },
+      "proc": {
+        "path": "C:\\Windows\\System32\\RuntimeBroker.exe",
+        "fileName": "RuntimeBroker.exe"
+      },
+      "expect": "allowed",
+      "why": "the folder rule still covers Windows' own files"
     }
   ]
 }

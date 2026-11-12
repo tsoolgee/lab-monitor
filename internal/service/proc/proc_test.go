@@ -112,3 +112,29 @@ func TestStoreAppAllowed(t *testing.T) {
 		t.Fatal("Notepad without a catalog entry must be closed")
 	}
 }
+
+// A file the kiosk user created is never allowed, even inside an allowed folder
+// (a writable folder in System32) or with an allowed name.
+func TestScanUserOwnedFile(t *testing.T) {
+	kiosk := "S-1-5-21-1-2-3-1001"
+	in := ScanInput{KioskSID: kiosk, Profile: matcher.AppProfile{EnforceBlock: true, Apps: []matcher.AppRule{
+		{Kind: matcher.KindPath, Value: `C:\Program Files\App\`}}}, Procs: []Proc{
+		{PID: 1, UserSID: kiosk, Path: `C:\Windows\System32\x.exe`, Owner: kiosk},
+		{PID: 2, UserSID: kiosk, Path: `C:\Program Files\App\app.exe`, Owner: kiosk},
+		{PID: 3, UserSID: kiosk, Path: `C:\Windows\System32\RuntimeBroker.exe`, Owner: "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"},
+		{PID: 4, UserSID: kiosk, Path: `C:\Program Files\App\app2.exe`, Owner: ""},
+	}}
+	got := map[uint32]string{}
+	for _, v := range Scan(in) {
+		got[v.Proc.PID] = v.Reason
+	}
+	if got[1] != "user_file" || got[2] != "user_file" {
+		t.Fatalf("user files: %v", got)
+	}
+	if _, bad := got[3]; bad {
+		t.Fatal("Windows' own file was blocked")
+	}
+	if _, bad := got[4]; bad {
+		t.Fatal("unknown owner: the path rules decide (allowed here)")
+	}
+}
