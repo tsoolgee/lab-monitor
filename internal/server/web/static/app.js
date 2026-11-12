@@ -252,7 +252,7 @@ const CMD = { LockInput: "נעילת עכבר ומקלדת", LockStation: "נע�
   SendMessage: "הודעה", CollectDiagnostics: "איסוף אבחון", RunScript: "PowerShell", RevokeCredentials: "ביטול הרשאות", StartRemoteSession: "שליטה מרחוק", StopRemoteSession: "סיום שליטה" };
 const CMD_STATUS = { queued: "בתור", sent: "נשלח", ack: "התקבל", running: "בביצוע", success: "הצליח", failed: "נכשל", expired: "פג תוקף" };
 const END = { logout: "יציאה", time_expired: "נגמר הזמן", closing_hours: "שעות סגירה", admin_forced: "נותק ע\"י מנהל", station_offline: "העמדה התנתקה", crash: "קריסה", policy_violation: "הפרת מדיניות", replaced: "התחבר בעמדה אחרת" };
-const ALERT = { proxy_tampered: "ניסיון לבטל את הפרוקסי — הוחזר אוטומטית", firewall_tampered: "שינוי בחומת האש של העמדה — הוחזר אוטומטית", network_loss_reboot: "העמדה אותחלה כי לא היה חיבור לשרת", station_reenrolled: "העמדה הותקנה מחדש", secure_boot_off: "Secure Boot כבוי — אפשר לאתחל מערכת אחרת", secure_boot_unknown: "לא ידוע אם Secure Boot פעיל", boot_hardening_failed: "חסימת סביבת השחזור נכשלה",
+const ALERT = { admin_tools_closed: "כלי ניהול שנשארו פתוחים נסגרו בסוף התחזוקה", proxy_tampered: "ניסיון לבטל את הפרוקסי — הוחזר אוטומטית", firewall_tampered: "שינוי בחומת האש של העמדה — הוחזר אוטומטית", network_loss_reboot: "העמדה אותחלה כי לא היה חיבור לשרת", station_reenrolled: "העמדה הותקנה מחדש", secure_boot_off: "Secure Boot כבוי — אפשר לאתחל מערכת אחרת", secure_boot_unknown: "לא ידוע אם Secure Boot פעיל", boot_hardening_failed: "חסימת סביבת השחזור נכשלה",
   kiosk_exit: "יציאה מהקיוסק (F8)", exit_failed: "ניסיון יציאה עם סיסמה שגויה", shell_down: "ה-Shell נסגר", quarantine: "העמדה הועברה להסגר",
   policy_rejected: "מדיניות נדחתה", command_rejected: "פקודה נדחתה", update_hash_mismatch: "עדכון עם hash שגוי", integrity: "בדיקת שלמות נכשלה", heartbeat_replay: "דופק כפול/ישן", clock_drift: "שעון לא מסונכרן", exit_password_changed_locally: "סיסמת יציאה שונתה בעמדה",
   ack_unknown_command: "אישור לפקודה לא מוכרת" };
@@ -266,6 +266,7 @@ const FEATURE = {
   proxy: ["גלישה דרך רשימה לבנה", "כבוי = אין אינטרנט בכלל (לעולם לא פתוח)"],
   remote_control: ["שליטה מרחוק", ""],
   app_control: ["אכיפת תוכנות", "רק תוכנות מאושרות רצות"],
+  prevent_launch: ["חסימה מראש של Windows", "Windows עצמו מסרב להפעיל תוכנה שלא נמצאת ב-Windows, ב-Program Files או בקטלוג, עוד לפני שהיא עולה. רק למשתמש הקיוסק, ולא בזמן תחזוקה. מומלץ לנסות קודם בעמדה אחת"],
   offline_grace: ["המשך סשן כשאין שרת", "כבוי = נעילה מיד כשהשרת לא זמין"],
   station_id_on_lock: ["מזהה העמדה במסך הנעילה", ""],
   admin_2fa: ["אימות דו-שלבי למנהלים", "מומלץ מאוד להשאיר פעיל"],
@@ -280,7 +281,7 @@ const TEXT_SETTINGS = new Set(["timezone", "backup_dir", "backup_offsite_dir", "
 // Where each switch and setting appears (the page of its topic); the rest: "advanced".
 const FEAT_PAGE = {
   time_billing: "limits", credit_billing: "limits", quotas: "limits", lobby: "limits", lobby_counts_time: "limits", user_login_lockout: "limits",
-  app_control: "programs", proxy: "sites",
+  app_control: "programs", prevent_launch: "programs", proxy: "sites",
   screenshots: "kiosk", remote_control: "kiosk", offline_grace: "kiosk", station_id_on_lock: "kiosk", auto_lock_on_tamper: "kiosk", remote_scripts: "kiosk",
   admin_2fa: "admins", alerts: "server", auto_update: "updates", server_auto_update: "updates",
 };

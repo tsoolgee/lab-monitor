@@ -252,12 +252,65 @@ func LaunchAsSystem(path string, args string, sessionID uint32) error {
 	si := windows.StartupInfo{Desktop: desk}
 	si.Cb = uint32(unsafe.Sizeof(si))
 	var pi windows.ProcessInformation
-	if err := windows.CreateProcessAsUser(tok, app, cmd, nil, nil, false, windows.CREATE_NEW_PROCESS_GROUP, nil, dir, &si, &pi); err != nil {
+	if err := windows.CreateProcessAsUser(tok, app, cmd, nil, nil, false, windows.CREATE_NEW_PROCESS_GROUP|windows.CREATE_SUSPENDED, nil, dir, &si, &pi); err != nil {
 		return err
 	}
-	windows.CloseHandle(pi.Thread)
-	windows.CloseHandle(pi.Process)
+	defer windows.CloseHandle(pi.Thread)
+	defer windows.CloseHandle(pi.Process)
+	// in a job of its own: everything it opens (a file dialog's "Open" too) is
+	// inside it, and CloseSystemTools ends all of it at once
+	if err := trackSystemTool(pi.Process); err != nil {
+		windows.TerminateProcess(pi.Process, 1) // never a SYSTEM window we cannot close later
+		return err
+	}
+	windows.ResumeThread(pi.Thread)
 	return nil
+}
+
+// trackSystemTool puts a process (and what it will start) in a job that
+// CloseSystemTools ends; the job also ends if the service itself dies.
+func trackSystemTool(process windows.Handle) error {
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return err
+	}
+	lim := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
+	lim.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&lim)), uint32(unsafe.Sizeof(lim))); err != nil {
+		windows.CloseHandle(job)
+		return err
+	}
+	if err := windows.AssignProcessToJobObject(job, process); err != nil {
+		windows.CloseHandle(job)
+		return err
+	}
+	sysJobs.Lock()
+	sysJobs.list = append(sysJobs.list, job)
+	sysJobs.Unlock()
+	return nil
+}
+
+// the jobs of the management tools started with SYSTEM rights
+var sysJobs struct {
+	sync.Mutex
+	list []windows.Handle
+}
+
+// CloseSystemTools ends every management tool started by LaunchAsSystem, with
+// everything it opened. Called as soon as the station is not in maintenance:
+// a forgotten window must never stay with SYSTEM rights for the next user.
+// Returns how many tools were open.
+func CloseSystemTools() int {
+	sysJobs.Lock()
+	jobs := sysJobs.list
+	sysJobs.list = nil
+	sysJobs.Unlock()
+	for _, j := range jobs {
+		windows.TerminateJobObject(j, 1)
+		windows.CloseHandle(j)
+	}
+	return len(jobs)
 }
 
 func dirName(p string) string {

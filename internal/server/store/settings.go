@@ -31,6 +31,7 @@ const (
 	FeatUserLoginLockout = "user_login_lockout"  // lock a user after repeated bad passwords
 	FeatAutoLockOnTamper = "auto_lock_on_tamper" // a failed integrity check locks the station (FR-T4)
 	FeatRemoteScripts    = "remote_scripts"      // admins may run PowerShell on stations (off by default)
+	FeatPreventLaunch    = "prevent_launch"      // Windows refuses programs outside Windows / Program Files / the catalog, for the kiosk user only (off by default)
 	FeatAlerts           = "alerts"              // send alerts by e-mail / webhook
 	FeatAutoUpdate       = "auto_update"         // server pulls new releases; the stations update by themselves (each may differ, see autoupdate.go)
 	FeatServerAutoUpdate = "server_auto_update"  // the server installs a downloaded version on itself when quiet
@@ -55,6 +56,7 @@ var DefaultFeatures = map[string]bool{
 	FeatAutoUpdate:       true,
 	FeatServerAutoUpdate: true,
 	FeatRemoteScripts:    false,
+	FeatPreventLaunch:    false,
 	FeatAlerts:           true,
 }
 

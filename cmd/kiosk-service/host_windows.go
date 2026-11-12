@@ -27,6 +27,7 @@ import (
 	"lab-monitor/internal/service/pipe"
 	"lab-monitor/internal/service/printmon"
 	"lab-monitor/internal/service/proc"
+	"lab-monitor/internal/service/srp"
 	"lab-monitor/internal/service/screen"
 	"lab-monitor/internal/service/userlock"
 	"lab-monitor/internal/service/winsys"
@@ -239,11 +240,40 @@ func startHost(ctx context.Context, st *core.Station, cfg core.Config) error {
 		}
 	}()
 	go enforceLoop(ctx, st, sid, installDir)
+	go srpLoop(ctx, st, sid)
 	go watchdogLoop(ctx, st, sid, shellPath)
 	go autostartLoop(ctx, st, sid)
 	go printLoop(ctx, st, cfg.KioskUser)
 	go explorerConfigLoop(ctx, st)
 	return nil
+}
+
+// srpLoop keeps Windows' own prevention layer (switch "prevent_launch") for
+// the kiosk user: on while the station is locked, off in maintenance, off when
+// the switch is off or there is no usable policy.
+func srpLoop(ctx context.Context, st *core.Station, sid string) {
+	t := time.NewTicker(5 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		p := st.Policy()
+		want := p != nil && st.PolicyUsable() && p.Features["prevent_launch"] && !st.Snapshot().Maintenance
+		if want {
+			if wrote, err := srp.Apply(sid, srp.Rules(p.Apps.Apps)); err != nil {
+				st.Log.Printf("prevention layer: %v", err)
+			} else if wrote {
+				st.Log.Print("prevention layer: on for the kiosk user")
+			}
+		} else if had, err := srp.Remove(sid); err != nil {
+			st.Log.Printf("prevention layer: %v", err)
+		} else if had {
+			st.Log.Print("prevention layer: off")
+		}
+	}
 }
 
 func enforceLoop(ctx context.Context, st *core.Station, sid, installDir string) {
@@ -257,6 +287,13 @@ func enforceLoop(ctx context.Context, st *core.Station, sid, installDir string) 
 		case <-t.C:
 		}
 		sn := st.Snapshot()
+		if !sn.Maintenance {
+			// the maintenance ended (or never was): management tools opened with
+			// SYSTEM rights from the tray close, with whatever they opened
+			if n := proc.CloseSystemTools(); n > 0 {
+				st.ReportEvent("security", "info", map[string]any{"kind": "admin_tools_closed", "count": n})
+			}
+		}
 		profile := matcher.AppProfile{EnforceBlock: true} // fail-closed: no usable policy = only Windows + our Shell
 		on := true
 		if p := st.Policy(); p != nil && st.PolicyUsable() {
