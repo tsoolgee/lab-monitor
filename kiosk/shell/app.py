@@ -206,6 +206,12 @@ class Shell:
             self.show_locked()  # e.g. an admin lock that turned into a quarantine
 
     def _tick(self) -> None:
+        if self.screen == "login":
+            try:
+                if self.root.focus_get() is None:  # another window has the keyboard
+                    self.focus_login()
+            except Exception:
+                pass
         if self.startblock.active:
             self.startblock.set(True)
         try:
@@ -369,8 +375,34 @@ class Shell:
         # a full ID (9 digits) moves to the password by itself
         self.e_id.bind("<KeyRelease>", lambda e: texts.id_complete(self.e_id.get()) and e.keysym not in ("BackSpace", "Delete") and self.e_pw.focus_set())
         self.e_pw.bind("<Return>", lambda e: self.do_login())
-        self.e_id.focus_set()
+        # the cursor blinks only where the keyboard really goes
+        for e in (self.e_id, self.e_pw):
+            e.bind("<FocusIn>", lambda ev: ev.widget.config(insertontime=600))
+            e.bind("<FocusOut>", lambda ev: ev.widget.config(insertontime=0))
+        # straight into the ID field, without a click: now and again shortly after
+        # (at start / after a logout another window may still hold the focus)
+        for ms in (50, 400, 1500):
+            self.root.after(ms, self.focus_login)
         self.update_login_hint()
+
+    def focus_login(self) -> None:
+        """Put the keyboard in the ID field of the login screen (unless the user is already typing the password)."""
+        e = getattr(self, "e_id", None)
+        if self.screen != "login" or e is None or not e.winfo_exists():
+            return
+        try:
+            cur = self.root.focus_get()
+        except Exception:
+            cur = None
+        if cur is getattr(self, "e_pw", None):
+            return
+        try:
+            self.root.lift()
+            self.root.focus_force()
+            e.focus_force()
+            e.icursor("end")
+        except Exception:
+            pass
 
     def update_login_hint(self) -> None:
         if not self.state or not hasattr(self, "login_btn") or not self.login_btn.winfo_exists():
