@@ -476,8 +476,18 @@ function openRemote(station) {
     { html: `<p class="muted small">כל חיבור נרשם ביומן, גם בלי הודעה בעמדה.</p>` }],
     async v => {
       try { localStorage.setItem("remote_pref", JSON.stringify({ notify: v.notify, speed: v.speed, method: v.method, lockin: !!v.lockin, showname: !!v.showname })); } catch { }
+      // the 3 speeds are for the regular method; for the others the panel decides
+      if (v.method === "netfree") v.speed = "fast"; // text adds about a third: a smaller picture stays smooth
+      else if (v.method !== "direct") v.speed = "normal";
       startRemoteView(station, v);
     }, "חיבור");
+  // the speed choice only with the regular method
+  const sp = $('#dlg [name="speed"]'), msel = $('#dlg [name="method"]');
+  if (sp && msel) {
+    const lab = sp.closest("label");
+    const sync = () => lab.classList.toggle("hidden", msel.value !== "direct");
+    msel.addEventListener("change", sync); sync();
+  }
 }
 
 async function startRemoteView(station, opt) {
