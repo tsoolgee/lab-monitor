@@ -294,7 +294,7 @@ func (a *Admin) overview(w http.ResponseWriter, r *http.Request, s *Session) {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"stations": views, "sessions": open, "alerts": alerts, "server_time": t.Now()}, nil
+		return map[string]any{"stations": views, "sessions": open, "alerts": alerts, "server_time": t.Now(), "input_locks": a.Hub.InputLocks()}, nil
 	})
 }
 
@@ -543,6 +543,18 @@ func (a *Admin) sendCommands(w http.ResponseWriter, r *http.Request, s *Session)
 			}
 		}
 		out = append(out, x)
+	}
+	if req.Type == protocol.CmdLockInput { // the panel shows "locked until…" on the station
+		var lp struct {
+			Minutes     int  `json:"minutes"`
+			WhileRemote bool `json:"while_remote"`
+		}
+		json.Unmarshal(req.Params, &lp)
+		for _, x := range out {
+			if x.Error == "" {
+				a.Hub.NoteInputLock(x.StationID, lp.Minutes, lp.WhileRemote)
+			}
+		}
 	}
 	if req.Type == protocol.CmdSendMessage {
 		var mp struct {

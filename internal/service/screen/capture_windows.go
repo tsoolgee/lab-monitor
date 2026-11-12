@@ -112,6 +112,9 @@ func Capture() (*image.RGBA, error) {
 	defer pDeleteObject.Call(bmp)
 	old, _, _ := pSelectObject.Call(mem, bmp)
 	r, _, e := pBitBlt.Call(mem, 0, 0, w, h, src, 0, 0, srccopy) // no CAPTUREBLT: it makes the cursor flicker and is slow
+	if r != 0 {
+		drawCursor(mem) // the station's mouse pointer is part of what the administrator sees
+	}
 	pGdiFlush.Call()
 	pSelectObject.Call(mem, old)
 	if r == 0 {
@@ -124,6 +127,42 @@ func Capture() (*image.RGBA, error) {
 		img.Pix[i], img.Pix[i+2], img.Pix[i+3] = img.Pix[i+2], img.Pix[i], 255
 	}
 	return img, nil
+}
+
+var (
+	pGetCursorInfo = user32.NewProc("GetCursorInfo")
+	pGetIconInfo   = user32.NewProc("GetIconInfo")
+	pDrawIconEx    = user32.NewProc("DrawIconEx")
+)
+
+// drawCursor paints the current mouse pointer into the captured frame.
+func drawCursor(dc uintptr) {
+	var ci struct {
+		Size, Flags uint32
+		Cursor      uintptr
+		X, Y        int32
+	}
+	ci.Size = uint32(unsafe.Sizeof(ci))
+	if r, _, _ := pGetCursorInfo.Call(uintptr(unsafe.Pointer(&ci))); r == 0 || ci.Flags&1 == 0 || ci.Cursor == 0 {
+		return // hidden (e.g. a touch screen) or not available
+	}
+	var ii struct {
+		Icon              int32
+		HotX, HotY        uint32
+		MaskBmp, ColorBmp uintptr
+	}
+	x, y := ci.X, ci.Y
+	if r, _, _ := pGetIconInfo.Call(ci.Cursor, uintptr(unsafe.Pointer(&ii))); r != 0 {
+		x -= int32(ii.HotX)
+		y -= int32(ii.HotY)
+		if ii.MaskBmp != 0 {
+			pDeleteObject.Call(ii.MaskBmp)
+		}
+		if ii.ColorBmp != 0 {
+			pDeleteObject.Call(ii.ColorBmp)
+		}
+	}
+	pDrawIconEx.Call(dc, uintptr(x), uintptr(y), ci.Cursor, 0, 0, 0, 0, 3 /* DI_NORMAL */)
 }
 
 // JPEG encodes img scaled to at most maxW wide.

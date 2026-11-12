@@ -252,3 +252,7 @@ label.check > select { width: auto; display: inline-block; margin: 0 4px; }
 .logbox { font: 12.5px/1.5 Consolas, monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; max-height: 65vh; overflow: auto; white-space: pre-wrap; word-break: break-word; text-align: left; }
 .logbox .logbad { color: var(--danger); }
 #log-src { min-width: 260px; } #log-q { flex: 1 1 200px; }
+
+.lockline { margin-top: 4px; font-size: 13px; color: var(--warn); }
+.lockline .link { font-size: 13px; }
+.lockstate { font-size: 13px; color: var(--warn); }

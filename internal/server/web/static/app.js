@@ -307,7 +307,7 @@ const TARGET = { global: "כל העמדות", station_group: "קבוצת עמד�
 loaders.overview = async () => {
   const [o, cmds, users] = await Promise.all([api("GET", "overview"), api("GET", "commands"), api("GET", "users")]);
   if (!state.stationLatest) { try { const u = await api("GET", "updates"); state.serverVersion = u.server_version; state.stationLatest = u.station_latest; } catch { } }
-  state.stations = o.stations; state.sessions = o.sessions || []; state.users = users;
+  state.stations = o.stations; state.sessions = o.sessions || []; state.users = users; state.inputLocks = o.input_locks || {};
   const userName = id => (users.find(u => u.id === id) || {}).display_name || `#${id}`;
   const sessByStation = {};
   state.sessions.forEach(s => sessByStation[s.StationID] = s);
@@ -323,6 +323,8 @@ loaders.overview = async () => {
       <div class="meta ver">${st.ServiceVersion ? `גרסה <span class="ltr">${esc(st.ServiceVersion)}</span>${state.stationLatest && cmpVer(st.ServiceVersion, state.stationLatest) < 0 ? ' <span class="pill warning">צריכה עדכון</span>' : ""}` : "גרסה לא ידועה"}</div>
       <div><span class="pill ${esc(st.Status)}">${STATUS[st.Status] || esc(st.Status)}</span> <span class="meta" data-hb="${st.LastHeartbeat || 0}">${ago(st.LastHeartbeat)}</span></div>
       <div class="user">${s ? `${userTag(s.UserID, userName(s.UserID))} <span class="meta">${s.State === "lobby" ? "באזור האישי" : fmtDur(s.SecondsUsed)}</span>` : `<span class="meta">פנויה</span>`}</div>
+      ${state.inputLocks[st.StationID] ? `<div class="lockline">🔒 עכבר ומקלדת נעולים ${lockText(state.inputLocks[st.StationID])}
+        ${can("commands") ? `<button class="link" data-cardunlock>שחרור</button><button class="link" data-cardrelock>זמן אחר</button>` : ""}</div>` : ""}
       <div class="st-actions"><button class="link" data-hist>פעילות</button><button class="link" data-shots>צילומים</button><button class="link" data-chat>צ'אט</button>${can("remote_view") && st.connected ? `<button class="link" data-remote>מסך חי</button>` : ""}</div>
     </div>`);
     el.onclick = () => { toggleSel(st.StationID); loaders.overview(); };
@@ -331,6 +333,8 @@ loaders.overview = async () => {
     $("[data-act]", el).onclick = e => { e.stopPropagation(); showActivity(st.StationID); };
     const rb = $("[data-remote]", el); if (rb) rb.onclick = e => { e.stopPropagation(); openRemote(st.StationID); };
     $("[data-chat]", el).onclick = e => { e.stopPropagation(); openChat(st.StationID); };
+    const cu = $("[data-cardunlock]", el); if (cu) cu.onclick = e => { e.stopPropagation(); sendLockInput(st.StationID, 0).then(loaders.overview); };
+    const cr = $("[data-cardrelock]", el); if (cr) cr.onclick = e => { e.stopPropagation(); lockInputDialog(st.StationID, m => sendLockInput(st.StationID, m).then(loaders.overview), true); };
     grid.append(el);
   }
   updateSelCount();
@@ -488,6 +492,7 @@ async function startRemoteView(station, opt) {
       <span class="spacer"></span>
       <button data-lockin title="מי שיושב בעמדה לא יוכל להשתמש בעכבר ובמקלדת. אתה ממשיך לשלוט מכאן">🔒 נעילת העכבר והמקלדת בעמדה</button>
       <button data-unlockin>🔓 שחרור</button>
+      <span class="lockstate" data-lockstate></span>
     </div>` : ""}</dialog>`);
   document.body.append(dlg);
   const img = $("img", dlg), status = $("[data-status]", dlg);
@@ -553,17 +558,27 @@ async function startRemoteView(station, opt) {
     $$("[data-vk]", dlg).forEach(b => b.onclick = () => { const vk = +b.dataset.vk; send({ type: "key_down", vk }); send({ type: "key_up", vk }); });
   }
   const lockBtn = $("[data-lockin]", dlg), unlockBtn = $("[data-unlockin]", dlg);
-  const lockCmd = minutes => api("POST", "commands", { station_ids: [station], type: "LockInput", params: { minutes } }).then(res => {
-    if (res[0] && res[0].error) { toast("לא נשלח", true); return; }
-    toast(minutes ? `העכבר והמקלדת בעמדה נעולים ל-${minutes} דקות` : "העכבר והמקלדת בעמדה שוחררו");
+  const lockState = $("[data-lockstate]", dlg);
+  const showLock = l => {
+    if (!lockState) return;
+    lockState.textContent = l ? `🔒 נעול ${lockText(l)}` : "";
+    if (unlockBtn) unlockBtn.classList.toggle("hidden", !l);
+    if (lockBtn) lockBtn.textContent = l ? "⏱ קביעת זמן אחר" : "🔒 נעילת העכבר והמקלדת בעמדה";
+  };
+  const lockCmd = minutes => sendLockInput(station, minutes).then(ok => {
+    if (ok) showLock(minutes ? { until: Date.now() / 1000 + minutes * 60 } : null);
   });
-  if (lockBtn) lockBtn.onclick = () => lockInputDialog(station, lockCmd);
+  if (lockBtn) lockBtn.onclick = () => lockInputDialog(station, lockCmd, !!(state.inputLocks || {})[station]);
   if (unlockBtn) unlockBtn.onclick = () => lockCmd(0);
+  showLock((state.inputLocks || {})[station]);
   if (control && opt.lockin) { // locked for as long as this live view is open (the station frees it when it ends)
     setTimeout(() => api("POST", "commands", { station_ids: [station], type: "LockInput", params: { while_remote: true } })
-      .then(res => { if (!(res[0] && res[0].error)) toast("העכבר והמקלדת בעמדה נעולים כל זמן שאתה מחובר"); }).catch(() => { }), 1500);
+      .then(res => { if (!(res[0] && res[0].error)) { toast("העכבר והמקלדת בעמדה נעולים כל זמן שאתה מחובר"); showLock({ while_remote: true }); } }).catch(() => { }), 1500);
   }
-  const close = () => { closed = true; try { ws.close(); } catch { } api("POST", `remote/${r.remote_id}/stop`).catch(() => { }); if (last) URL.revokeObjectURL(last); dlg.remove(); };
+  // closing the tab or the browser ends the control too (the server also ends it after 15 s without a viewer)
+  const onLeave = () => { try { fetch(`${API}remote/${r.remote_id}/stop`, { method: "POST", keepalive: true, credentials: "same-origin", headers: { "X-CSRF-Token": csrf } }); } catch { } };
+  window.addEventListener("pagehide", onLeave);
+  const close = () => { closed = true; window.removeEventListener("pagehide", onLeave); try { ws.close(); } catch { } api("POST", `remote/${r.remote_id}/stop`).catch(() => { }); if (last) URL.revokeObjectURL(last); dlg.remove(); };
   $("[data-close]", dlg).onclick = close;
   dlg.addEventListener("cancel", e => { e.preventDefault(); close(); });
   dlg.showModal();
@@ -1316,10 +1331,24 @@ $("#btn-theme").onclick = () => {
 };
 
 // lock the station's own mouse and keyboard for a while (remote control keeps working)
-function lockInputDialog(what, send) {
-  dialog(`נעילת עכבר ומקלדת — ${what}`, [
-    { name: "minutes", label: "לכמה זמן?", type: "select", value: "15",
+function lockText(l) {
+  if (!l) return "";
+  if (l.while_remote) return "כל זמן שיש שליטה מרחוק";
+  return "עד " + new Date(l.until * 1000).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" });
+}
+function sendLockInput(station, minutes, whileRemote) {
+  return api("POST", "commands", { station_ids: [station], type: "LockInput", params: whileRemote ? { while_remote: true } : { minutes } }).then(res => {
+    if (res[0] && res[0].error) { toast("לא נשלח: " + res[0].error, true); return false; }
+    toast(minutes || whileRemote ? "העכבר והמקלדת בעמדה נעולים" : "העכבר והמקלדת בעמדה שוחררו");
+    return true;
+  }).catch(e => { toast(e.message, true); return false; });
+}
+// lock the station's own mouse and keyboard for a while (remote control keeps working);
+// on a lock that runs, the chosen time replaces the old one (longer or shorter)
+function lockInputDialog(what, send, again) {
+  dialog(again ? `זמן נעילה חדש — ${what}` : `נעילת עכבר ומקלדת — ${what}`, [
+    { name: "minutes", label: again ? "מעכשיו, למשך:" : "לכמה זמן?", type: "select", value: "15",
       options: [["5", "5 דקות"], ["15", "רבע שעה"], ["30", "חצי שעה"], ["60", "שעה"], ["120", "שעתיים"], ["240", "4 שעות"]] },
     { html: `<p class="muted small">מי שיושב בעמדה לא יוכל להזיז את העכבר או להקליד, ויראה הודעה על כך. אתה ממשיך לשלוט מ"מסך חי". בסוף הזמן זה משתחרר לבד, ואפשר לשחרר קודם.</p>` }],
-    v => send(+v.minutes), "נעילה");
+    v => send(+v.minutes), again ? "קביעה" : "נעילה");
 }

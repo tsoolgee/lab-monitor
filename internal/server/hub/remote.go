@@ -220,7 +220,7 @@ func (h *Hub) StartRemoteX(ctx context.Context, stationID string, adminID int64,
 		return nil, err
 	}
 	go func() { // the viewer is gone (tab closed, network): end the session on the station too
-		t := time.NewTicker(10 * time.Second)
+		t := time.NewTicker(5 * time.Second)
 		defer t.Stop()
 		for {
 			select {
@@ -231,7 +231,7 @@ func (h *Hub) StartRemoteX(ctx context.Context, stationID string, adminID int64,
 			r.mu.Lock()
 			idle := time.Since(r.seen)
 			r.mu.Unlock()
-			if idle > 45*time.Second {
+			if idle > 15*time.Second { // the viewer left (tab closed, network gone): end it on the station
 				h.StopRemote(context.Background(), r.ID, ip)
 				return
 			}
@@ -251,6 +251,7 @@ func (h *Hub) StopRemote(ctx context.Context, id, ip string) {
 		return
 	}
 	r.close()
+	h.inputLockEnded(r.StationID, id) // "locked while I control" ends with the control
 	h.Enqueue(ctx, r.StationID, protocol.CmdStopRemote, protocol.RemoteParams{RemoteID: id}, time.Minute, fmt.Sprintf("admin:%d", r.AdminID))
 	h.st.WithTx(ctx, func(t *store.Tx) error {
 		if err := t.EndRemote(id); err != nil {
@@ -329,4 +330,65 @@ func (h *Hub) saveStationLog(stationID string, b protocol.LogUploadBody) {
 	}
 	os.MkdirAll(filepath.Dir(p), 0o700)
 	os.WriteFile(p, []byte(b.Text), 0o600)
+}
+
+// InputLock is what the panel shows about a station's locked mouse and keyboard.
+type InputLock struct {
+	Until       int64  `json:"until"`        // unix; for "while remote" the safety end
+	WhileRemote bool   `json:"while_remote"` // until the live view ends
+	remoteID    string
+}
+
+var inputLocks = struct {
+	sync.Mutex
+	m map[string]InputLock
+}{m: map[string]InputLock{}}
+
+// NoteInputLock records a LockInput the station accepted (minutes 0 = freed).
+func (h *Hub) NoteInputLock(stationID string, minutes int, whileRemote bool) {
+	inputLocks.Lock()
+	defer inputLocks.Unlock()
+	if minutes <= 0 && !whileRemote {
+		delete(inputLocks.m, stationID)
+		return
+	}
+	l := InputLock{WhileRemote: whileRemote}
+	if whileRemote {
+		l.Until = time.Now().Add(4 * time.Hour).Unix()
+		rs := h.rem()
+		rs.mu.Lock()
+		for id, r := range rs.m {
+			if r.StationID == stationID {
+				l.remoteID = id
+			}
+		}
+		rs.mu.Unlock()
+	} else {
+		l.Until = time.Now().Add(time.Duration(minutes) * time.Minute).Unix()
+	}
+	inputLocks.m[stationID] = l
+}
+
+func (h *Hub) inputLockEnded(stationID, remoteID string) {
+	inputLocks.Lock()
+	defer inputLocks.Unlock()
+	if l, ok := inputLocks.m[stationID]; ok && l.WhileRemote && (l.remoteID == "" || l.remoteID == remoteID) {
+		delete(inputLocks.m, stationID)
+	}
+}
+
+// InputLocks are the stations whose mouse and keyboard are locked now.
+func (h *Hub) InputLocks() map[string]InputLock {
+	inputLocks.Lock()
+	defer inputLocks.Unlock()
+	out := map[string]InputLock{}
+	now := time.Now().Unix()
+	for id, l := range inputLocks.m {
+		if l.Until > now {
+			out[id] = l
+		} else {
+			delete(inputLocks.m, id)
+		}
+	}
+	return out
 }
