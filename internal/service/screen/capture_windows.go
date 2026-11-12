@@ -96,13 +96,21 @@ func Capture() (*image.RGBA, error) {
 	bmp, _, _ := pCreateCompatibleBitmap.Call(src, w, h)
 	defer pDeleteObject.Call(bmp)
 	old, _, _ := pSelectObject.Call(mem, bmp)
-	defer pSelectObject.Call(mem, old)
-	if r, _, _ := pBitBlt.Call(mem, 0, 0, w, h, src, 0, 0, srccopy); r == 0 { // no CAPTUREBLT: it makes the cursor flicker and is slow
+	r, _, _ := pBitBlt.Call(mem, 0, 0, w, h, src, 0, 0, srccopy) // no CAPTUREBLT: it makes the cursor flicker and is slow
+	// GetDIBits needs the bitmap NOT selected into a DC: some display drivers
+	// refuse it otherwise ("GetDIBits failed" on some stations)
+	pSelectObject.Call(mem, old)
+	if r == 0 {
 		return nil, errors.New("BitBlt failed")
 	}
-	hdr := bitmapInfoHeader{Size: 40, Width: int32(w), Height: -int32(h), Planes: 1, BitCount: 32}
+	// BITMAPINFO: the header plus room for the color table GetDIBits may write
+	var bi struct {
+		hdr    bitmapInfoHeader
+		colors [256]uint32
+	}
+	bi.hdr = bitmapInfoHeader{Size: 40, Width: int32(w), Height: -int32(h), Planes: 1, BitCount: 32}
 	img := image.NewRGBA(image.Rect(0, 0, int(w), int(h)))
-	if r, _, _ := pGetDIBits.Call(mem, bmp, 0, h, uintptr(unsafe.Pointer(&img.Pix[0])), uintptr(unsafe.Pointer(&hdr)), 0); r == 0 {
+	if r, _, _ := pGetDIBits.Call(src, bmp, 0, h, uintptr(unsafe.Pointer(&img.Pix[0])), uintptr(unsafe.Pointer(&bi)), 0); r == 0 {
 		return nil, errors.New("GetDIBits failed")
 	}
 	for i := 0; i < len(img.Pix); i += 4 { // BGRA -> RGBA
