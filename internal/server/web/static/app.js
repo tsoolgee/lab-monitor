@@ -203,6 +203,20 @@ $("#btn-nav").onclick = () => document.body.classList.toggle("navopen");
 
 // ---------- live events ----------
 let events = null, refreshTimer = null;
+// which page follows which live events (the server pushes them; no refresh needed)
+const LIVE_PAGES = {
+  home: ["station", "session", "alert", "chat"], overview: ["station", "session", "command", "alert"],
+  alerts: ["alert"], requests: ["chat"], users: ["session"], stations: ["station"], updates: ["station"],
+  activity: ["session", "command", "station"],
+};
+let liveKinds = new Set();
+function liveChatToast(e) {
+  const t = $("#toast");
+  t.innerHTML = `💬 הודעה חדשה מעמדה ${esc(e.station_id)}: ${esc((e.detail || "").slice(0, 80))} <button class="link" data-gochat>פתיחה</button>`;
+  t.className = "toast";
+  $("[data-gochat]", t).onclick = () => { t.classList.add("hidden"); showTab("requests"); };
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.add("hidden"), 12000);
+}
 function connectEvents() {
   if (events) events.close();
   events = new EventSource(API + "events");
@@ -213,14 +227,20 @@ function connectEvents() {
     if (e.kind === "alert") toast(`התראה מעמדה ${e.station_id}: ${ALERT[e.detail] || e.detail}`, true);
     if (e.kind === "chat") {
       if (chatOpen && chatOpen.station === e.station_id) chatOpen.reload();
-      else toast(`💬 תשובה מעמדה ${e.station_id}: ${e.detail} — לחצו "צ'אט" בכרטיס העמדה`);
+      if (window.userChatOpen) window.userChatOpen.reload(); // a request window that is open
+      if (!(chatOpen && chatOpen.station === e.station_id) && !window.userChatOpen) liveChatToast(e);
     }
+    // everything on the screen follows: the page shown, the counters in the menu
+    liveKinds.add(e.kind);
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(() => {
+      const kinds = liveKinds; liveKinds = new Set();
       const t = location.hash.slice(1) || "overview";
-      if (t === "overview") loaders.overview().catch(() => { });
-      if (e.kind === "alert") refreshAlertCount();
-    }, 400);
+      const pages = LIVE_PAGES[t];
+      if (pages && [...kinds].some(k => pages.includes(k)) && loaders[t] && !document.querySelector("#dlg[open]")) loaders[t]().catch(() => { });
+      if (kinds.has("alert")) refreshAlertCount();
+      if (kinds.has("chat") && typeof refreshRequests === "function") refreshRequests();
+    }, 500);
   };
 }
 

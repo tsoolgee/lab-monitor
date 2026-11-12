@@ -75,12 +75,13 @@ async function openUserChat(uid, name) {
       await reload();
     } catch (err) { toast(err.message, true); }
   };
-  const close = () => { clearInterval(timer); dlg.remove(); loaders.requests().catch(() => { }); };
+  const close = () => { clearInterval(timer); window.userChatOpen = null; dlg.remove(); loaders.requests().catch(() => { }); };
   $("[data-close]", dlg).onclick = close;
   dlg.addEventListener("cancel", e => { e.preventDefault(); close(); });
   dlg.showModal();
   await reload();
-  const timer = setInterval(() => reload().catch(() => { }), 5000);
+  const timer = setInterval(() => reload().catch(() => { }), 15000); // live events reload it at once; this is a safety net
+  window.userChatOpen = { reload: () => reload().catch(() => { }) };
   if (form) form.t.focus();
 }
 
