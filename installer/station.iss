@@ -258,8 +258,8 @@ begin
       'סיבות נפוצות: השרת לא זמין, מפתח ההתקנה פג או נוצל, או שה-IP כבר תפוס.', mbError, MB_OK)
   else begin
     if not LoadStringFromFile(ExpandConstant('{%TEMP}\kiosk-station-result.txt'), summary) then summary := '';
-    MsgBox('העמדה מוכנה ומחוברת לשרת.' + #13#10 + String(summary) + #13#10#13#10 + HardenSummary +
-      #13#10 + 'המחשב יופעל מחדש ויעלה ישר לקיוסק.', mbInformation, MB_OK);
+    MsgBox('העמדה מוכנה ומחוברת לשרת.' + #13#10 + String(summary) + #13#10#13#10 + HardenSummary + #13#10 +
+      'המחשב יופעל מחדש ויעלה ישר לקיוסק.', mbInformation, MB_OK);
   end;
   SetEnvironmentVariable('KIOSK_EXIT_PASSWORD', '');
 end;
