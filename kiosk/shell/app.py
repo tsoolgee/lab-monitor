@@ -28,6 +28,8 @@ from .tray import MaintenanceTray
 from .hotkey import F8Hotkey
 from .startblock import StartBlock
 from . import localexit
+from . import shelllog
+from .shelllog import log
 
 # development only: never cover the screen (KIOSK_SHELL_WINDOWED=1)
 WINDOWED = os.environ.get("KIOSK_SHELL_WINDOWED") == "1"
@@ -43,6 +45,9 @@ BAR_W = 540
 class Shell:
     def __init__(self, client: PipeClient | None = None, watch_client: PipeClient | None = None):
         self.client = client or PipeClient()
+        if not WINDOWED:
+            shelllog.setup(PipeClient)  # shell.log on the station (the panel's "logs")
+        log.info("kiosk screen started")
         self.watch_client = watch_client or PipeClient()
         self.events: queue.Queue = queue.Queue()
         self.state: dict | None = None
@@ -97,7 +102,7 @@ class Shell:
                     elif kind == "call":
                         data()
                 except Exception:  # one failing handler must never freeze the kiosk screen
-                    pass
+                    log.exception("event %s failed", kind)
         finally:
             self.root.after(100, self._pump)
 
@@ -180,6 +185,7 @@ class Shell:
             self.startblock.set(screen not in ("bar", "hidden"))
             if screen != "hidden":
                 self.tray.hide()
+            log.info("screen: %s -> %s", self.screen or "-", screen)
             self.screen = screen
             self.warned.clear()
             getattr(self, "show_" + screen)()
@@ -205,7 +211,7 @@ class Shell:
             if self.screen != "hidden" and not (self.screen == "bar" and st.get("file_explorer")):
                 self.desktop.close_folders()
         except Exception:  # never let the desktop helper stop the Shell
-            pass
+            log.exception("desktop helper")
         if self.screen == "bar" and self.state and self.state.get("session"):
             # local countdown between service updates; the service enforces the real end
             s = self.state["session"]
@@ -508,6 +514,7 @@ class Shell:
 
     def on_result(self, _r, err) -> None:
         if err:
+            log.warning("service call failed: %s", err)
             self.popup(texts.error_text(err))
 
     # ---------- dialogs ----------

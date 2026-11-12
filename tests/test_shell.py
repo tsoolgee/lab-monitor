@@ -236,3 +236,23 @@ def test_input_lock_text():
 
 def test_input_lock_while_remote_text():
     assert "עד שיסיים" in texts.input_lock_text(1, True)
+
+
+def test_shell_log_handler_sends_lines():
+    import logging, time
+    from kiosk.shell import shelllog
+    got = []
+
+    class C:
+        def call(self, method, **p):
+            got.append((method, p.get("text")))
+    h = shelllog.PipeLogHandler(lambda: C())
+    lg = logging.getLogger("test.shelllog")
+    lg.addHandler(h)
+    lg.setLevel(logging.INFO)
+    lg.warning("hello %s", "world")
+    for _ in range(50):
+        if got:
+            break
+        time.sleep(0.02)
+    assert got == [("log", "WARNING hello world")]

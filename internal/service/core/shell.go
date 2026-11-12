@@ -205,6 +205,9 @@ func (b PipeBackend) SelfPrint(sheets int64, color bool) (any, error) {
 // AdminExit: the logged-in kiosk admin leaves the kiosk.
 func (b PipeBackend) AdminExit() error { return b.S.AdminExit() }
 
+// Log: a line from the kiosk screen for shell.log.
+func (b PipeBackend) Log(text string) error { return b.S.ShellLog(text) }
+
 // AdminTools the tray may open during maintenance, with the service's rights
 // (no Windows administrator password). Fixed programs only, never a path from the caller.
 var AdminTools = map[string]struct{ File, Args string }{

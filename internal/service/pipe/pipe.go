@@ -69,12 +69,13 @@ type Backend interface {
 	AdminExit() error               // the logged-in kiosk admin leaves the kiosk
 	SelfPrint(sheets int64, color bool) (any, error) // the user charges pages printed elsewhere
 	AdminTool(name string, c ClientInfo) error      // a management tool, opened by the service (maintenance)
+	Log(text string) error                          // the kiosk screen's log lines (shell.log)
 }
 
 var errForbidden = errors.New("forbidden")
 
 // shellOnly methods drive the kiosk session; only the installed Shell may call them.
-var shellOnly = map[string]bool{"login": true, "enter": true, "personal": true, "logout": true, "launch": true, "exit_kiosk": true, "reply": true, "relock": true, "restart_service": true, "bar_pos": true, "admin_exit": true, "self_print": true, "admin_tool": true}
+var shellOnly = map[string]bool{"login": true, "enter": true, "personal": true, "logout": true, "launch": true, "exit_kiosk": true, "reply": true, "relock": true, "restart_service": true, "bar_pos": true, "admin_exit": true, "self_print": true, "admin_tool": true, "log": true}
 
 // adminOnly methods belong to the local admin tool (T-14).
 var adminOnly = map[string]bool{"change_exit_password": true, "verify_password": true}
@@ -186,6 +187,8 @@ func dispatch(ctx context.Context, b Backend, c ClientInfo, pol Policy, req Requ
 		return nil, b.Reply(p.Text)
 	case "relock":
 		return nil, b.Relock()
+	case "log":
+		return nil, b.Log(p.Text)
 	case "admin_tool":
 		return nil, b.AdminTool(p.App, c)
 	case "self_print":

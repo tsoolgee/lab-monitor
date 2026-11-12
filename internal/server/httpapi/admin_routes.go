@@ -1,6 +1,9 @@
 package httpapi
 
 import (
+	"path/filepath"
+	"os"
+	"io"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -52,6 +55,8 @@ func (a *Admin) AdminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+p+"commands", a.authed(PermCommands, a.sendCommands))
 	mux.HandleFunc("GET "+p+"commands", a.authed(PermView, a.listCommands))
 	mux.HandleFunc("GET "+p+"stations/{id}/chat", a.authed(PermView, a.stationChat))
+	mux.HandleFunc("GET "+p+"logs/server", a.authed(PermSettings, a.serverLog))
+	mux.HandleFunc("POST "+p+"stations/{id}/logs/{name}", a.authed(PermSettings, a.stationLog))
 	mux.HandleFunc("GET "+p+"chat/threads", a.authed(PermView, func(w http.ResponseWriter, r *http.Request, s *Session) {
 		a.tx(w, r, func(t *store.Tx) (any, error) { return t.ChatThreads(300) })
 	}))
@@ -1421,4 +1426,83 @@ func (a *Admin) deleteUser(w http.ResponseWriter, r *http.Request, s *Session) {
 		return map[string]bool{"ok": true}, s.audit(t, "user.delete", "user:"+strconvI(id), map[string]string{"name": name})
 	})
 	a.Hub.RefreshPolicy("")
+}
+
+// serverLog: the end of the server's own log (newest at the bottom).
+func (a *Admin) serverLog(w http.ResponseWriter, r *http.Request, s *Session) {
+	if a.DataDir == "" {
+		fail(w, http.StatusNotFound, "not_found")
+		return
+	}
+	text, err := tailText(filepath.Join(a.DataDir, "logs", "server.log"), 512<<10)
+	if err != nil {
+		fail(w, http.StatusNotFound, "not_found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"name": "server", "text": text, "at": time.Now().Unix()})
+}
+
+// stationLog asks a connected station for the end of a log (signed GetLogs)
+// and waits up to 15 seconds for it to arrive.
+func (a *Admin) stationLog(w http.ResponseWriter, r *http.Request, s *Session) {
+	id, name := r.PathValue("id"), r.PathValue("name")
+	p := a.Hub.StationLogPath(id, name)
+	if p == "" {
+		fail(w, http.StatusBadRequest, "bad_request")
+		return
+	}
+	if !a.Hub.Connected()[id] {
+		fail(w, http.StatusConflict, "station_offline")
+		return
+	}
+	before := int64(0)
+	if fi, err := os.Stat(p); err == nil {
+		before = fi.ModTime().UnixNano()
+	}
+	if _, err := a.Hub.Enqueue(r.Context(), id, protocol.CmdGetLogs, map[string]string{"name": name}, time.Minute, "admin:"+s.aid()); err != nil {
+		writeErrMapped(w, err)
+		return
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(400 * time.Millisecond):
+		}
+		if fi, err := os.Stat(p); err == nil && fi.ModTime().UnixNano() > before {
+			b, err := os.ReadFile(p)
+			if err != nil {
+				break
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"name": name, "station": id, "text": string(b), "at": fi.ModTime().Unix()})
+			return
+		}
+	}
+	fail(w, http.StatusGatewayTimeout, "station_timeout")
+}
+
+func tailText(path string, max int64) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	start := int64(0)
+	if fi.Size() > max {
+		start = fi.Size() - max
+	}
+	f.Seek(start, 0)
+	b, err := io.ReadAll(io.LimitReader(f, max))
+	t := strings.ToValidUTF8(string(b), "")
+	if start > 0 {
+		if i := strings.IndexByte(t, '\n'); i >= 0 {
+			t = t[i+1:]
+		}
+	}
+	return t, err
 }

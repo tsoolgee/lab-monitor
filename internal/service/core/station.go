@@ -774,6 +774,8 @@ func (s *Station) execute(c protocol.Command) (bool, string) {
 		return listDir(c.Params)
 	case protocol.CmdLockInput:
 		return s.lockInput(c.Params)
+	case protocol.CmdGetLogs:
+		return s.getLogs(c.ID, c.Params)
 	case protocol.CmdUpdateAgent:
 		var up protocol.UpdateParams
 		if err := json.Unmarshal(c.Params, &up); err != nil {

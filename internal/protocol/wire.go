@@ -24,6 +24,7 @@ const (
 	MsgExitPassword = "exit_password" // exit password changed locally on the station
 	MsgScreenshot   = "screenshot"    // a JPEG (on command or periodic)
 	MsgRemoteFrame  = "remote_frame"  // one frame of a remote-control session
+	MsgLogUpload    = "log_upload"    // the end of a station log (answer to GetLogs)
 	MsgPrint        = "print"         // a held print job: charge it (reply) or the station deletes it
 )
 
@@ -173,6 +174,13 @@ type EventBody struct {
 type ScreenshotBody struct {
 	CommandID string `json:"command_id,omitempty"`
 	JPEG      []byte `json:"jpeg"`
+}
+
+// LogUploadBody carries the end of a station log to the server.
+type LogUploadBody struct {
+	CommandID string `json:"command_id"`
+	Name      string `json:"name"` // service | shell
+	Text      string `json:"text"`
 }
 
 // RemoteFrameBody is one frame of a remote session.

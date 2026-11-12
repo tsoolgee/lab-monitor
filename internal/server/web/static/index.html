@@ -11,6 +11,7 @@
 <script src="simple.js" defer></script>
 <script src="alerts.js" defer></script>
 <script src="requests.js" defer></script>
+<script src="logs.js" defer></script>
 </head>
 <body>
 <div id="login" class="login hidden">
@@ -66,6 +67,7 @@
     <button data-tab="audit" class="tab adv" data-perm="audit"><span class="ico">🧾</span>יומן פעולות</button>
     <button data-tab="admins" class="tab adv" data-perm="admins"><span class="ico">🛡️</span>מנהלים</button>
     <button data-tab="server" class="tab adv"><span class="ico">💾</span>שרת, גיבוי והתראות</button>
+    <button data-tab="logs" class="tab adv"><span class="ico">📄</span>לוגים</button>
     <button data-tab="updates" class="tab adv"><span class="ico">⬆️</span>עדכונים</button>
     <button data-tab="settings" class="tab adv"><span class="ico">⚙️</span>הגדרות מתקדמות</button>
     <label class="advtoggle"><input type="checkbox" id="adv-toggle"> הצגת אפשרויות מתקדמות</label>
@@ -387,6 +389,23 @@
           <h3>גרסה בכל עמדה</h3>
           <div id="upd-stations"></div>
         </div>
+      </div>
+    </section>
+
+    <section id="tab-logs" class="tabpane hidden">
+      <div class="pagehead"><h2>לוגים</h2><p>מה התוכנה רשמה, כדי להבין תקלות: של השרת, ושל כל עמדה מחוברת (שירות העמדה ומסך הקיוסק). לוג של עמדה נשלף ממנה ברגע שבוחרים אותו.</p></div>
+      <div class="card">
+        <div class="toolbar">
+          <select id="log-src"><option value="server">השרת</option></select>
+          <button id="log-reload" class="primary">רענון</button>
+          <input id="log-q" type="search" placeholder="חיפוש בלוג…">
+          <label class="check"><input type="checkbox" id="log-errors"> רק שגיאות ואזהרות</label>
+          <label class="check"><input type="checkbox" id="log-newest" checked> החדש למעלה</label>
+          <span class="spacer"></span>
+          <button id="log-download">הורדה</button>
+        </div>
+        <p class="muted small"><span id="log-state"></span> <span id="log-count"></span></p>
+        <div id="log-out" class="logbox" dir="ltr"></div>
       </div>
     </section>
 

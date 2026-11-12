@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -311,4 +312,21 @@ func (h *Hub) Remote(id string) *Remote {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	return rs.m[id]
+}
+
+// StationLogPath is where the last uploaded log of a station is kept.
+func (h *Hub) StationLogPath(stationID, name string) string {
+	if h.DataDir == "" || (name != "service" && name != "shell") || strings.ContainsAny(stationID, `/\:.`) {
+		return ""
+	}
+	return filepath.Join(h.DataDir, "station-logs", stationID, name+".log")
+}
+
+func (h *Hub) saveStationLog(stationID string, b protocol.LogUploadBody) {
+	p := h.StationLogPath(stationID, b.Name)
+	if p == "" || len(b.Text) > 1<<20 {
+		return
+	}
+	os.MkdirAll(filepath.Dir(p), 0o700)
+	os.WriteFile(p, []byte(b.Text), 0o600)
 }

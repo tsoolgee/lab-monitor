@@ -449,6 +449,12 @@ func (h *Hub) handle(c *conn, m protocol.Msg) error {
 			return nil
 		}
 		return h.saveScreenshot(c, b)
+	case protocol.MsgLogUpload:
+		var b protocol.LogUploadBody
+		if decode(m, &b) == nil {
+			h.saveStationLog(c.stationID, b)
+		}
+		return nil
 	case protocol.MsgRemoteFrame:
 		var b protocol.RemoteFrameBody
 		if decode(m, &b) == nil {

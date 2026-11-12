@@ -26,11 +26,17 @@ type handler struct{ files core.Files }
 func (h handler) Execute(_ []string, req <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
 	status <- svc.Status{State: svc.StartPending}
 	os.MkdirAll(filepath.Join(h.files.Dir, "logs"), 0o700)
-	lf, _ := os.OpenFile(filepath.Join(h.files.Dir, "logs", "service.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	logPath := filepath.Join(h.files.Dir, "logs", "service.log")
+	if fi, err := os.Stat(logPath); err == nil && fi.Size() > 10<<20 { // keep it readable from the panel
+		os.Remove(logPath + ".1")
+		os.Rename(logPath, logPath+".1")
+	}
+	lf, _ := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	var w io.Writer = io.Discard
 	if lf != nil {
 		w = lf
 		defer lf.Close()
+		os.Stderr = lf // the screen helper's errors (it writes to our stderr) land in the log too
 	}
 	lg := log.New(w, "", log.LstdFlags)
 	exe, _ := os.Executable()

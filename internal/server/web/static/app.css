@@ -248,3 +248,7 @@ label.check > select { width: auto; display: inline-block; margin: 0 4px; }
 .tag:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 .tag-user { font-weight: 600; }
 .st .user .tag { font-size: 13px; }
+
+.logbox { font: 12.5px/1.5 Consolas, monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; max-height: 65vh; overflow: auto; white-space: pre-wrap; word-break: break-word; text-align: left; }
+.logbox .logbad { color: var(--danger); }
+#log-src { min-width: 260px; } #log-q { flex: 1 1 200px; }

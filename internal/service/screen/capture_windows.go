@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"io"
@@ -36,10 +37,10 @@ var (
 	pSendInput               = user32.NewProc("SendInput")
 	pSetProcessDPIAware      = user32.NewProc("SetProcessDPIAware")
 	pCreateCompatibleDC      = gdi32.NewProc("CreateCompatibleDC")
-	pCreateCompatibleBitmap  = gdi32.NewProc("CreateCompatibleBitmap")
 	pSelectObject            = gdi32.NewProc("SelectObject")
 	pBitBlt                  = gdi32.NewProc("BitBlt")
-	pGetDIBits               = gdi32.NewProc("GetDIBits")
+	pCreateDIBSection        = gdi32.NewProc("CreateDIBSection")
+	pGdiFlush                = gdi32.NewProc("GdiFlush")
 	pDeleteObject            = gdi32.NewProc("DeleteObject")
 	pDeleteDC                = gdi32.NewProc("DeleteDC")
 )
@@ -88,31 +89,37 @@ func Capture() (*image.RGBA, error) {
 	}
 	src, _, _ := pGetDC.Call(0)
 	if src == 0 {
-		return nil, errors.New("GetDC failed")
+		return nil, fmt.Errorf("GetDC failed (%v)", windows.GetLastError())
 	}
 	defer pReleaseDC.Call(0, src)
 	mem, _, _ := pCreateCompatibleDC.Call(src)
-	defer pDeleteDC.Call(mem)
-	bmp, _, _ := pCreateCompatibleBitmap.Call(src, w, h)
-	defer pDeleteObject.Call(bmp)
-	old, _, _ := pSelectObject.Call(mem, bmp)
-	r, _, _ := pBitBlt.Call(mem, 0, 0, w, h, src, 0, 0, srccopy) // no CAPTUREBLT: it makes the cursor flicker and is slow
-	// GetDIBits needs the bitmap NOT selected into a DC: some display drivers
-	// refuse it otherwise ("GetDIBits failed" on some stations)
-	pSelectObject.Call(mem, old)
-	if r == 0 {
-		return nil, errors.New("BitBlt failed")
+	if mem == 0 {
+		return nil, fmt.Errorf("CreateCompatibleDC failed (%v)", windows.GetLastError())
 	}
-	// BITMAPINFO: the header plus room for the color table GetDIBits may write
+	defer pDeleteDC.Call(mem)
+	// a DIB section: BitBlt writes straight into memory we read ourselves, so
+	// no GetDIBits (which some display drivers refuse from a service's helper)
 	var bi struct {
 		hdr    bitmapInfoHeader
-		colors [256]uint32
+		colors [4]uint32
 	}
 	bi.hdr = bitmapInfoHeader{Size: 40, Width: int32(w), Height: -int32(h), Planes: 1, BitCount: 32}
-	img := image.NewRGBA(image.Rect(0, 0, int(w), int(h)))
-	if r, _, _ := pGetDIBits.Call(src, bmp, 0, h, uintptr(unsafe.Pointer(&img.Pix[0])), uintptr(unsafe.Pointer(&bi)), 0); r == 0 {
-		return nil, errors.New("GetDIBits failed")
+	var bits unsafe.Pointer // the DIB section memory, set by CreateDIBSection
+	bmp, _, e := pCreateDIBSection.Call(src, uintptr(unsafe.Pointer(&bi)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if bmp == 0 || bits == nil {
+		return nil, fmt.Errorf("CreateDIBSection %dx%d failed (%v)", w, h, e)
 	}
+	defer pDeleteObject.Call(bmp)
+	old, _, _ := pSelectObject.Call(mem, bmp)
+	r, _, e := pBitBlt.Call(mem, 0, 0, w, h, src, 0, 0, srccopy) // no CAPTUREBLT: it makes the cursor flicker and is slow
+	pGdiFlush.Call()
+	pSelectObject.Call(mem, old)
+	if r == 0 {
+		return nil, fmt.Errorf("BitBlt failed (%v)", e)
+	}
+	n := int(w) * int(h) * 4
+	img := image.NewRGBA(image.Rect(0, 0, int(w), int(h)))
+	copy(img.Pix, unsafe.Slice((*byte)(bits), n))
 	for i := 0; i < len(img.Pix); i += 4 { // BGRA -> RGBA
 		img.Pix[i], img.Pix[i+2], img.Pix[i+3] = img.Pix[i+2], img.Pix[i], 255
 	}
