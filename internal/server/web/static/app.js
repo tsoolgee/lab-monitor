@@ -266,6 +266,7 @@ const FEATURE = {
   proxy: ["גלישה דרך רשימה לבנה", "כבוי = אין אינטרנט בכלל (לעולם לא פתוח)"],
   remote_control: ["שליטה מרחוק", ""],
   app_control: ["אכיפת תוכנות", "רק תוכנות מאושרות רצות"],
+  office_macros: ["מאקרו ב-Office", "כבוי = מאקרו לא רץ ב-Word, Excel, PowerPoint ו-Access של משתמש הקיוסק (קוד בתוך מסמך יכול להוריד קבצים מכל אתר ולהריץ קוד בתוך Office). אפשר לקבוע אחרת לעמדה, לקבוצה או למשתמש דרך מדיניות"],
   prevent_launch: ["חסימה מראש של Windows", "Windows עצמו מסרב להפעיל תוכנה שלא נמצאת ב-Windows, ב-Program Files או בקטלוג, עוד לפני שהיא עולה. רק למשתמש הקיוסק, ולא בזמן תחזוקה. מומלץ לנסות קודם בעמדה אחת"],
   offline_grace: ["המשך סשן כשאין שרת", "כבוי = נעילה מיד כשהשרת לא זמין"],
   station_id_on_lock: ["מזהה העמדה במסך הנעילה", ""],
@@ -281,7 +282,7 @@ const TEXT_SETTINGS = new Set(["timezone", "backup_dir", "backup_offsite_dir", "
 // Where each switch and setting appears (the page of its topic); the rest: "advanced".
 const FEAT_PAGE = {
   time_billing: "limits", credit_billing: "limits", quotas: "limits", lobby: "limits", lobby_counts_time: "limits", user_login_lockout: "limits",
-  app_control: "programs", prevent_launch: "programs", proxy: "sites",
+  app_control: "programs", prevent_launch: "programs", office_macros: "programs", proxy: "sites",
   screenshots: "kiosk", remote_control: "kiosk", offline_grace: "kiosk", station_id_on_lock: "kiosk", auto_lock_on_tamper: "kiosk", remote_scripts: "kiosk",
   admin_2fa: "admins", alerts: "server", auto_update: "updates", server_auto_update: "updates",
 };

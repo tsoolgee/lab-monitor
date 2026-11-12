@@ -27,6 +27,7 @@ import (
 	"lab-monitor/internal/service/pipe"
 	"lab-monitor/internal/service/printmon"
 	"lab-monitor/internal/service/proc"
+	"lab-monitor/internal/service/office"
 	"lab-monitor/internal/service/srp"
 	"lab-monitor/internal/service/screen"
 	"lab-monitor/internal/service/userlock"
@@ -261,7 +262,16 @@ func srpLoop(ctx context.Context, st *core.Station, sid string) {
 		case <-t.C:
 		}
 		p := st.Policy()
-		want := p != nil && st.PolicyUsable() && p.Features["prevent_launch"] && !st.Snapshot().Maintenance
+		maint := st.Snapshot().Maintenance
+		// Office macros: by the policy (everyone / station / group / user); open in
+		// maintenance; off when there is no usable policy
+		macros := maint || (p != nil && st.PolicyUsable() && p.Features["office_macros"])
+		if ch, err := office.Set(sid, macros); err != nil {
+			st.Log.Printf("office macros: %v", err)
+		} else if ch {
+			st.Log.Printf("office macros allowed: %v", macros)
+		}
+		want := p != nil && st.PolicyUsable() && p.Features["prevent_launch"] && !maint
 		if want {
 			if wrote, err := srp.Apply(sid, srp.Rules(p.Apps.Apps)); err != nil {
 				st.Log.Printf("prevention layer: %v", err)

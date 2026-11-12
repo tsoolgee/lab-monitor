@@ -3,6 +3,7 @@ package policy
 import (
 	"context"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -132,6 +133,50 @@ func TestAppCatalog(t *testing.T) {
 		if ids, _ := x.UserAppIDs(uid); len(ids) != 1 {
 			t.Fatalf("unknown app id must be ignored: %v", ids)
 		}
+		return nil
+	})
+}
+
+// Office macros by level: everyone on, one station off, one user on again there.
+func TestOfficeMacrosByLevel(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "k.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	var uid, other int64
+	err = st.WithTx(ctx, func(x *store.Tx) error {
+		x.CreateStation("LAB-01", "", "")
+		x.CreateStation("LAB-02", "", "")
+		off, _ := x.CreatePolicy("no macros here", `{"features":{"office_macros":false}}`, nil)
+		on, _ := x.CreatePolicy("teacher macros", `{"features":{"office_macros":true}}`, nil)
+		x.Assign(store.TargetStation, "LAB-01", off, 0)
+		var err error
+		if uid, err = x.CreateUser("7", "h", store.UserFields{Active: true}); err != nil {
+			return err
+		}
+		if other, err = x.CreateUser("8", "h", store.UserFields{Active: true}); err != nil {
+			return err
+		}
+		return x.Assign(store.TargetUser, strconv.FormatInt(uid, 10), on, 0)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.WithTx(ctx, func(x *store.Tx) error {
+		check := func(station string, user int64, want bool) {
+			e, err := Compute(x, station, user)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if e.Features[store.FeatOfficeMacros] != want {
+				t.Errorf("%s user %d: macros %v, want %v", station, user, e.Features[store.FeatOfficeMacros], want)
+			}
+		}
+		check("LAB-02", other, true) // everyone: on (default)
+		check("LAB-01", other, false)
+		check("LAB-01", uid, true) // the user's policy is more specific than the station's
 		return nil
 	})
 }
