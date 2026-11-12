@@ -23,7 +23,7 @@ func startEnforcement(ctx context.Context, st *core.Station, cfg core.Config, en
 		Rules: func() netguard.Rules {
 			if st.Snapshot().Maintenance {
 				// out of the kiosk (F8 / maintenance): the web is open until the lock is back
-				return netguard.Rules{Enabled: true, Allow: []string{"*"}}
+				return netguard.Rules{Enabled: true, Allow: []string{"*"}, AllowInternal: true}
 			}
 			p := st.Policy()
 			if p == nil || !st.PolicyUsable() || !p.Features["proxy"] {
@@ -52,7 +52,11 @@ func startEnforcement(ctx context.Context, st *core.Station, cfg core.Config, en
 		if err != nil {
 			return fmt.Errorf("kiosk user %q: %w", cfg.KioskUser, err)
 		}
-		guard = &netguard.Guard{SID: sid, ProxyAddr: addr, Log: st.Log, Debug: cfg.Debug}
+		guard = &netguard.Guard{SID: sid, ProxyAddr: addr, Log: st.Log, Debug: cfg.Debug,
+			// someone changed our proxy settings or firewall rules: critical, and already restored
+			OnTamper: func(kind, detail string) {
+				st.ReportEvent("security", "critical", map[string]any{"kind": kind, "changed": detail, "restored": true})
+			}}
 		go guard.Run(ctx, time.Minute)
 	}
 	st.Integrity = func() protocol.Integrity {

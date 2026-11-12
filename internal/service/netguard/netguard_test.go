@@ -195,3 +195,21 @@ func TestFirewallRules(t *testing.T) {
 		t.Error("proxy registry")
 	}
 }
+
+// Only this computer skips the proxy (internal names go through it and are
+// reported, instead of hitting the firewall), and Firefox is held to the system proxy.
+func TestProxyRegistryBypassAndFirefox(t *testing.T) {
+	r := ProxyRegistry("127.0.0.1:3128")
+	if v := r[`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings|ProxyOverride`]; v != "localhost;127.0.0.1" {
+		t.Fatalf("bypass: %v", v)
+	}
+	if r[`HKLM\SOFTWARE\Policies\Mozilla\Firefox\Proxy|Mode`] != "system" || r[`HKLM\SOFTWARE\Policies\Mozilla\Firefox\Proxy|Locked`] != uint32(1) {
+		t.Fatal("Firefox must be locked to the system proxy")
+	}
+	u := UserProxyRegistry("S-1-5-21-1-2-3-1001", "127.0.0.1:3128")
+	for k, v := range u {
+		if strings.HasSuffix(k, "|ProxyOverride") && v != "localhost;127.0.0.1" {
+			t.Fatalf("debug bypass: %v", v)
+		}
+	}
+}

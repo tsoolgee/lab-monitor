@@ -26,6 +26,8 @@ type Guard struct {
 	Log       *log.Logger
 	// Debug: proxy settings only in the kiosk user's hive (see UserProxyRegistry)
 	Debug bool
+	// OnTamper: our firewall rules or proxy settings were found changed (then restored)
+	OnTamper func(kind, detail string)
 
 	mu         sync.Mutex
 	firewallOK bool
@@ -121,42 +123,88 @@ func checkRegistry(values map[string]any) bool {
 
 // Ensure verifies everything and repairs what was changed. Returns what it found.
 func (g *Guard) Ensure(ctx context.Context) (firewallOK, proxyOK bool) {
+	firewallOK = g.ensureFirewall(ctx)
+	proxyOK = g.ensureProxy()
+	g.mu.Lock()
+	g.checked = true
+	g.mu.Unlock()
+	return
+}
+
+// tampered: after the first check, anything we find changed was changed by
+// someone (the kiosk user, a program): a critical alert, then it is restored.
+func (g *Guard) tampered(kind, detail string) {
+	g.mu.Lock()
+	first := !g.checked
+	g.mu.Unlock()
+	if first || g.OnTamper == nil {
+		return // the first check sets things up: not tampering
+	}
+	g.OnTamper(kind, detail)
+}
+
+func (g *Guard) ensureFirewall(ctx context.Context) bool {
 	rules, err := KioskRules(g.SID)
 	if err != nil {
 		g.Log.Printf("netguard: %v", err)
-		return false, false
+		return false
 	}
 	vctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	res, err := powershell(vctx, VerifyScript(rules))
-	firewallOK = err == nil && res == "ok"
-	if !firewallOK {
+	ok := err == nil && res == "ok"
+	if !ok {
 		g.Log.Printf("netguard: firewall check %q (%v) - re-applying", res, err)
+		if err == nil { // the check ran and found a change (not a slow PowerShell)
+			g.tampered("firewall_tampered", res)
+		}
 		if out, err := powershell(vctx, ApplyScript(rules)); err != nil || !strings.HasSuffix(out, "ok") {
 			g.Log.Printf("netguard: apply failed: %q %v", out, err)
 		}
 	}
+	g.mu.Lock()
+	g.firewallOK = ok
+	g.mu.Unlock()
+	return ok
+}
+
+func (g *Guard) ensureProxy() bool {
 	reg := ProxyRegistry(g.ProxyAddr)
-	hiveLoaded := true
 	if g.Debug {
 		reg = UserProxyRegistry(g.SID, g.ProxyAddr)
 		// the kiosk user's hive exists only while that user is logged on
-		if k, err := registry.OpenKey(registry.USERS, g.SID, registry.QUERY_VALUE); err != nil {
-			hiveLoaded = false
-		} else {
-			k.Close()
+		k, err := registry.OpenKey(registry.USERS, g.SID, registry.QUERY_VALUE)
+		if err != nil {
+			g.mu.Lock()
+			g.proxyOK = true
+			g.mu.Unlock()
+			return true
+		}
+		k.Close()
+	}
+	ok := true
+	changed := ""
+	for k, v := range reg {
+		if !checkRegistry(map[string]any{k: v}) {
+			ok = false
+			_, name, _ := strings.Cut(k, "|")
+			changed = name
+			break
 		}
 	}
-	proxyOK = !hiveLoaded || checkRegistry(reg)
-	if !proxyOK {
+	if !ok {
+		g.tampered("proxy_tampered", changed)
 		if err := setRegistry(reg); err != nil {
 			g.Log.Printf("netguard: proxy settings: %v", err)
+		} else if checkRegistry(reg) {
+			ok = true // restored at once
+			g.Log.Printf("netguard: proxy setting %s was changed - restored", changed)
 		}
 	}
 	g.mu.Lock()
-	g.firewallOK, g.proxyOK, g.checked = firewallOK, proxyOK, true
+	g.proxyOK = ok
 	g.mu.Unlock()
-	return
+	return ok
 }
 
 // Status is the result of the last check (for the heartbeat's integrity block).
@@ -173,17 +221,22 @@ func (g *Guard) Status() (firewallOK, proxyOK bool) {
 	return g.firewallOK, g.proxyOK
 }
 
-// Run checks every interval until ctx ends.
+// Run checks until ctx ends: the proxy settings (cheap, registry) every 5
+// seconds, the firewall (PowerShell) every interval.
 func (g *Guard) Run(ctx context.Context, every time.Duration) {
 	g.Ensure(ctx)
-	t := time.NewTicker(every)
-	defer t.Stop()
+	fw := time.NewTicker(every)
+	defer fw.Stop()
+	px := time.NewTicker(5 * time.Second)
+	defer px.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
-			g.Ensure(ctx)
+		case <-px.C:
+			g.ensureProxy()
+		case <-fw.C:
+			g.ensureFirewall(ctx)
 		}
 	}
 }

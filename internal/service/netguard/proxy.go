@@ -33,6 +33,9 @@ type Rules struct {
 	Enabled bool     // feature "proxy" on and policy usable
 	Allow   []string // domains; "example.org" also allows subdomains; "*" = everything not blocked
 	Block   []string // domains; always wins
+	// AllowInternal: the local network too (maintenance: the admin opens the panel
+	// at the server's local address from the tray; normally refused, SEC-N8)
+	AllowInternal bool
 }
 
 // DoHHosts are well-known DNS-over-HTTPS endpoints, refused even if allowed (SEC-N5).
@@ -237,7 +240,7 @@ func (p *Proxy) dialUpstream(host string, port int) (net.Conn, error) {
 	}
 	// the name resolved: refuse if it points into the local network (SEC-N8: no
 	// reaching the LAN/server/router through an allowed name)
-	if a, ok := up.RemoteAddr().(*net.TCPAddr); ok && isInternal(a.IP) && !allowInternalForTests {
+	if a, ok := up.RemoteAddr().(*net.TCPAddr); ok && isInternal(a.IP) && !allowInternalForTests && !p.Rules().AllowInternal {
 		up.Close()
 		return nil, errInternal
 	}

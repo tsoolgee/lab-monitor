@@ -15,6 +15,7 @@ type Guard struct {
 	ProxyAddr string
 	Log       *log.Logger
 	Debug     bool
+	OnTamper  func(kind, detail string)
 }
 
 func LookupUserSID(string) (string, error)                { return "", errors.New("windows only") }

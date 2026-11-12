@@ -97,9 +97,14 @@ func UserProxyRegistry(sid, proxyAddr string) map[string]any {
 	return map[string]any{
 		p + "ProxyEnable":   uint32(1),
 		p + "ProxyServer":   proxyAddr,
-		p + "ProxyOverride": "<local>",
+		p + "ProxyOverride": LocalBypass,
 	}
 }
+
+// LocalBypass: only this computer skips the proxy. "<local>" (names without a
+// dot) used to go direct, straight into the firewall block: the browser showed
+// "no connection" instead of the kiosk's block page, and nothing was reported.
+const LocalBypass = "localhost;127.0.0.1"
 
 // ProxyRegistry is the machine-wide proxy policy for the kiosk session
 // (WinINet/Edge/Chrome honour it). ProxySettingsPerUser=0 stops the user from
@@ -109,7 +114,7 @@ func ProxyRegistry(proxyAddr string) map[string]any {
 		`HKLM\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings|ProxySettingsPerUser`: uint32(0),
 		`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings|ProxyEnable`:                   uint32(1),
 		`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings|ProxyServer`:                   proxyAddr,
-		`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings|ProxyOverride`:                 "<local>",
+		`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings|ProxyOverride`:                 LocalBypass,
 		// browsers: no DoH, no QUIC (both would bypass name filtering)
 		`HKLM\SOFTWARE\Policies\Google\Chrome|DnsOverHttpsMode`:             "off",
 		`HKLM\SOFTWARE\Policies\Google\Chrome|QuicAllowed`:                  uint32(0),
@@ -119,5 +124,8 @@ func ProxyRegistry(proxyAddr string) map[string]any {
 		`HKLM\SOFTWARE\Policies\Microsoft\Edge|EncryptedClientHelloEnabled`: uint32(0),
 		`HKLM\SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS|Enabled`:       uint32(0),
 		`HKLM\SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS|Locked`:        uint32(1),
+		// Firefox may otherwise be set to its own / no proxy (the firewall would still block it)
+		`HKLM\SOFTWARE\Policies\Mozilla\Firefox\Proxy|Mode`:   "system",
+		`HKLM\SOFTWARE\Policies\Mozilla\Firefox\Proxy|Locked`: uint32(1),
 	}
 }
