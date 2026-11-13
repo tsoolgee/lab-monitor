@@ -263,3 +263,22 @@ def test_updating_screen():
     s = texts.updating_text("PC-07")
     assert "בעדכון" in s and "10 דקות" in s and "PC-07" in s
     assert texts.error_text("updating")
+
+
+def test_status_pill():
+    assert texts.status_pill({"station_id": "PC-07"}) == ("עמדה PC-07", True)
+    assert texts.status_pill({"station_id": "PC-07", "show_station_id": False}) == ("עמדה פעילה", True)
+    assert texts.status_pill({"station_id": "PC-07", "mode": "offline"}) == ("אין חיבור לשרת", False)
+    assert texts.status_pill(None) == ("עמדה פעילה", True)
+
+
+def test_lobby_rows():
+    assert texts.lobby_rows(["זמן בחשבון: 2 שעות", "היום: נוצלו 5 דקות מתוך שעה אחת", "בלי נקודתיים"]) == [
+        ("זמן בחשבון", "2 שעות"), ("היום", "נוצלו 5 דקות מתוך שעה אחת"), ("בלי נקודתיים", "")]
+
+
+def test_israeli_id_check_digit():
+    from kiosk.shell.theme import israeli_id_ok, mix
+    assert israeli_id_ok("123456782") and israeli_id_ok("000000018")
+    assert not israeli_id_ok("123456789") and not israeli_id_ok("12345678") and not israeli_id_ok("12345678a")
+    assert mix("#ffffff", "#000000", 0.5) == "#808080" and mix("#123456", "#abcdef", 1) == "#123456"

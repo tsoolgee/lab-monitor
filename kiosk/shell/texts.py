@@ -160,6 +160,26 @@ def id_complete(text: str) -> bool:
     return len(t) == 9 and t.isdigit()
 
 
+def status_pill(state: dict | None) -> tuple[str, bool]:
+    """The small tag at the top of the login card: (text, ok). Not ok = no server."""
+    st = state or {}
+    if st.get("mode") == "offline":
+        return "אין חיבור לשרת", False
+    if st.get("show_station_id", True) and st.get("station_id"):
+        return f"עמדה {st['station_id']}", True
+    return "עמדה פעילה", True
+
+
+def lobby_rows(lines: list[str]) -> list[tuple[str, str]]:
+    """'זמן בחשבון: 2 שעות' → ('זמן בחשבון', '2 שעות') for the personal-area box.
+    A line without ': ' comes back as (line, '') (a note across the box)."""
+    out = []
+    for line in lines:
+        label, sep, value = line.partition(": ")
+        out.append((label, value) if sep else (line, ""))
+    return out
+
+
 def login_title(state: dict | None) -> str:
     """The login screen's title (set in the panel)."""
     t = ((state or {}).get("login_title") or "").strip()

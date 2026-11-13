@@ -22,6 +22,8 @@ import tkinter as tk
 from tkinter import ttk
 
 from . import texts
+from . import theme
+from .theme import CARD, TEXT, TEXT2, MUTED, LABEL, ERROR, SUCCESS, SKY, BOX, alive
 from .client import PipeClient, ServiceError, Watcher
 from .desktop import Desktop
 from .tray import MaintenanceTray
@@ -34,12 +36,15 @@ from .shelllog import log
 # development only: never cover the screen (KIOSK_SHELL_WINDOWED=1)
 WINDOWED = os.environ.get("KIOSK_SHELL_WINDOWED") == "1"
 
-BG = "#0E2A47"
+BG = theme.BG  # the screen behind the cards (unchanged for now)
 FG = "white"
 SUB = "#9DB8D6"
 ERR = "#FF9B9B"
 FONT = "Segoe UI"
-BAR_W = 540
+BAR_W = 560
+BAR_H = 56
+CW = 378  # the content width inside the login / personal-area card
+RLM = "‏"  # makes Tk lay out a line that starts with a number right-to-left
 
 
 class Shell:
@@ -127,8 +132,9 @@ class Shell:
 
     def fullscreen(self, on: bool) -> None:
         self.root.deiconify()
+        self.corners(not on)
         if WINDOWED:
-            self.root.geometry("900x600+40+40" if on else "520x46+40+40")
+            self.root.geometry("1000x800+40+40" if on else f"{BAR_W}x{BAR_H}+40+40")
             return
         self.root.attributes("-topmost", True)
         if on:
@@ -148,8 +154,16 @@ class Shell:
             if mode != "free":
                 self.bar_y = 0
             self.bar_x = max(0, min(sw - w, self.bar_x))
-            self.bar_y = max(0, min(sh - 46, self.bar_y))
-            self.root.geometry(f"{w}x46+{self.bar_x}+{self.bar_y}")
+            self.bar_y = max(0, min(sh - BAR_H, self.bar_y))
+            self.root.geometry(f"{w}x{BAR_H}+{self.bar_x}+{self.bar_y}")
+
+    def corners(self, on: bool) -> None:
+        """Rounded corners for the bar: theme.KEY pixels become see-through. Off on the full
+        screens, so nothing there can ever let a click through to the desktop."""
+        try:
+            self.root.attributes("-transparentcolor", theme.KEY if on else "")
+        except tk.TclError:
+            pass
 
     def bar_mode(self) -> str:
         """free (anywhere) | top (along the top edge) | fixed — set in the panel."""
@@ -214,6 +228,9 @@ class Shell:
                 pass
         if self.startblock.active:
             self.startblock.set(True)
+        clock = getattr(self, "clock", None)
+        if self.screen in ("login", "lobby") and clock is not None and alive(clock):
+            clock.set(time.strftime("%H:%M:%S"))
         try:
             st = self.state or {}
             # the desktop (explorer as a system program in the catalog) shows behind
@@ -241,11 +258,16 @@ class Shell:
     def title(self, parent, text, size=26):
         return tk.Label(parent, text=text, font=(FONT, size, "bold"), fg=FG, bg=BG)
 
-    def footer(self) -> None:
+    def footer(self, bg: str = BG) -> None:
         """The station's number and version, small in the corner (always, for support)."""
         t = texts.station_footer(self.state)
         if t:
-            tk.Label(self.body, text=t, font=(FONT, 10), fg=SUB, bg=BG).place(relx=0.01, rely=0.99, anchor="sw")
+            tk.Label(self.body, text=t, font=(FONT, 10), fg=SUB, bg=bg).place(relx=0.01, rely=0.99, anchor="sw")
+
+    def bubbles(self) -> None:
+        """The lock-screen background: black with floating bubbles (under everything else)."""
+        theme.Bubbles(self.body).place(x=0, y=0, relwidth=1, relheight=1)
+        self.footer(theme.LOCK_BG)
 
     def station_label(self, parent):
         if self.state and self.state.get("show_station_id", True):
@@ -352,38 +374,111 @@ class Shell:
         msg = self.shown_lock_message or "פנו לאחראי"
         tk.Label(wrap, text=msg, font=(FONT, 15), fg=SUB, bg=BG, wraplength=700).pack()
 
+    def card_topbar(self, box) -> None:
+        """The status tag (station / no server) and the live clock at the top of a card."""
+        top = tk.Frame(box, bg=CARD)
+        top.pack(fill="x", padx=4, pady=(0, 20))
+        text, ok = texts.status_pill(self.state)
+        self.status_tag = theme.Pill(top, text=text, kind="status")
+        self.status_tag.set(text, ok=ok)
+        self.status_tag.pack(side="right")
+        self.clock = theme.Pill(top, text=time.strftime("%H:%M:%S"))
+        self.clock.pack(side="left")
+
     def show_login(self) -> None:
         self.fullscreen(True)
         self.clear()
-        self.footer()
-        wrap = tk.Frame(self.body, bg=BG)
-        wrap.place(relx=0.5, rely=0.45, anchor="center")
-        self.login_title = self.title(wrap, texts.login_title(self.state))
-        self.login_title.pack(pady=(0, 6))
-        self.station_label(wrap)
-        tk.Label(wrap, text="תעודת זהות", fg="#CBD9EA", bg=BG, font=(FONT, 12)).pack(anchor="e")
-        self.e_id = tk.Entry(wrap, font=(FONT, 16), justify="center", width=22)
-        self.e_id.pack(pady=(0, 12))
-        tk.Label(wrap, text="סיסמה", fg="#CBD9EA", bg=BG, font=(FONT, 12)).pack(anchor="e")
-        self.e_pw = tk.Entry(wrap, font=(FONT, 16), justify="center", width=22, show="●")
-        self.e_pw.pack(pady=(0, 8))
-        self.login_msg = tk.Label(wrap, text="", fg=ERR, bg=BG, font=(FONT, 12), wraplength=420)
-        self.login_msg.pack(pady=(2, 10))
-        self.login_btn = tk.Button(wrap, text="כניסה", font=(FONT, 15, "bold"), width=16, command=self.do_login)
-        self.login_btn.pack()
+        self.bubbles()
+        card = self.login_card = theme.Card(self.body, outside=theme.LOCK_BG, width=CW)
+        card.place(relx=0.5, rely=0.5, anchor="center")
+        box = card.inner
+        self.card_topbar(box)
+        theme.Badge(box).pack(pady=(0, 14))
+        self.login_title = tk.Label(box, text=texts.login_title(self.state), font=(FONT, 20, "bold"), fg=TEXT, bg=CARD)
+        self.login_title.pack()
+        tk.Label(box, text="הזדהות וכניסה למערכת", font=(FONT, 11), fg=TEXT2, bg=CARD).pack(pady=(4, 22))
+
+        # the ID: digits only, up to 9, with the counter and the check digit
+        row = tk.Frame(box, bg=CARD)
+        row.pack(fill="x", padx=6, pady=(0, 4))
+        tk.Label(row, text="מספר תעודת זהות", font=(FONT, 10, "bold"), fg=LABEL, bg=CARD).pack(side="right")
+        self.id_counter = tk.Label(row, text="0/9 ספרות", font=(FONT, 9), fg=MUTED, bg=CARD)
+        self.id_counter.pack(side="left")
+        self.id_var = tk.StringVar()
+        self.f_id = theme.Field(box, icon="id", textvariable=self.id_var)
+        self.f_id.pack()
+        self.e_id = self.f_id.entry
+        self.id_fb = tk.Label(box, text="", font=(FONT, 9), fg=ERROR, bg=CARD, anchor="e")
+        self.id_fb.pack(fill="x", padx=8, pady=(0, 6))
+        self.id_var.trace_add("write", lambda *_: self.on_id_change())
+
+        row = tk.Frame(box, bg=CARD)
+        row.pack(fill="x", padx=6, pady=(0, 4))
+        tk.Label(row, text="סיסמה", font=(FONT, 10, "bold"), fg=LABEL, bg=CARD).pack(side="right")
+        self.f_pw = theme.Field(box, icon="lock", show="●", toggle=True)
+        self.f_pw.pack()
+        self.e_pw = self.f_pw.entry
+        self.pw_fb = tk.Label(box, text="", font=(FONT, 9), fg=ERROR, bg=CARD, anchor="e")
+        self.pw_fb.pack(fill="x", padx=8, pady=(0, 6))
+
+        self.login_banner = theme.Banner(box)
+        self.login_btn = theme.GradientButton(box, "כניסה למערכת", self.do_login)
+        self.login_btn.pack(pady=(4, 0))
+        self.login_banner.pack_args = dict(before=self.login_btn, pady=(0, 14))
+        theme.card_footer(box, "חיבור מאובטח • ניהול עמדות מחשב", CW)
+
         self.e_id.bind("<Return>", lambda e: self.e_pw.focus_set())
         # a full ID (9 digits) moves to the password by itself
         self.e_id.bind("<KeyRelease>", lambda e: texts.id_complete(self.e_id.get()) and e.keysym not in ("BackSpace", "Delete") and self.e_pw.focus_set())
         self.e_pw.bind("<Return>", lambda e: self.do_login())
+        self.e_pw.bind("<KeyRelease>", lambda e: e.keysym != "Return" and self.clear_pw_error(), add="+")
         # the cursor blinks only where the keyboard really goes
         for e in (self.e_id, self.e_pw):
-            e.bind("<FocusIn>", lambda ev: ev.widget.config(insertontime=600))
-            e.bind("<FocusOut>", lambda ev: ev.widget.config(insertontime=0))
+            e.bind("<FocusIn>", lambda ev: ev.widget.config(insertontime=600), add="+")
+            e.bind("<FocusOut>", lambda ev: ev.widget.config(insertontime=0), add="+")
         # straight into the ID field, without a click: now and again shortly after
         # (at start / after a logout another window may still hold the focus)
         for ms in (50, 400, 1500):
             self.root.after(ms, self.focus_login)
         self.update_login_hint()
+
+    def on_id_change(self) -> None:
+        """Keep digits only (also when pasted with spaces or dashes) and show the counter / check digit."""
+        v = self.id_var.get()
+        d = "".join(ch for ch in v if ch.isdigit())[:9]
+        if d != v:
+            self.id_var.set(d)  # comes back here with the clean value
+            return
+        n = len(d)
+        self.id_counter.config(text=f"{n}/9 ספרות", fg=MUTED)
+        self.id_fb.config(text="")
+        if n == 9 and theme.israeli_id_ok(d):
+            self.id_counter.config(fg=SUCCESS)
+            self.f_id.set_state("valid", "check")
+        elif n == 9:
+            # only a hint: the server decides (an ID in the system is never refused here)
+            self.id_counter.config(fg=ERROR)
+            self.f_id.set_state("invalid", "alert")
+            self.id_fb.config(text="ספרת הביקורת לא מתאימה. כדאי לבדוק את המספר")
+        else:
+            self.f_id.set_state("", "")
+        self.clear_banner_error()
+
+    def clear_pw_error(self) -> None:
+        if self.f_pw.state == "invalid":
+            self.f_pw.set_state("")
+        self.pw_fb.config(text="")
+        self.clear_banner_error()
+
+    def clear_banner_error(self) -> None:
+        b = getattr(self, "login_banner", None)
+        if b is not None and alive(b) and b.kind == "error" and b.text:
+            b.show("")
+
+    def shake_login(self) -> None:
+        card = getattr(self, "login_card", None)
+        for i, dx in enumerate((-6, 6, -6, 6, 0)):
+            self.root.after(i * 70, lambda dx=dx: alive(card) and card.place_configure(x=dx))
 
     def focus_login(self) -> None:
         """Put the keyboard in the ID field of the login screen (unless the user is already typing the password)."""
@@ -405,26 +500,45 @@ class Shell:
             pass
 
     def update_login_hint(self) -> None:
-        if not self.state or not hasattr(self, "login_btn") or not self.login_btn.winfo_exists():
+        if not self.state or not alive(getattr(self, "login_btn", None)):
             return
         can = self.state.get("can_login", False)
-        self.login_btn.config(state="normal" if can else "disabled")
+        self.login_btn.set_enabled(can)
+        text, ok = texts.status_pill(self.state)
+        if alive(getattr(self, "status_tag", None)) and (text, ok) != (self.status_tag.text, self.status_tag.ok):
+            self.status_tag.set(text, ok=ok)
+        offline = texts.error_text("offline")
         if not can and self.state.get("mode") == "offline":
-            self.login_msg.config(text=texts.error_text("offline"))
-        elif can and self.login_msg.cget("text") == texts.error_text("offline"):
-            self.login_msg.config(text="")
+            self.login_banner.show(offline, "warn")
+        elif can and self.login_banner.text == offline:
+            self.login_banner.show("")
+
+    def login_busy(self, on: bool) -> None:
+        self.login_btn.set_loading(on, "מאמת נתונים..." if on else "כניסה למערכת")
+        for e in (self.e_id, self.e_pw):
+            e.config(state="disabled" if on else "normal")
 
     def do_login(self, force: bool = False) -> None:
         nid, pw = self.e_id.get().strip(), self.e_pw.get()
         if not nid or not pw:
+            if not nid:
+                self.f_id.set_state("invalid", self.f_id.indicator)
+                self.id_fb.config(text="נא להזין מספר תעודת זהות")
+            if not pw:
+                self.f_pw.set_state("invalid")
+                self.pw_fb.config(text="נא להזין סיסמה")
+            (self.e_id if not nid else self.e_pw).focus_set()
+            self.shake_login()
             return
-        self.login_btn.config(state="disabled")
-        self.login_msg.config(text="בודק…", fg=SUB)
+        if self.login_btn.loading:
+            return
+        self.login_banner.show("")
+        self.login_busy(True)
 
         def done(r, err):
-            if not self.login_btn.winfo_exists():
+            if not alive(self.login_btn):
                 return
-            self.login_btn.config(state="normal")
+            self.login_busy(False)
             if err is None:
                 if isinstance(r, dict) and r.get("kiosk_admin"):
                     self.confirm("שלום " + (r.get("display_name") or "") + "\nאתם מנהלי קיוסק. מה לעשות?",
@@ -432,16 +546,17 @@ class Shell:
                 return  # success: the watcher switches the screen
             if err.code == "already_logged_in":
                 text, offer = texts.concurrent_question(err.detail)
-                self.login_msg.config(text="", fg=ERR)
                 if offer:
                     self.confirm(text, "לנתק ולהיכנס כאן", lambda: self.do_login(force=True), "ביטול",
                                  lambda: self.e_pw.delete(0, "end"))
                 else:
-                    self.login_msg.config(text=text, fg=ERR)
+                    self.login_banner.show(text, "error")
                     self.e_pw.delete(0, "end")
                 return
-            self.login_msg.config(text=texts.error_text(err.code), fg=ERR)
+            self.login_banner.show(texts.error_text(err.code), "error")
             self.e_pw.delete(0, "end")
+            self.e_pw.focus_set()
+            self.shake_login()
         done.wants_detail = True
         params = dict(national_id=nid, password=pw)
         if force:
@@ -451,80 +566,114 @@ class Shell:
     def show_lobby(self) -> None:
         self.fullscreen(True)
         self.clear()
-        self.footer()
-        wrap = tk.Frame(self.body, bg=BG)
-        wrap.place(relx=0.5, rely=0.42, anchor="center")
+        self.bubbles()
         sess = (self.state or {}).get("session") or {}
-        self.title(wrap, f"שלום {sess.get('display_name', '')}").pack(pady=(0, 4))
-        self.station_label(wrap)
-        info = tk.Label(wrap, text="טוען נתונים…", font=(FONT, 15), fg=FG, bg=BG, justify="right")
-        info.pack(pady=8)
-        hist = tk.Label(wrap, text="", font=(FONT, 12), fg=SUB, bg=BG, justify="right")
-        hist.pack(pady=(4, 18))
-        row = tk.Frame(wrap, bg=BG)
-        row.pack()
-        tk.Button(row, text="כניסה למחשב", font=(FONT, 15, "bold"), width=14,
-                  command=lambda: self.background(lambda: self.client.call("enter"), self.on_result)).pack(side="right", padx=6)
-        tk.Button(row, text="יציאה", font=(FONT, 15), width=10, command=self.do_logout).pack(side="right", padx=6)
-        if ((self.state or {}).get("session") or {}).get("kiosk_admin"):
-            tk.Button(row, text="יציאה מהקיוסק", font=(FONT, 15), command=self.admin_exit).pack(side="right", padx=6)
-            self.auto_update_row(wrap)
-        more = tk.Frame(wrap, bg=BG)
-        more.pack(pady=(14, 0))
-        tk.Button(more, text="✉ פנייה לאחראי", font=(FONT, 13), command=self.contact_admin).pack(side="right", padx=6)
-        tk.Button(more, text="🖨 חיוב על הדפסה", font=(FONT, 13), command=self.self_print).pack(side="right", padx=6)
+        card = theme.Card(self.body, outside=theme.LOCK_BG, width=CW, pady=22)
+        card.place(relx=0.5, rely=0.5, anchor="center")
+        box = card.inner
+        self.card_topbar(box)
+        theme.SuccessRing(box, size=56).pack(pady=(0, 10))
+        tk.Label(box, text=f"שלום {sess.get('display_name', '')}", font=(FONT, 17, "bold"), fg=TEXT, bg=CARD).pack()
+        tk.Label(box, text="האזור האישי", font=(FONT, 11), fg=TEXT2, bg=CARD).pack(pady=(2, 14))
+
+        # the balances, like the design's "session card"
+        info_card = theme.Card(box, outside=CARD, fill=BOX, outline=theme.BOX_BORDER, radius=14, padx=16, pady=12,
+                               width=CW - 40, accent=False)
+        info_card.pack()
+        info = tk.Frame(info_card.inner, bg=BOX)
+        info.pack(fill="x")
+        tk.Label(info, text="טוען נתונים…", font=(FONT, 10), fg=TEXT2, bg=BOX).pack(anchor="e")
+        note = tk.Label(box, text="", font=(FONT, 9), fg=MUTED, bg=CARD, wraplength=CW - 16, justify="right")
+
+        go = theme.GradientButton(box, "כניסה למחשב", lambda: self.background(lambda: self.client.call("enter"), self.on_result),
+                                  height=50)
+        go.pack(pady=(14, 0))
+        theme.GhostButton(box, "יציאה", self.do_logout, width=370, height=44).pack(pady=(8, 0))
+        if sess.get("kiosk_admin"):
+            theme.GhostButton(box, "יציאה מהקיוסק", self.admin_exit, width=370, height=44).pack(pady=(8, 0))
+            self.auto_update_row(box)
+        more = tk.Frame(box, bg=CARD)
+        more.pack(pady=(8, 0))
+        theme.GhostButton(more, "✉ פנייה לאחראי", self.contact_admin, width=180, height=38, font_size=10).pack(side="right")
+        theme.GhostButton(more, "🖨 חיוב על הדפסה", self.self_print, width=180, height=38, font_size=10).pack(side="right", padx=(0, 10))
+        theme.card_footer(box, "בסיום השימוש יש לצאת כדי לנעול את העמדה", CW, pady=(16, 10))
+
+        def row(parent, label, value, color=SKY, size=10, pady=2):
+            r = tk.Frame(parent, bg=BOX)
+            r.pack(fill="x", pady=pady)
+            # a tuple = parts from right to left (Tk mixes up numbers + Latin + Hebrew in one label)
+            for part in (label if isinstance(label, tuple) else (label,)):
+                tk.Label(r, text=RLM + part, font=(FONT, size), fg=TEXT2, bg=BOX).pack(side="right")
+            tk.Label(r, text=RLM + value, font=(FONT, size, "bold"), fg=color, bg=BOX).pack(side="left")
 
         def done(p, err):
-            if not info.winfo_exists():
+            if not alive(info):
                 return
+            for w in info.winfo_children():
+                w.destroy()
             if err:
-                info.config(text=texts.error_text(err))
+                tk.Label(info, text=texts.error_text(err), font=(FONT, 10), fg=ERROR, bg=BOX).pack(anchor="e")
                 return
             self.personal = p  # the conversation history for "contact the administrator"
             lines = [f"זמן בחשבון: {texts.fmt_duration(p.get('time_sec'))}",
                      f"קרדיט: {texts.fmt_money(p.get('credit_agorot'))}",
                      f"אפשר להשתמש עכשיו: {texts.fmt_duration(p.get('allowed_sec'))}"]
             lines += texts.quota_lines(p.get("quotas"))
-            if p.get("lobby_left_sec"):
-                lines.append(f"המסך הזה ייסגר בעוד {texts.fmt_duration(p['lobby_left_sec'])} אם לא תיכנסו")
-            info.config(text="\n".join(lines))
+            for label, value in texts.lobby_rows(lines):
+                row(info, label, value)
             ss = [s for s in (p.get("sessions") or []) if s.get("State") == "closed"][:5]
             if ss:
-                hist.config(text="שימושים אחרונים\n" + "\n".join(
-                    f"{time.strftime('%d/%m %H:%M', time.localtime(s['StartedAt']))} · עמדה {s['StationID']} · {texts.fmt_duration(s['SecondsUsed'])}"
-                    for s in ss))
+                tk.Frame(info, bg=theme.BOX_BORDER, height=1).pack(fill="x", pady=(8, 6))
+                tk.Label(info, text="שימושים אחרונים", font=(FONT, 9, "bold"), fg=MUTED, bg=BOX).pack(anchor="e")
+                for s in ss:
+                    row(info, (time.strftime('%d/%m %H:%M', time.localtime(s['StartedAt'])), "·", f"עמדה {s['StationID']}"),
+                        texts.fmt_duration(s['SecondsUsed']), color=TEXT2, size=9, pady=1)
+            if p.get("lobby_left_sec"):
+                note.config(text=f"המסך הזה ייסגר בעוד {texts.fmt_duration(p['lobby_left_sec'])} אם לא תיכנסו")
+                note.pack(before=go, pady=(10, 0))
         self.background(lambda: self.client.call("personal"), done)
 
     def show_bar(self) -> None:
         self.fullscreen(False)
         self.clear()
-        bar = tk.Frame(self.body, bg=BG)
-        bar.pack(fill="both", expand=True, padx=8, pady=6)
+        c = tk.Canvas(self.body, bg=theme.KEY, highlightthickness=0, bd=0, width=BAR_W, height=BAR_H)
+        c.pack(fill="both", expand=True)
+        theme.round_rect(c, 0, 0, BAR_W - 1, BAR_H - 1, 14, fill=CARD, outline=theme.CARD_BORDER)
+        theme.accent_line(c, int(BAR_W * 0.15), int(BAR_W * 0.85), 1, CARD)
+        bar = tk.Frame(c, bg=CARD)
+        c.create_window(14, BAR_H / 2, window=bar, anchor="w", width=BAR_W - 28, height=BAR_H - 16)
         self.time_var = tk.StringVar(value="")
-        grip = tk.Label(bar, text="⋮⋮", fg=SUB, bg=BG, font=(FONT, 14), cursor="sb_h_double_arrow")
-        grip.pack(side="right", padx=(0, 6))
-        t1 = tk.Label(bar, text="זמן נותר", fg=SUB, bg=BG, font=(FONT, 11))
+        grip = tk.Label(bar, text="⋮⋮", fg=MUTED, bg=CARD, font=(FONT, 13), cursor="sb_h_double_arrow")
+        grip.pack(side="right", padx=(0, 4))
+        dot = theme.PulseDot(bar)
+        dot.pack(side="right", padx=(0, 8))
+        t1 = tk.Label(bar, text="זמן נותר", fg=TEXT2, bg=CARD, font=(FONT, 10))
         t1.pack(side="right")
-        t2 = tk.Label(bar, textvariable=self.time_var, fg=FG, bg=BG, font=(FONT, 14, "bold"), width=8)
+        t2 = tk.Label(bar, textvariable=self.time_var, fg=SKY, bg=CARD, font=(FONT, 15, "bold"), width=8)
         t2.pack(side="right")
         # drag the bar by the handle or any non-button part (how: the panel's "bar_mode")
         mode = self.bar_mode()
         grip.config(cursor={"free": "fleur", "top": "sb_h_double_arrow"}.get(mode, "arrow"), text="" if mode == "fixed" else "⋮⋮")
-        for w in (bar, grip, t1, t2):
+        for w in (c, bar, grip, dot, t1, t2):
             w.bind("<ButtonPress-1>", self._drag_start)
             w.bind("<B1-Motion>", self._drag_move)
             w.bind("<ButtonRelease-1>", self._drag_end)
-        tk.Button(bar, text="יציאה", command=self.do_logout).pack(side="left", padx=4)
+        small = dict(height=34, font_size=10, padx=16)
+        theme.GhostButton(bar, "יציאה", self.do_logout, **small).pack(side="left")
         sess = (self.state or {}).get("session") or {}
         if sess.get("kiosk_admin"):  # a kiosk admin may open the station (maintenance)
-            tk.Button(bar, text="יציאה מהקיוסק", command=self.admin_exit).pack(side="left", padx=4)
-        self.apps_btn = tk.Menubutton(bar, text="תוכנות ▾", relief="raised")
-        self.apps_btn.pack(side="left", padx=4)
-        menu = tk.Menu(self.apps_btn, tearoff=0)
-        self.apps_btn["menu"] = menu
+            theme.GhostButton(bar, "יציאה מהקיוסק", self.admin_exit, **small).pack(side="left", padx=(6, 0))
+        menu = tk.Menu(self.root, tearoff=0, bg=CARD, fg=TEXT, activebackground=theme.mix(theme.CYAN, CARD, 0.3),
+                       activeforeground=TEXT, disabledforeground=MUTED, font=(FONT, 11), bd=0, relief="flat")
+
+        def post():
+            b = self.apps_btn
+            menu.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height() + 6)
+        self.apps_btn = theme.GhostButton(bar, "תוכנות ▾", post, **small)
+        self.apps_btn.pack(side="left", padx=(6, 0))
 
         def got(apps, err):
-            if err or not self.apps_btn.winfo_exists():
+            if err or not alive(self.apps_btn):
                 return
             for a in apps or []:
                 menu.add_command(label=a["name"], command=lambda i=a["id"]: self.background(
@@ -561,11 +710,11 @@ class Shell:
         st = self.state or {}
         mode = st.get("auto_update_mode") or ""
         on = bool(st.get("auto_update"))
-        box = tk.Frame(parent, bg=BG)
-        box.pack(pady=(16, 0))
+        box = tk.Frame(parent, bg=CARD)
+        box.pack(pady=(12, 0))
         how = {"": " (כמו כל העמדות)", "on": " (נקבע לעמדה הזו)", "off": " (נקבע לעמדה הזו)"}.get(mode, "")
-        tk.Label(box, text="עדכון אוטומטי לעמדה הזו: " + ("פעיל" if on else "כבוי") + how,
-                 font=(FONT, 12), fg=SUB, bg=BG).pack(side="right", padx=6)
+        tk.Label(box, text="עדכון אוטומטי: " + ("פעיל" if on else "כבוי") + how,
+                 font=(FONT, 9), fg=TEXT2, bg=CARD).pack(side="right", padx=(0, 6))
 
         def setm(m):
             def done(_r, err):
@@ -574,12 +723,13 @@ class Shell:
                 else:
                     self.popup("נשמר בשרת. אפשר לשנות את זה גם מלוח הניהול.")
             self.background(lambda: self.client.call("auto_update", mode=m), done)
+        small = dict(height=30, font_size=9, padx=12)
         if on:
-            tk.Button(box, text="כיבוי", font=(FONT, 12), command=lambda: setm("off")).pack(side="right", padx=3)
+            theme.GhostButton(box, "כיבוי", lambda: setm("off"), **small).pack(side="right", padx=3)
         else:
-            tk.Button(box, text="הפעלה", font=(FONT, 12), command=lambda: setm("on")).pack(side="right", padx=3)
+            theme.GhostButton(box, "הפעלה", lambda: setm("on"), **small).pack(side="right", padx=3)
         if mode:
-            tk.Button(box, text="כמו כל העמדות", font=(FONT, 12), command=lambda: setm("")).pack(side="right", padx=3)
+            theme.GhostButton(box, "כמו כל העמדות", lambda: setm(""), **small).pack(side="right", padx=3)
 
     def admin_exit(self) -> None:
         """A kiosk admin leaves the kiosk: the station opens for maintenance (like F8 + password)."""
